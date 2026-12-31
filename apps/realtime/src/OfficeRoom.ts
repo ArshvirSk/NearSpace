@@ -3,12 +3,14 @@ import {
   CHAT_HISTORY_ON_JOIN,
   CHAT_RATE_MAX,
   CHAT_RATE_WINDOW_MS,
+  IDLE_TIMEOUT_MS,
   MAX_PEOPLE_PER_OFFICE,
   MEDIA_TOKEN_RATE_MAX,
   MEDIA_TOKEN_RATE_WINDOW_MS,
   MSG,
   OfficeState,
   PlayerState,
+  RECONNECT_WINDOW_S,
   RateLimiter,
   areaAt,
   chatMessageSchema,
@@ -24,6 +26,7 @@ import {
   validateMove,
   type ChatHistoryPayload,
   type ChatRecord,
+  type IdlePayload,
   type MoveBudget,
   type MoveCorrection,
   type RemovedPayload,
@@ -70,10 +73,21 @@ function pickSpawn(taken: { x: number; y: number }[]) {
   return { x, y };
 }
 
+export interface OfficeRoomLimits {
+  idleTimeoutMs?: number;
+  idleCheckMs?: number;
+  reconnectWindowS?: number;
+}
+
 export function createOfficeRoom(
   media: MediaService = new LiveKitMediaService(null),
   store: DataStore = new InMemoryDataStore(false),
+  limits: OfficeRoomLimits = {},
 ) {
+  const idleTimeoutMs = limits.idleTimeoutMs ?? IDLE_TIMEOUT_MS;
+  const idleCheckMs = limits.idleCheckMs ?? 30_000;
+  const reconnectWindowS = limits.reconnectWindowS ?? RECONNECT_WINDOW_S;
+
   return class OfficeRoom extends Room<{ state: OfficeState }> {
     override maxClients = MAX_PEOPLE_PER_OFFICE;
     /** Offices are created explicitly, so an empty one must not vanish (and a full one must not fork). */
@@ -83,6 +97,9 @@ export function createOfficeRoom(
     private ownerId: string | null = null;
     private authBySession = new Map<string, VerifiedAuth>();
     private motion = new Map<string, Motion>();
+    private lastActivity = new Map<string, number>();
+    /** Sessions explicitly kicked (removed or idle) must not be allowed to auto-reconnect. */
+    private forcedDisconnects = new Set<string>();
     private tokenLimiter = new RateLimiter(MEDIA_TOKEN_RATE_MAX, MEDIA_TOKEN_RATE_WINDOW_MS);
     private chatLimiter = new RateLimiter(CHAT_RATE_MAX, CHAT_RATE_WINDOW_MS);
     /** Tracks which LiveKit area each session currently holds a token for, so we can evict on leave. */
@@ -94,12 +111,44 @@ export function createOfficeRoom(
       return store.isConfigured() ? store : this.fallbackChat;
     }
 
+    private touch(sessionId: string) {
+      this.lastActivity.set(sessionId, Date.now());
+    }
+
     override onCreate(options?: OfficeRoomCreateOptions) {
       if (options?.roomId) this.roomId = options.roomId;
       this.officeId = options?.officeId ?? this.roomId;
       this.ownerId = options?.ownerId ?? null;
       this.patchRate = 50;
       this.maxMessagesPerSecond = 40;
+
+      // Disconnect clients after idleTimeoutMs with no movement, chat, status, or input activity.
+      this.clock.setInterval(() => {
+        const now = Date.now();
+        for (const client of [...this.clients]) {
+          const last = this.lastActivity.get(client.sessionId);
+          if (last === undefined || now - last < idleTimeoutMs) continue;
+          const player = this.state.players.get(client.sessionId);
+          this.forcedDisconnects.add(client.sessionId);
+          if (player) {
+            this.releaseShare(client.sessionId, player.userId, player.areaId, true);
+            this.evictMedia(client.sessionId, player.userId, player.areaId);
+          }
+          const payload: IdlePayload = {
+            reason: "You were disconnected after 10 minutes of inactivity.",
+          };
+          client.send(MSG.idle, payload);
+          client.leave(4004);
+          console.log(`idle disconnect office=${this.officeId} session=${client.sessionId}`);
+        }
+      }, idleCheckMs);
+
+      this.onMessage(MSG.activity, (client, raw: unknown) => {
+        const parsed = emptyMessageSchema.safeParse(raw);
+        if (!parsed.success) return;
+        if (!this.state.players.has(client.sessionId)) return;
+        this.touch(client.sessionId);
+      });
 
       this.onMessage(MSG.move, (client, raw: unknown) => {
         const player = this.state.players.get(client.sessionId);
@@ -110,6 +159,7 @@ export function createOfficeRoom(
         if (!parsed.success) return; // malformed: ignore
         const msg = parsed.data;
         if (msg.epoch !== motion.epoch) return; // stale, sent before our last correction
+        this.touch(client.sessionId);
 
         const result = validateMove(
           officeMap,
@@ -145,6 +195,7 @@ export function createOfficeRoom(
         if (!parsed.success) return;
         const player = this.state.players.get(client.sessionId);
         if (!player) return;
+        this.touch(client.sessionId);
         player.status = parsed.data.status;
       });
 
@@ -153,6 +204,7 @@ export function createOfficeRoom(
         if (!parsed.success) return;
         const player = this.state.players.get(client.sessionId);
         if (!player) return;
+        this.touch(client.sessionId);
 
         if (!this.chatLimiter.allow(client.sessionId)) {
           const err: ServerErrorPayload = {
@@ -241,6 +293,7 @@ export function createOfficeRoom(
 
         const targetClient = this.clients.find((c) => c.sessionId === targetSessionId);
         if (targetClient) {
+          this.forcedDisconnects.add(targetSessionId);
           const payload: RemovedPayload = { reason: "Removed by the office owner." };
           targetClient.send(MSG.removed, payload);
           targetClient.leave(4003);
@@ -486,11 +539,33 @@ export function createOfficeRoom(
       this.state.players.set(client.sessionId, player);
       this.authBySession.set(client.sessionId, auth);
       this.motion.set(client.sessionId, { budget: createMoveBudget(Date.now()), epoch: 0 });
+      this.touch(client.sessionId);
       void this.sendChatHistory(client, "office", "office");
       void this.sendChatHistory(client, "area", player.areaId);
       console.log(
         `join office=${this.officeId} session=${client.sessionId} people=${this.state.players.size}`,
       );
+    }
+
+    override onDrop(client: Client, code?: number) {
+      if (this.forcedDisconnects.has(client.sessionId)) return;
+      if (!this.state.players.has(client.sessionId)) return;
+      void this.allowReconnection(client, reconnectWindowS).catch(() => {});
+      console.log(
+        `drop office=${this.officeId} session=${client.sessionId} code=${code ?? "n/a"} window=${reconnectWindowS}s`,
+      );
+    }
+
+    override onReconnect(client: Client) {
+      const player = this.state.players.get(client.sessionId);
+      if (!player) return;
+      this.touch(client.sessionId);
+      // Reset move budget so re-syncing after a drop never triggers a spurious speed rejection.
+      const motion = this.motion.get(client.sessionId);
+      if (motion) motion.budget = createMoveBudget(Date.now());
+      void this.sendChatHistory(client, "office", "office");
+      void this.sendChatHistory(client, "area", player.areaId);
+      console.log(`reconnect office=${this.officeId} session=${client.sessionId}`);
     }
 
     override onLeave(client: Client, code?: number) {
@@ -507,6 +582,8 @@ export function createOfficeRoom(
       this.tokenLimiter.delete(client.sessionId);
       this.chatLimiter.delete(client.sessionId);
       this.authBySession.delete(client.sessionId);
+      this.lastActivity.delete(client.sessionId);
+      this.forcedDisconnects.delete(client.sessionId);
       this.state.players.delete(client.sessionId);
       this.motion.delete(client.sessionId);
       console.log(

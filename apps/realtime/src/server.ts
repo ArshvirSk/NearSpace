@@ -1,7 +1,7 @@
 import { createEndpoint, createRouter, defineRoom, defineServer, matchMaker } from "@colyseus/core";
 import { WebSocketTransport } from "@colyseus/ws-transport";
 import { inviteCodeSchema } from "@nearspace/shared";
-import { createOfficeRoom } from "./OfficeRoom";
+import { createOfficeRoom, type OfficeRoomLimits } from "./OfficeRoom";
 import {
   allowedOriginsFromEnv,
   livekitConfigFromEnv,
@@ -18,6 +18,7 @@ export interface BuildServerOptions {
   mediaService?: MediaService;
   dataStore?: DataStore;
   allowedOrigins?: Set<string>;
+  roomLimits?: OfficeRoomLimits;
 }
 
 /** Tracks in-flight room creations so concurrent joins for one office never fork two rooms. */
@@ -131,7 +132,7 @@ export function buildServer(options: BuildServerOptions = {}) {
 
   return defineServer({
     transport: new WebSocketTransport(),
-    rooms: { office: defineRoom(createOfficeRoom(media, store)) },
+    rooms: { office: defineRoom(createOfficeRoom(media, store, options.roomLimits)) },
     routes: createRouter({ health, resolveOffice }),
   });
 }
