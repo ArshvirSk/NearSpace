@@ -50,3 +50,6 @@ Format: **Bug** → **Cause** → **Fix**.
 - **Bug:** `GET /offices/demo` returned `404` on the live dev realtime server while all unit tests passed.
   **Cause:** `apps/realtime/.env` has real Supabase keys configured, so the server queried live Supabase before the migration (`supabase/migrations/20261231000000_init_nearspace.sql`) was executed.
   **Fix:** documented running the SQL migration and adding `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY` to `apps/web/.env.local`. Also pass `new InMemoryDataStore(false)` explicitly in `OfficeRoom.test.ts` so tests stay isolated from `.env`.
+- **Bug:** Opening a newly created office (`/o/dzqhBbHiZd`) returned `404` ("This invite link is invalid").
+  **Cause:** PostgREST returned `42501 permission denied for table offices` because the migration revoked default grants from `anon`/`authenticated` without explicitly granting privileges to `service_role`, and `SupabaseDataStore` swallowed the error code as `null`.
+  **Fix:** added `grant select, insert, update, delete ... to service_role;` for `offices`, `messages`, and `blocked_users` in the migration, and logged Supabase error codes (never payloads or secrets) in `store.ts`.

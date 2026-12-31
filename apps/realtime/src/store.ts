@@ -108,8 +108,11 @@ export class SupabaseDataStore implements DataStore {
       .select("id, owner_id, name, invite_code, is_demo")
       .eq("invite_code", inviteCode)
       .maybeSingle<OfficeRow>();
-    if (error || !data) return null;
-    return mapOffice(data);
+    if (error) {
+      console.log(`db error op=findOfficeByInviteCode code=${error.code}`);
+      return null;
+    }
+    return data ? mapOffice(data) : null;
   }
 
   async getOfficeById(officeId: string): Promise<OfficeRecord | null> {
@@ -119,8 +122,11 @@ export class SupabaseDataStore implements DataStore {
       .select("id, owner_id, name, invite_code, is_demo")
       .eq("id", officeId)
       .maybeSingle<OfficeRow>();
-    if (error || !data) return null;
-    return mapOffice(data);
+    if (error) {
+      console.log(`db error op=getOfficeById code=${error.code}`);
+      return null;
+    }
+    return data ? mapOffice(data) : null;
   }
 
   async isBlocked(officeId: string, userId: string): Promise<boolean> {
@@ -131,15 +137,21 @@ export class SupabaseDataStore implements DataStore {
       .eq("office_id", officeId)
       .eq("user_id", userId)
       .maybeSingle();
-    if (error) return false;
+    if (error) {
+      console.log(`db error op=isBlocked code=${error.code}`);
+      return false;
+    }
     return data !== null;
   }
 
   async blockUser(officeId: string, userId: string): Promise<void> {
     if (!this.client) return;
-    await this.client
+    const { error } = await this.client
       .from("blocked_users")
       .upsert({ office_id: officeId, user_id: userId }, { onConflict: "office_id,user_id" });
+    if (error) {
+      console.log(`db error op=blockUser code=${error.code}`);
+    }
   }
 
   async listMessages(officeId: string, areaId: string, limit: number): Promise<ChatRecord[]> {
@@ -152,8 +164,11 @@ export class SupabaseDataStore implements DataStore {
       .order("created_at", { ascending: false })
       .limit(limit)
       .returns<MessageRow[]>();
-    if (error || !data) return [];
-    return data.map(mapMessage).reverse();
+    if (error) {
+      console.log(`db error op=listMessages code=${error.code}`);
+      return [];
+    }
+    return (data ?? []).map(mapMessage).reverse();
   }
 
   async insertMessage(input: InsertMessageInput): Promise<ChatRecord> {
@@ -169,7 +184,10 @@ export class SupabaseDataStore implements DataStore {
       })
       .select("id, office_id, area_id, user_id, display_name, body, created_at")
       .single<MessageRow>();
-    if (error || !data) throw new Error("message_insert_failed");
+    if (error || !data) {
+      if (error) console.log(`db error op=insertMessage code=${error.code}`);
+      throw new Error("message_insert_failed");
+    }
     return mapMessage(data);
   }
 }

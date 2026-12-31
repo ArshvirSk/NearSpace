@@ -21,6 +21,7 @@ alter table public.offices enable row level security;
 
 revoke all on table public.offices from anon, authenticated;
 grant select, insert, update, delete on table public.offices to authenticated;
+grant select, insert, update, delete on table public.offices to service_role;
 
 -- Only permanent (non-anonymous) authenticated owners can manage their own offices.
 -- Anonymous guests carry the `authenticated` Postgres role with JWT claim `is_anonymous = true`.
@@ -85,6 +86,7 @@ alter table public.messages enable row level security;
 
 -- No client policies: realtime server validates membership/area and uses service_role.
 revoke all on table public.messages from anon, authenticated;
+grant select, insert, update, delete on table public.messages to service_role;
 
 -- 3. Blocked users (accessed exclusively by the realtime server via service_role)
 create table if not exists public.blocked_users (
@@ -97,6 +99,7 @@ create table if not exists public.blocked_users (
 alter table public.blocked_users enable row level security;
 
 revoke all on table public.blocked_users from anon, authenticated;
+grant select, insert, update, delete on table public.blocked_users to service_role;
 
 -- Seed the public demo office idempotently (Phase 6 adds the local bot + landing page flow).
 insert into public.offices (name, invite_code, is_demo)
