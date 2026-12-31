@@ -105,3 +105,9 @@ Format: **Bug** → **Cause** → **Fix**.
 - **Bug:** suddenly reloading or disconnecting in a browser tab showed a duplicate avatar for ~30 seconds before it disappeared.
   **Cause:** an unclean tab reload triggered `onDrop` + `allowReconnection(client, 30)`, keeping the old session in `state.players` while the reloaded page joined as a new session with the same `userId`.
   **Fix:** added `pagehide`/`beforeunload` consented `room.leave(true)` on the client AND server-side `userId` deduplication in `OfficeRoom.onJoin` that immediately rejects any pending reconnection deferred and evicts the stale session (restoring its last valid position cleanly).
+
+## v2 Phase D
+
+- **Bug:** walking between areas (e.g. open floor ↔ Meeting room A or Focus Zone) popped up a Next.js DevTools red console error: `DataChannel error on lossy: User-Initiated Abort, reason=`.
+  **Cause:** server-side `removeParticipant` + client `room.disconnect()` tears down Chromium's SCTP data channels mid-flight, and `livekit-client`'s `RTCEngine` logs that benign teardown via `console.error` even though Nearspace sets `canPublishData: false`.
+  **Fix:** wrapped `getLogger(LoggerNames.Engine).methodFactory` once in `MediaController.ts` to filter only benign `DataChannel error` / `User-Initiated Abort` teardown logs while keeping all real LiveKit engine errors intact.

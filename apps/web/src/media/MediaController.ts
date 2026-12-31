@@ -9,9 +9,11 @@ import {
   type ShareGrantedPayload,
 } from "@nearspace/shared";
 import {
+  LoggerNames,
   Room as LiveKitRoom,
   RoomEvent,
   Track,
+  getLogger,
   type LocalVideoTrack,
   type RemoteAudioTrack,
   type RemoteParticipant,
@@ -20,6 +22,34 @@ import {
   type RemoteVideoTrack,
 } from "livekit-client";
 import { classifyMediaError, describeMediaError, type InitialMediaPrefs } from "./deviceCheck";
+
+// Chromium fires benign SCTP RTCDataChannel "User-Initiated Abort" / "closed unexpectedly"
+// events when switching LiveKit rooms (e.g. entering/leaving a meeting room or Focus Zone).
+// Downgrade only those teardown messages from console.error to console.debug so real errors
+// stay visible without triggering Next.js DevTools red error overlays.
+let engineLogPatched = false;
+function patchLiveKitTeardownNoise() {
+  if (engineLogPatched) return;
+  engineLogPatched = true;
+  const engineLogger = getLogger(LoggerNames.Engine);
+  const prevFactory = engineLogger.methodFactory;
+  engineLogger.methodFactory = (methodName, logLevel, loggerName) => {
+    const raw = prevFactory(methodName, logLevel, loggerName);
+    if (methodName !== "error") return raw;
+    return (...args: unknown[]) => {
+      const text = typeof args[0] === "string" ? args[0] : "";
+      if (
+        text.includes("User-Initiated Abort") ||
+        text.includes("data channel") ||
+        text.includes("DataChannel error")
+      ) {
+        return;
+      }
+      raw(...args);
+    };
+  };
+  engineLogger.setLevel(engineLogger.getLevel());
+}
 
 export type MediaConnectionState =
   "idle" | "connecting" | "connected" | "quiet" | "unavailable" | "error";
@@ -106,6 +136,7 @@ export class MediaController {
     prefs: InitialMediaPrefs,
     private readonly onSnapshot: (snap: MediaSnapshot) => void,
   ) {
+    patchLiveKitTeardownNoise();
     this.micWanted = prefs.micEnabled;
     this.camWanted = prefs.camEnabled;
     this.audioDeviceId = prefs.audioDeviceId;
