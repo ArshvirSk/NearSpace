@@ -25,7 +25,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ["apps/realtime/**/*.ts", "packages/**/*.ts", "*.mjs", "*.config.ts"],
+    files: ["apps/realtime/**/*.ts", "packages/**/*.ts", "**/*.mjs", "**/*.config.ts"],
     languageOptions: { globals: globals.node },
   },
   ...nextCoreWebVitals.map((c) => ({ ...c, files: ["apps/web/**/*.{ts,tsx,js,jsx,mjs}"] })),
