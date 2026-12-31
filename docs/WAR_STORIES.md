@@ -38,3 +38,15 @@ Format: **Bug** → **Cause** → **Fix**.
 - **Bug:** the new private-room Playwright test saw `people === 4` instead of `2`.
   **Cause:** custom `browser.newContext()` instances created in `enter()` were not closed after the previous test, leaving old avatars connected in the shared `main` room.
   **Fix:** close custom contexts in `finally`, click Leave in the device-check test, and set `workers: 1` in `playwright.config.ts`.
+
+## Phase 4
+
+- **Bug:** migration check constraint `invite_code ~ '^[A-Za-z0-9_-]{6,64}$'` would have rejected the seeded `'demo'` office row (4 chars).
+  **Cause:** minimum length 6 was stricter than `'demo'`.
+  **Fix:** relaxed minimum length to 4 (`{4,64}`) in both SQL migration and `INVITE_CODE_REGEX`.
+- **Bug:** `DashboardClient` triggered `react-hooks/set-state-in-effect` ESLint error when calling `setOrigin(window.location.origin)` inside `useEffect`.
+  **Cause:** React 19 lint rule forbids synchronous `setState` in effects for derived values.
+  **Fix:** render relative invite paths (`/o/<code>`) and read `window.location.origin` inside `copyLink()`.
+- **Bug:** `GET /offices/demo` returned `404` on the live dev realtime server while all unit tests passed.
+  **Cause:** `apps/realtime/.env` has real Supabase keys configured, so the server queried live Supabase before the migration (`supabase/migrations/20261231000000_init_nearspace.sql`) was executed.
+  **Fix:** documented running the SQL migration and adding `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY` to `apps/web/.env.local`. Also pass `new InMemoryDataStore(false)` explicitly in `OfficeRoom.test.ts` so tests stay isolated from `.env`.

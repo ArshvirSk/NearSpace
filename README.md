@@ -28,4 +28,13 @@ If `apps/realtime/.env` has LiveKit keys (`LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIV
 
 Phase 3 adds private-room media isolation (`Meeting room A`, `Meeting room B`, with live occupancy counts on the map) and screen sharing (one share per area, enforced by server lock + LiveKit `canPublishSources`, with an Enlarge / Shrink view).
 
+## Phase 4: Supabase setup
+
+1. Run [supabase/migrations/20261231000000_init_nearspace.sql](supabase/migrations/20261231000000_init_nearspace.sql) in the Supabase SQL Editor.
+2. In Supabase Dashboard → Authentication → Providers, enable **Anonymous Sign-Ins** (for guests), **Email** (magic link for owners), and optionally **Google**. Add `http://localhost:3000/auth/callback` to Redirect URLs.
+3. Add `NEXT_PUBLIC_REALTIME_URL=ws://localhost:2567`, `NEXT_PUBLIC_SUPABASE_URL`, and `NEXT_PUBLIC_SUPABASE_ANON_KEY` to `apps/web/.env.local` (never put `SUPABASE_SERVICE_ROLE_KEY` in `apps/web`).
+4. Sign in at http://localhost:3000/signin, create an office at `/dashboard`, and share its `/o/<inviteCode>` link.
+
+Routes: `/signin` (owner), `/dashboard` (owner offices & invite reset), `/o/[inviteCode]` (guest entry with anonymous sign-in), `/play` (local dev without Supabase).
+
 See `docs/` for the product, technical and protocol docs.
