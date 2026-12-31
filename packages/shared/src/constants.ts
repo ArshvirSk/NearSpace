@@ -36,3 +36,8 @@ export const RECONNECT_WINDOW_S = 30;
 
 export const CHAT_MAX_LENGTH = 500;
 export const CHAT_HISTORY_ON_JOIN = 50;
+export const CHAT_RATE_MAX = 5;
+export const CHAT_RATE_WINDOW_MS = 5_000;
+
+export const OFFICE_NAME_MAX_LENGTH = 80;
+export const INVITE_CODE_REGEX = /^[A-Za-z0-9_-]{4,64}$/;

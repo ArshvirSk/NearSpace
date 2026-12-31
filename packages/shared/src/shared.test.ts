@@ -4,7 +4,11 @@ import {
   DISCONNECT_RADIUS,
   CHAT_MAX_LENGTH,
   chatMessageSchema,
+  generateInviteCode,
+  inviteCodeSchema,
   moveMessageSchema,
+  ownerRemoveSchema,
+  statusMessageSchema,
 } from "./index";
 
 describe("constants", () => {
@@ -61,5 +65,17 @@ describe("chatMessageSchema", () => {
         .success,
     ).toBe(false);
     expect(chatMessageSchema.safeParse({ scope: "area", body: "hi" }).success).toBe(true);
+  });
+});
+
+describe("phase 4 schemas", () => {
+  it("validates status, ownerRemove and invite codes", () => {
+    expect(statusMessageSchema.safeParse({ status: "busy" }).success).toBe(true);
+    expect(statusMessageSchema.safeParse({ status: "invisible" }).success).toBe(false);
+    expect(ownerRemoveSchema.safeParse({ sessionId: "abc123" }).success).toBe(true);
+    expect(ownerRemoveSchema.safeParse({ sessionId: "" }).success).toBe(false);
+    expect(inviteCodeSchema.safeParse("demo").success).toBe(true);
+    expect(inviteCodeSchema.safeParse("bad code!").success).toBe(false);
+    expect(inviteCodeSchema.safeParse(generateInviteCode()).success).toBe(true);
   });
 });
