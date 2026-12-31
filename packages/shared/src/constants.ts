@@ -41,3 +41,13 @@ export const CHAT_RATE_WINDOW_MS = 5_000;
 
 export const OFFICE_NAME_MAX_LENGTH = 80;
 export const INVITE_CODE_REGEX = /^[A-Za-z0-9_-]{4,64}$/;
+
+/** Local Web Audio bot placed in the public demo office (straight north of spawn, just outside 160 px). */
+export const DEMO_BOT = {
+  id: "demo-bot",
+  name: "Alex (Demo Bot)",
+  avatarId: 6,
+  x: 23.5 * TILE_SIZE,
+  y: 22 * TILE_SIZE,
+  areaId: "open",
+} as const;
