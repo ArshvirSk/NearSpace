@@ -1,7 +1,9 @@
+import { livekitConfigFromEnv, parseServerEnv } from "./env";
 import { startServer } from "./server";
 
-const port = Number(process.env.PORT ?? 2567);
+const env = parseServerEnv(process.env);
+const mediaConfigured = livekitConfigFromEnv(env) !== null;
 
-await startServer(port);
-// Log lifecycle only. Never log audio, video or chat text.
-console.log(`realtime listening on :${port}`);
+await startServer(env.PORT);
+// Log lifecycle only. Never log tokens, secrets, audio, video or chat text.
+console.log(`realtime listening on :${env.PORT} livekit=${mediaConfigured ? "configured" : "off"}`);

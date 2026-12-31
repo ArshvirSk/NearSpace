@@ -1,20 +1,74 @@
 import { Client, type Room } from "@colyseus/sdk";
 import {
   MAX_PEOPLE_PER_OFFICE,
+  MEDIA_TOKEN_RATE_MAX,
   MSG,
   OfficeState,
+  livekitRoomName,
   officeMap,
+  type MediaTokenPayload,
   type MoveCorrection,
+  type ServerErrorPayload,
 } from "@nearspace/shared";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { MediaServiceError, type MediaService, type RemoveParticipantInput } from "./media";
 import { MAIN_OFFICE_ID, startServer } from "./server";
 
+class FakeMediaService implements MediaService {
+  configured = true;
+  failCode: "media_unavailable" | "quota_exceeded" | null = null;
+  issued: Array<{ officeId: string; areaId: string; identity: string; name: string }> = [];
+  removed: RemoveParticipantInput[] = [];
+
+  reset() {
+    this.configured = true;
+    this.failCode = null;
+    this.issued = [];
+    this.removed = [];
+  }
+
+  isConfigured() {
+    return this.configured;
+  }
+
+  async issueToken(input: {
+    officeId: string;
+    areaId: string;
+    identity: string;
+    name: string;
+  }): Promise<MediaTokenPayload> {
+    if (!this.configured) {
+      throw new MediaServiceError("media_unavailable", "Not configured");
+    }
+    if (this.failCode) {
+      throw new MediaServiceError(this.failCode, `Simulated ${this.failCode}`);
+    }
+    this.issued.push(input);
+    return {
+      url: "wss://fake.livekit.local",
+      token: `tok_${input.areaId}_${input.identity}`,
+      roomName: livekitRoomName(input.officeId, input.areaId),
+      areaId: input.areaId,
+      identity: input.identity,
+      expiresAt: Date.now() + 120_000,
+    };
+  }
+
+  async removeParticipant(input: RemoveParticipantInput) {
+    this.removed.push(input);
+  }
+}
+
+const fakeMedia = new FakeMediaService();
 const port = 25670 + Math.floor(Math.random() * 1000);
 let server: Awaited<ReturnType<typeof startServer>>;
 const url = `ws://localhost:${port}`;
 
 beforeAll(async () => {
-  server = await startServer(port);
+  server = await startServer(port, { mediaService: fakeMedia });
+});
+beforeEach(() => {
+  fakeMedia.reset();
 });
 afterAll(async () => {
   await server.gracefullyShutdown(false);
@@ -167,5 +221,79 @@ describe("OfficeRoom", () => {
       new Client(url).joinById(MAIN_OFFICE_ID, { name: "Extra", avatarId: 0 }, OfficeState),
     ).rejects.toBeTruthy();
     await Promise.all(clients.map((c) => c.room.leave()));
+  }, 20000);
+
+  it("issues a media token for the server's area and ignores client-supplied areaId", async () => {
+    const a = await join("MediaUser");
+    let token: MediaTokenPayload | undefined;
+    a.room.onMessage(MSG.mediaToken, (p: MediaTokenPayload) => {
+      token = p;
+    });
+    a.room.send(MSG.mediaToken, { areaId: "room-a" });
+    await waitFor(() => token !== undefined);
+    expect(token?.areaId).toBe("open");
+    expect(token?.roomName).toBe(livekitRoomName(MAIN_OFFICE_ID, "open"));
+    expect(fakeMedia.issued[0]?.areaId).toBe("open");
+
+    await a.room.leave();
+    await waitFor(() => fakeMedia.removed.length > 0);
+    expect(fakeMedia.removed[0]).toEqual({
+      officeId: MAIN_OFFICE_ID,
+      areaId: "open",
+      identity: a.room.sessionId,
+    });
+  });
+
+  it("rate limits rapid media token requests", async () => {
+    const a = await join("Spammer");
+    const tokens: MediaTokenPayload[] = [];
+    const errors: ServerErrorPayload[] = [];
+    a.room.onMessage(MSG.mediaToken, (p: MediaTokenPayload) => tokens.push(p));
+    a.room.onMessage(MSG.error, (e: ServerErrorPayload) => errors.push(e));
+    for (let i = 0; i < MEDIA_TOKEN_RATE_MAX + 2; i++) {
+      a.room.send(MSG.mediaToken, {});
+    }
+    await waitFor(() => errors.length >= 2);
+    expect(tokens).toHaveLength(MEDIA_TOKEN_RATE_MAX);
+    expect(errors[0]?.code).toBe("rate_limited");
+    await a.room.leave();
+  });
+
+  it("returns media_unavailable without breaking movement when LiveKit fails", async () => {
+    fakeMedia.failCode = "quota_exceeded";
+    const a = await join("Degraded");
+    let err: ServerErrorPayload | undefined;
+    a.room.onMessage(MSG.error, (e: ServerErrorPayload) => {
+      err = e;
+    });
+    a.room.send(MSG.mediaToken, {});
+    await waitFor(() => err !== undefined);
+    expect(err?.code).toBe("quota_exceeded");
+    expect(err?.scope).toBe("media");
+
+    // Movement still works normally.
+    const start = a.pos();
+    await a.walk(start.x, start.y - 36);
+    expect(a.corrections).toHaveLength(0);
+    expect(a.pos().y).toBeCloseTo(start.y - 36, 0);
+    await a.room.leave();
+  });
+
+  it("evicts a participant from the open-floor LiveKit room when entering a private room", async () => {
+    const a = await join("Mover");
+    let token: MediaTokenPayload | undefined;
+    a.room.onMessage(MSG.mediaToken, (p: MediaTokenPayload) => {
+      token = p;
+    });
+    a.room.send(MSG.mediaToken, {});
+    await waitFor(() => token?.areaId === "open");
+
+    // Walk up into the clear corridor between desks and lounge, then through the room-a doorway (col 32, row 9).
+    await a.walk(a.pos().x, 15.5 * 32);
+    await a.walk(32.5 * 32, 15.5 * 32);
+    await a.walk(32.5 * 32, 7.5 * 32);
+    await waitFor(() => a.room.state.players.get(a.room.sessionId)?.areaId === "room-a");
+    await waitFor(() => fakeMedia.removed.some((r) => r.areaId === "open"));
+    await a.room.leave();
   }, 20000);
 });
