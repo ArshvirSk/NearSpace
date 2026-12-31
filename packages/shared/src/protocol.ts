@@ -5,12 +5,40 @@ import {
   INVITE_CODE_REGEX,
   MAX_NAME_LENGTH,
   OFFICE_NAME_MAX_LENGTH,
+  TEAM_INVITE_TOKEN_REGEX,
+  TEAM_SLUG_REGEX,
 } from "./constants";
 
 export const directionSchema = z.enum(["up", "down", "left", "right"]);
 export const statusSchema = z.enum(["free", "busy", "away"]);
+export const templateIdSchema = z.enum(["studio", "company", "campus"]);
+export const floorThemeSchema = z.enum(["warm", "slate", "studio"]);
+export const accessModeSchema = z.enum(["everyone", "team_only"]);
 export const inviteCodeSchema = z.string().regex(INVITE_CODE_REGEX);
+export const teamSlugSchema = z.string().regex(TEAM_SLUG_REGEX);
+export const teamInviteTokenSchema = z.string().regex(TEAM_INVITE_TOKEN_REGEX);
 export const officeNameSchema = z.string().trim().min(1).max(OFFICE_NAME_MAX_LENGTH);
+
+/** Public, safe team metadata sent to clients (NEVER includes invite_token). */
+export interface PublicTeamInfo {
+  id: string;
+  name: string;
+  slug: string;
+  color: string;
+  isClosed: boolean;
+  accessMode: "everyone" | "team_only";
+}
+
+/** Remembered member profile for a user inside a specific office. */
+export interface MemberProfile {
+  officeId: string;
+  userId: string;
+  displayName: string;
+  avatarId: number;
+  teamId: string | null;
+  role: "owner" | "member";
+  lastSeen: string;
+}
 
 /** Options a client passes when joining the office room. */
 export const joinOptionsSchema = z.object({
@@ -24,6 +52,25 @@ export const joinOptionsSchema = z.object({
   accessToken: z.string().min(1).optional(),
   /** Office invite code being joined (used to resolve/verify the office on the server). */
   inviteCode: inviteCodeSchema.optional(),
+  /** Optional open-team slug preselected from `?team=...` (never grants access to team_only teams). */
+  teamSlug: teamSlugSchema.optional(),
+  /** Explicit team id chosen by the member (validated server-side against accessMode & token). */
+  teamId: z.string().min(1).max(64).optional(),
+  /** Separate secret token required to self-join a `team_only` team. */
+  teamInviteToken: teamInviteTokenSchema.optional(),
+});
+
+/** In-office profile update (name, avatar, or team). Server enforces team_only rules. */
+export const profileUpdateSchema = z.object({
+  name: z.string().trim().min(1).max(MAX_NAME_LENGTH).optional(),
+  avatarId: z
+    .number()
+    .int()
+    .min(0)
+    .max(AVATAR_COUNT - 1)
+    .optional(),
+  teamId: z.string().min(1).max(64).nullable().optional(),
+  teamInviteToken: teamInviteTokenSchema.optional(),
 });
 
 export const moveMessageSchema = z.object({
@@ -63,11 +110,19 @@ export const MSG = {
   shareGranted: "share:granted",
   shareDenied: "share:denied",
   ownerRemove: "owner:remove",
+  profileUpdate: "profile:update",
+  profileUpdated: "profile:updated",
   removed: "removed",
   idle: "idle",
   activity: "activity",
   error: "error",
 } as const;
+
+export interface ProfileUpdatedPayload {
+  name: string;
+  avatarId: number;
+  teamId: string | null;
+}
 
 export interface MoveCorrection {
   /** The epoch the client must use from now on. */
@@ -116,7 +171,12 @@ export interface ShareDeniedPayload {
 }
 
 export type ServerErrorCode =
-  "media_unavailable" | "quota_exceeded" | "rate_limited" | "forbidden" | "chat_failed";
+  | "media_unavailable"
+  | "quota_exceeded"
+  | "rate_limited"
+  | "forbidden"
+  | "team_forbidden"
+  | "chat_failed";
 
 export interface ServerErrorPayload {
   code: ServerErrorCode;
@@ -148,9 +208,13 @@ export function generateInviteCode(length = 10): string {
 }
 
 export type JoinOptions = z.infer<typeof joinOptionsSchema>;
+export type ProfileUpdateMessage = z.infer<typeof profileUpdateSchema>;
 export type MoveMessage = z.infer<typeof moveMessageSchema>;
 export type StatusMessage = z.infer<typeof statusMessageSchema>;
 export type ChatMessage = z.infer<typeof chatMessageSchema>;
 export type OwnerRemoveMessage = z.infer<typeof ownerRemoveSchema>;
 export type Status = z.infer<typeof statusSchema>;
 export type Direction = z.infer<typeof directionSchema>;
+export type TemplateId = z.infer<typeof templateIdSchema>;
+export type FloorTheme = z.infer<typeof floorThemeSchema>;
+export type AccessMode = z.infer<typeof accessModeSchema>;

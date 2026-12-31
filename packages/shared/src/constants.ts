@@ -30,7 +30,13 @@ export const SERVER_COLLISION_SLACK = 2;
 export const AVATAR_COUNT = 8;
 export const MAX_NAME_LENGTH = 24;
 
-export const MAX_PEOPLE_PER_OFFICE = 15;
+export const MAX_PEOPLE_HARD_CAP = 40;
+export const TEMPLATE_MAX_PEOPLE = {
+  studio: 10,
+  company: 30,
+  campus: 40,
+} as const;
+export const MAX_PEOPLE_PER_OFFICE = TEMPLATE_MAX_PEOPLE.company;
 export const IDLE_TIMEOUT_MS = 10 * 60 * 1000;
 export const RECONNECT_WINDOW_S = 30;
 
@@ -40,7 +46,10 @@ export const CHAT_RATE_MAX = 5;
 export const CHAT_RATE_WINDOW_MS = 5_000;
 
 export const OFFICE_NAME_MAX_LENGTH = 80;
+export const TEAM_NAME_MAX_LENGTH = 40;
 export const INVITE_CODE_REGEX = /^[A-Za-z0-9_-]{4,64}$/;
+export const TEAM_SLUG_REGEX = /^[a-z0-9][a-z0-9-]{0,39}$/;
+export const TEAM_INVITE_TOKEN_REGEX = /^[A-Za-z0-9_-]{12,64}$/;
 
 /** Local Web Audio bot placed in the public demo office (straight north of spawn, just outside 160 px). */
 export const DEMO_BOT = {

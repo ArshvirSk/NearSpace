@@ -12,6 +12,7 @@ export const PlayerState = schema(
     moving: t.boolean().default(false),
     status: t.string().default("free"),
     areaId: t.string().default("open"),
+    teamId: t.string().default(""),
     isOwner: t.boolean().default(false),
   },
   "PlayerState",
