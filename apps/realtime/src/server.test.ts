@@ -18,4 +18,11 @@ describe("realtime server", () => {
     const body = (await res.json()) as { status: string };
     expect(body.status).toBe("ok");
   });
+
+  it("answers GET /presence with live room counts", async () => {
+    const res = await fetch(`http://localhost:${port}/presence`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { counts: Record<string, number> };
+    expect(typeof body.counts).toBe("object");
+  });
 });

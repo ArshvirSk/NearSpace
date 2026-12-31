@@ -101,6 +101,16 @@ export function buildServer(options: BuildServerOptions = {}) {
     uptimeSeconds: Math.round(process.uptime()),
   }));
 
+  const presence = createEndpoint("/presence", { method: "GET" }, async (ctx) => {
+    const headers = corsHeaders(ctx.request, allowedOrigins);
+    const rooms = await matchMaker.query({ name: "office" });
+    const counts: Record<string, number> = {};
+    for (const r of rooms) {
+      counts[r.roomId] = r.clients;
+    }
+    return new Response(JSON.stringify({ counts }), { status: 200, headers });
+  });
+
   const resolveOffice = createEndpoint("/offices/:inviteCode", { method: "GET" }, async (ctx) => {
     const headers = corsHeaders(ctx.request, allowedOrigins);
     const rawCode = (ctx.params as { inviteCode?: string }).inviteCode ?? "";
@@ -184,7 +194,7 @@ export function buildServer(options: BuildServerOptions = {}) {
   return defineServer({
     transport: new WebSocketTransport(),
     rooms: { office: defineRoom(createOfficeRoom(media, store, options.roomLimits)) },
-    routes: createRouter({ health, resolveOffice }),
+    routes: createRouter({ health, presence, resolveOffice }),
   });
 }
 
