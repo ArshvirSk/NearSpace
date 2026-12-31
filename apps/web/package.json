@@ -11,8 +11,10 @@
     "e2e": "playwright test"
   },
   "dependencies": {
+    "@colyseus/sdk": "0.18.11",
     "@nearspace/shared": "workspace:*",
     "next": "16.5.3",
+    "phaser": "4.3.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "zod": "^4.6.7"

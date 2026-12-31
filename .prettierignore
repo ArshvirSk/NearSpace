@@ -7,3 +7,5 @@ test-results
 pnpm-lock.yaml
 docs
 next-env.d.ts
+packages/shared/src/map/office.json
+apps/web/public/assets
