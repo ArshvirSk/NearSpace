@@ -3,6 +3,8 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   AVATAR_COUNT,
+  AVATAR_FRAMES,
+  DEMO_BOT,
   PLAYER_SPEED,
   SPEED_TOLERANCE,
   TILE_SIZE,
@@ -43,12 +45,17 @@ describe("office map", () => {
     expect(areaAt(map, door.x, door.y)).toBe("open");
     expect(zoneNameAt(map, a.x, a.y)).toBe("Meeting room A");
   });
-  it("lets you walk from the spawn to both rooms and the lounge", () => {
+  it("lets you walk from the spawn to both rooms, focus zone, cafeteria, lounge, and demo bot", () => {
+    expect(isBoxBlocked(map, DEMO_BOT.x, DEMO_BOT.y)).toBe(false);
+    expect(map.doors.length).toBe(2);
+    expect(map.areas.some((a) => a.name === "Focus Zone")).toBe(true);
     for (const [tx, ty] of [
       [31, 2],
       [45, 2],
       [34, 24],
       [3, 8],
+      [32, 18],
+      [41, 19],
     ] as const) {
       const path = findPath(map, map.spawn, tileCentre(tx, ty));
       expect(path.length, `target ${tx},${ty}`).toBeGreaterThan(0);
@@ -127,11 +134,11 @@ describe("findPath", () => {
 });
 
 describe("assets", () => {
-  it("avatar sheet has AVATAR_COUNT avatars of 3 frames", () => {
+  it("v2 avatar sheet has AVATAR_COUNT avatars of AVATAR_FRAMES frames", () => {
     const png = readFileSync(
-      fileURLToPath(new URL("../../../apps/web/public/assets/avatars.png", import.meta.url)),
+      fileURLToPath(new URL("../../../apps/web/public/assets/avatars-v2.png", import.meta.url)),
     );
-    expect(png.readUInt32BE(16)).toBe(AVATAR_COUNT * 3 * 32);
+    expect(png.readUInt32BE(16)).toBe(AVATAR_COUNT * AVATAR_FRAMES * 32);
     expect(png.readUInt32BE(20)).toBe(4 * 32);
   });
 });

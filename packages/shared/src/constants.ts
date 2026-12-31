@@ -27,7 +27,8 @@ export const MOVE_BUDGET_MAX_MS = 500;
 /** The server shrinks the collision box by this many px so client sliding never gets rejected. */
 export const SERVER_COLLISION_SLACK = 2;
 
-export const AVATAR_COUNT = 8;
+export const AVATAR_COUNT = 14;
+export const AVATAR_FRAMES = 4;
 export const MAX_NAME_LENGTH = 24;
 
 export const MAX_PEOPLE_HARD_CAP = 40;

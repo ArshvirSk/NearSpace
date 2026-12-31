@@ -1,4 +1,4 @@
-import officeJson from "./map/office.json";
+import officeJson from "./map/office-v2.json";
 import { PLAYER_HALF_SIZE, TILE_SIZE } from "./constants";
 
 export interface Vec2 {
@@ -32,6 +32,17 @@ export interface AreaRect {
   /** "open" or a private room id such as "room-a". */
   areaId: string;
   isPrivate: boolean;
+  spaceType?: string;
+  accent?: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface DoorRect {
+  name: string;
+  areaId: string;
   x: number;
   y: number;
   width: number;
@@ -46,6 +57,7 @@ export interface OfficeMap {
   /** 1 where a wall or furniture tile blocks movement. Index = ty * tilesWide + tx. */
   blocked: Uint8Array;
   areas: AreaRect[];
+  doors: DoorRect[];
   spawn: Vec2;
 }
 
@@ -58,6 +70,7 @@ export function parseOfficeMap(json: TiledMapJson): OfficeMap {
   }
   const blocked = new Uint8Array(json.width * json.height);
   const areas: AreaRect[] = [];
+  const doors: DoorRect[] = [];
   let spawn: Vec2 | undefined;
 
   for (const layer of json.layers) {
@@ -68,10 +81,26 @@ export function parseOfficeMap(json: TiledMapJson): OfficeMap {
     } else if (layer.type === "objectgroup" && layer.name === "areas") {
       for (const o of layer.objects) {
         const prop = (n: string) => o.properties?.find((p) => p.name === n)?.value;
+        const spaceType = prop("spaceType");
+        const accent = prop("accent");
         areas.push({
           name: o.name,
           areaId: String(prop("areaId") ?? "open"),
           isPrivate: prop("private") === true,
+          ...(typeof spaceType === "string" ? { spaceType } : {}),
+          ...(typeof accent === "string" ? { accent } : {}),
+          x: o.x,
+          y: o.y,
+          width: o.width,
+          height: o.height,
+        });
+      }
+    } else if (layer.type === "objectgroup" && layer.name === "doors") {
+      for (const o of layer.objects) {
+        const prop = (n: string) => o.properties?.find((p) => p.name === n)?.value;
+        doors.push({
+          name: o.name,
+          areaId: String(prop("areaId") ?? ""),
           x: o.x,
           y: o.y,
           width: o.width,
@@ -91,6 +120,7 @@ export function parseOfficeMap(json: TiledMapJson): OfficeMap {
     heightPx: json.height * TILE_SIZE,
     blocked,
     areas,
+    doors,
     spawn,
   };
 }
