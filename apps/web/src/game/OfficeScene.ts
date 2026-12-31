@@ -15,13 +15,18 @@ import {
   moveWithSlide,
   officeMap,
   officeMapJson,
+  resolveOfficeSlots,
   tilesV2,
   zoneNameAt,
   type Direction,
   type FloorTheme,
+  type LayoutConfig,
   type MoveCorrection,
+  type OfficeConfigPayload,
   type OfficeState,
+  type PublicTeamInfo,
   type Status,
+  type TemplateId,
   type Vec2,
 } from "@nearspace/shared";
 import type { GameBus } from "./events";
@@ -32,6 +37,9 @@ export interface SceneData {
   isDemo?: boolean;
   officeName?: string;
   floorTheme?: FloorTheme;
+  templateId?: TemplateId;
+  teams?: PublicTeamInfo[];
+  layoutConfig?: LayoutConfig;
 }
 
 /** Rows of the avatar sheet, in order. */
@@ -96,9 +104,13 @@ export class OfficeScene extends Phaser.Scene {
   private isDemo = false;
   private officeName = "Nearspace HQ";
   private currentTheme: FloorTheme = "warm";
+  private templateId: TemplateId = "company";
+  private teams: PublicTeamInfo[] = [];
+  private layoutConfig: LayoutConfig = { slots: {} };
 
   private floorTiles: { img: Phaser.GameObjects.Image; tx: number; ty: number }[] = [];
   private doors: DoorVisual[] = [];
+  private slotLabels = new Map<string, Phaser.GameObjects.Text>();
   private me!: Figure;
   private proximityRing!: Phaser.GameObjects.Arc;
   private ringAlpha = 0;
@@ -128,6 +140,9 @@ export class OfficeScene extends Phaser.Scene {
     this.isDemo = Boolean(data.isDemo);
     this.officeName = data.officeName?.trim() || "Nearspace HQ";
     this.currentTheme = data.floorTheme ?? "warm";
+    this.templateId = data.templateId ?? "company";
+    this.teams = data.teams ?? [];
+    this.layoutConfig = data.layoutConfig ?? { slots: {} };
   }
 
   preload() {
@@ -261,71 +276,8 @@ export class OfficeScene extends Phaser.Scene {
       });
     }
 
-    // 6. Crisp, unclipped zone & room signs
-    for (const a of officeMap.areas) {
-      if (a.isPrivate) {
-        const sign = this.add
-          .text(a.x + a.width / 2, a.y + a.height + 26, `${a.name} · Closed (0)`, {
-            fontFamily: "system-ui, sans-serif",
-            fontSize: "10px",
-            fontStyle: "bold",
-            color: "#1e3a8a",
-            backgroundColor: "#ffffffee",
-            padding: { x: 6, y: 2 },
-            resolution: 2,
-          })
-          .setOrigin(0.5, 0)
-          .setDepth(1500);
-        this.privateLabels.set(a.areaId, sign);
-      } else if (a.spaceType === "reception") {
-        this.add
-          .text(a.x + 3.5 * TILE_SIZE, a.y + 1.15 * TILE_SIZE, `${this.officeName} · RECEPTION`, {
-            fontFamily: "system-ui, sans-serif",
-            fontSize: "9.5px",
-            fontStyle: "bold",
-            color: "#5b4128",
-            backgroundColor: "#fff8e8ee",
-            padding: { x: 6, y: 2 },
-            resolution: 2,
-          })
-          .setOrigin(0.5, 0)
-          .setDepth(1450);
-      } else if (a.spaceType === "focus") {
-        this.add
-          .text(a.x + a.width / 2, a.y + a.height - 8, "Focus Zone · Quiet", {
-            fontFamily: "system-ui, sans-serif",
-            fontSize: "9.5px",
-            fontStyle: "bold",
-            color: "#14532d",
-            backgroundColor: "#f0fdf4ee",
-            padding: { x: 6, y: 2 },
-            resolution: 2,
-          })
-          .setOrigin(0.5, 1)
-          .setDepth(1450);
-      } else {
-        const labelY =
-          a.spaceType === "lounge"
-            ? a.y + 12
-            : a.spaceType === "cafeteria"
-              ? a.y + 10
-              : a.name === "Product"
-                ? a.y + 28
-                : a.y + 42;
-        this.add
-          .text(a.x + a.width / 2, labelY, a.name.toUpperCase(), {
-            fontFamily: "system-ui, sans-serif",
-            fontSize: "9.5px",
-            fontStyle: "bold",
-            color: a.accent ?? "#374151",
-            backgroundColor: "#ffffffea",
-            padding: { x: 6, y: 2 },
-            resolution: 2,
-          })
-          .setOrigin(0.5, 0)
-          .setDepth(1450);
-      }
-    }
+    // 6. Crisp, unclipped zone & room signs (live-updatable when owner edits teams or slots)
+    this.renderSlotSigns();
 
     // 7. Create idle breathing + walk animations for all 14 avatars
     for (let a = 0; a < AVATAR_COUNT; a++) {
@@ -434,11 +386,118 @@ export class OfficeScene extends Phaser.Scene {
       this.applyZoom();
     });
 
+    const offWalkTo = this.bus.on("walkTo", (target) => {
+      // Never walk into a closed team_only slot that belongs to another team.
+      const selfPlayer = this.room.state.players.get(this.room.sessionId);
+      const slots = resolveOfficeSlots(this.templateId, this.layoutConfig, this.teams);
+      if (selfPlayer && !selfPlayer.isOwner) {
+        const restricted = slots.find(
+          (s) =>
+            s.isClosed &&
+            s.accessMode === "team_only" &&
+            target.x >= s.x &&
+            target.x < s.x + s.width &&
+            target.y >= s.y &&
+            target.y < s.y + s.height &&
+            (!s.teamId || selfPlayer.teamId !== s.teamId),
+        );
+        if (restricted) return;
+      }
+      const nextPath = findPath(officeMap, this.pos, target);
+      if (nextPath.length > 0) this.path = nextPath;
+    });
+
+    const offConfig = this.bus.on("officeConfig", (cfg: OfficeConfigPayload) => {
+      this.templateId = cfg.templateId;
+      this.teams = cfg.teams;
+      this.layoutConfig = cfg.layoutConfig;
+      this.renderSlotSigns();
+    });
+
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       offReconnect();
       offTheme();
       offZoom();
+      offWalkTo();
+      offConfig();
     });
+  }
+
+  private renderSlotSigns() {
+    for (const t of this.slotLabels.values()) t.destroy();
+    this.slotLabels.clear();
+    this.privateLabels.clear();
+
+    const slots = resolveOfficeSlots(this.templateId, this.layoutConfig, this.teams);
+    for (const s of slots) {
+      if (s.areaId !== "open") {
+        const sign = this.add
+          .text(s.x + s.width / 2, s.y + s.height + 26, `${s.name} · Closed (0)`, {
+            fontFamily: "system-ui, sans-serif",
+            fontSize: "10px",
+            fontStyle: "bold",
+            color: s.color || "#1e3a8a",
+            backgroundColor: "#ffffffee",
+            padding: { x: 6, y: 2 },
+            resolution: 2,
+          })
+          .setOrigin(0.5, 0)
+          .setDepth(1500);
+        this.privateLabels.set(s.areaId, sign);
+        this.slotLabels.set(s.id, sign);
+      } else if (s.spaceType === "reception") {
+        const sign = this.add
+          .text(s.x + 3.5 * TILE_SIZE, s.y + 1.15 * TILE_SIZE, `${this.officeName} · RECEPTION`, {
+            fontFamily: "system-ui, sans-serif",
+            fontSize: "9.5px",
+            fontStyle: "bold",
+            color: "#5b4128",
+            backgroundColor: "#fff8e8ee",
+            padding: { x: 6, y: 2 },
+            resolution: 2,
+          })
+          .setOrigin(0.5, 0)
+          .setDepth(1450);
+        this.slotLabels.set(s.id, sign);
+      } else if (s.spaceType === "focus") {
+        const sign = this.add
+          .text(s.x + s.width / 2, s.y + s.height - 8, `${s.name} · Quiet`, {
+            fontFamily: "system-ui, sans-serif",
+            fontSize: "9.5px",
+            fontStyle: "bold",
+            color: "#14532d",
+            backgroundColor: "#f0fdf4ee",
+            padding: { x: 6, y: 2 },
+            resolution: 2,
+          })
+          .setOrigin(0.5, 1)
+          .setDepth(1450);
+        this.slotLabels.set(s.id, sign);
+      } else {
+        const labelY =
+          s.spaceType === "lounge" || s.spaceType === "town_hall"
+            ? s.y + 12
+            : s.spaceType === "cafeteria"
+              ? s.y + 10
+              : s.id === "team-3"
+                ? s.y + 28
+                : s.y + 42;
+        const suffix = s.isClosed ? (s.accessMode === "team_only" ? " · LOCKED" : " · CLOSED") : "";
+        const sign = this.add
+          .text(s.x + s.width / 2, labelY, `${s.name.toUpperCase()}${suffix}`, {
+            fontFamily: "system-ui, sans-serif",
+            fontSize: "9.5px",
+            fontStyle: "bold",
+            color: s.color || "#374151",
+            backgroundColor: "#ffffffea",
+            padding: { x: 6, y: 2 },
+            resolution: 2,
+          })
+          .setOrigin(0.5, 0)
+          .setDepth(1450);
+        this.slotLabels.set(s.id, sign);
+      }
+    }
   }
 
   private makeFigure(name: string, avatarId: number, status: Status = "free"): Figure {
@@ -673,21 +732,29 @@ export class OfficeScene extends Phaser.Scene {
   private updateHud(time: number) {
     if (time - this.lastHudAt < 200) return;
     this.lastHudAt = time;
-    for (const a of officeMap.areas) {
-      if (!a.isPrivate) continue;
-      const label = this.privateLabels.get(a.areaId);
+    const slots = resolveOfficeSlots(this.templateId, this.layoutConfig, this.teams);
+    for (const s of slots) {
+      if (s.areaId === "open") continue;
+      const label = this.privateLabels.get(s.areaId);
       if (!label) continue;
       let count = 0;
       for (const p of this.room.state.players.values()) {
-        if (p.areaId === a.areaId) count += 1;
+        if (p.areaId === s.areaId) count += 1;
       }
-      label.setText(`${a.name} · Closed (${count})`);
+      label.setText(`${s.name} · Closed (${count})`);
     }
     const self = this.room.state.players.get(this.room.sessionId);
+    const matchedSlot = slots.find(
+      (s) =>
+        this.pos.x >= s.x &&
+        this.pos.x < s.x + s.width &&
+        this.pos.y >= s.y &&
+        this.pos.y < s.y + s.height,
+    );
     this.bus.emit("hud", {
       x: Math.round(this.pos.x),
       y: Math.round(this.pos.y),
-      zone: zoneNameAt(officeMap, this.pos.x, this.pos.y),
+      zone: matchedSlot?.name ?? zoneNameAt(officeMap, this.pos.x, this.pos.y),
       areaId: self?.areaId ?? "open",
       people: this.room.state.players.size,
       zoom: Number(this.cameras.main.zoom.toFixed(2)),

@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { CHAT_MAX_LENGTH, type ChatRecord } from "@nearspace/shared";
+import { CHAT_MAX_LENGTH, type ChatRecord, type PublicTeamInfo } from "@nearspace/shared";
 
 export interface PersonItem {
   sessionId: string;
@@ -10,6 +10,9 @@ export interface PersonItem {
   avatarId: number;
   status: string;
   areaId: string;
+  teamId: string;
+  x: number;
+  y: number;
   isOwner: boolean;
   isSelf: boolean;
 }
@@ -24,9 +27,12 @@ interface ChatPeoplePanelProps {
   chatError: string | null;
   onSendChat: (scope: "office" | "area", body: string) => void;
   people: PersonItem[];
+  teams: PublicTeamInfo[];
   selfIsOwner: boolean;
   removedSomeone: boolean;
   onRemovePerson: (sessionId: string) => void;
+  onWalkToPerson: (person: PersonItem) => void;
+  onAssignTeam?: (sessionId: string, teamId: string | null) => void;
 }
 
 const STATUS_DOT: Record<string, string> = {
@@ -51,13 +57,17 @@ export function ChatPeoplePanel({
   chatError,
   onSendChat,
   people,
+  teams,
   selfIsOwner,
   removedSomeone,
   onRemovePerson,
+  onWalkToPerson,
+  onAssignTeam,
 }: ChatPeoplePanelProps) {
   const [tab, setTab] = useState<"chat" | "people">("chat");
   const [scope, setScope] = useState<"office" | "area">("office");
   const [draft, setDraft] = useState("");
+  const [search, setSearch] = useState("");
   const endRef = useRef<HTMLDivElement>(null);
 
   const messages = scope === "office" ? officeMessages : areaMessages;
@@ -66,6 +76,42 @@ export function ChatPeoplePanel({
     if (!open || tab !== "chat") return;
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [open, tab, scope, messages.length]);
+
+  const groupedPeople = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const teamById = new Map(teams.map((t) => [t.id, t]));
+    const filtered = people.filter((p) => {
+      if (!q) return true;
+      const teamName = teamById.get(p.teamId)?.name.toLowerCase() ?? "";
+      return p.name.toLowerCase().includes(q) || teamName.includes(q);
+    });
+
+    const groups: { id: string; label: string; color: string; members: PersonItem[] }[] = [];
+    const byTeam = new Map<string, PersonItem[]>();
+    for (const p of filtered) {
+      const key = p.teamId && teamById.has(p.teamId) ? p.teamId : "__unassigned__";
+      const list = byTeam.get(key) ?? [];
+      list.push(p);
+      byTeam.set(key, list);
+    }
+
+    for (const t of teams) {
+      const members = byTeam.get(t.id);
+      if (members && members.length > 0) {
+        groups.push({ id: t.id, label: t.name, color: t.color, members });
+      }
+    }
+    const unassigned = byTeam.get("__unassigned__");
+    if (unassigned && unassigned.length > 0) {
+      groups.push({
+        id: "__unassigned__",
+        label: teams.length > 0 ? "No team" : "Everyone",
+        color: "#71717a",
+        members: unassigned,
+      });
+    }
+    return groups;
+  }, [people, teams, search]);
 
   if (!open) return null;
 
@@ -98,6 +144,7 @@ export function ChatPeoplePanel({
           </button>
           <button
             type="button"
+            data-testid="people-tab"
             onClick={() => setTab("people")}
             className={`rounded-md px-2.5 py-1 font-medium ${
               tab === "people" ? "bg-white/20 text-white" : "text-white/70 hover:bg-white/10"
@@ -195,7 +242,17 @@ export function ChatPeoplePanel({
           </form>
         </div>
       ) : (
-        <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3 text-xs">
+        <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-3 text-xs">
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search people or teams…"
+            aria-label="Search people"
+            data-testid="people-search"
+            className="rounded-lg border border-white/20 bg-black/40 px-2.5 py-1.5 text-xs text-white placeholder:text-white/40 focus:border-accent focus:outline-none"
+          />
+
           {removedSomeone && (
             <div className="rounded-lg border border-amber-400/40 bg-amber-500/15 p-2 text-[11px] text-amber-100">
               A removed guest can return with a new anonymous session.{" "}
@@ -205,42 +262,87 @@ export function ChatPeoplePanel({
               to block re-entry.
             </div>
           )}
-          {people.map((p) => (
-            <div
-              key={p.sessionId}
-              className="flex items-center justify-between gap-2 rounded-lg bg-white/5 px-2.5 py-2"
-            >
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
-                  <span
-                    className={`inline-block h-2 w-2 rounded-full ${STATUS_DOT[p.status] ?? "bg-zinc-400"}`}
-                    title={p.status}
-                  />
-                  <span className="truncate font-medium">
-                    {p.name}
-                    {p.isSelf ? " (you)" : ""}
-                  </span>
-                  {p.isOwner && (
-                    <span className="rounded bg-accent/30 px-1.5 py-0.5 text-[9px] font-medium text-blue-200">
-                      Owner
-                    </span>
-                  )}
+
+          {groupedPeople.length === 0 ? (
+            <p className="py-6 text-center text-white/50">No matching people.</p>
+          ) : (
+            groupedPeople.map((group) => (
+              <div key={group.id} className="flex flex-col gap-1.5">
+                <div className="flex items-center gap-1.5 px-1 text-[10px] font-semibold uppercase tracking-wide text-white/60">
+                  <span className="h-2 w-2 rounded-full" style={{ backgroundColor: group.color }} />
+                  <span>{group.label}</span>
+                  <span className="text-white/40">({group.members.length})</span>
                 </div>
-                <p className="mt-0.5 text-[10px] text-white/60">
-                  {AREA_LABEL[p.areaId] ?? p.areaId} · {p.status}
-                </p>
+                {group.members.map((p) => (
+                  <div
+                    key={p.sessionId}
+                    className="flex flex-col gap-1.5 rounded-lg bg-white/5 px-2.5 py-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`inline-block h-2 w-2 rounded-full ${STATUS_DOT[p.status] ?? "bg-zinc-400"}`}
+                            title={p.status}
+                          />
+                          <span className="truncate font-medium">
+                            {p.name}
+                            {p.isSelf ? " (you)" : ""}
+                          </span>
+                          {p.isOwner && (
+                            <span className="rounded bg-accent/30 px-1.5 py-0.5 text-[9px] font-medium text-blue-200">
+                              Owner
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 text-[10px] text-white/60">
+                          {AREA_LABEL[p.areaId] ?? p.areaId} · {p.status}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        {!p.isSelf && (
+                          <button
+                            type="button"
+                            onClick={() => onWalkToPerson(p)}
+                            className="rounded border border-white/25 px-2 py-1 text-[10px] text-white/90 hover:bg-white/15"
+                          >
+                            Walk to
+                          </button>
+                        )}
+                        {selfIsOwner && !p.isSelf && (
+                          <button
+                            type="button"
+                            onClick={() => onRemovePerson(p.sessionId)}
+                            className="rounded border border-red-400/50 px-2 py-1 text-[10px] text-red-200 hover:bg-red-600/30"
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    {selfIsOwner && teams.length > 0 && onAssignTeam && (
+                      <div className="flex items-center justify-between gap-2 border-t border-white/10 pt-1.5 text-[10px] text-white/65">
+                        <span>Assign team:</span>
+                        <select
+                          aria-label={`Assign team for ${p.name}`}
+                          value={p.teamId}
+                          onChange={(e) => onAssignTeam(p.sessionId, e.target.value || null)}
+                          className="rounded border border-white/15 bg-zinc-800 px-1.5 py-0.5 text-[10px] text-white"
+                        >
+                          <option value="">No team</option>
+                          {teams.map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                  </div>
+                ))}
               </div>
-              {selfIsOwner && !p.isSelf && (
-                <button
-                  type="button"
-                  onClick={() => onRemovePerson(p.sessionId)}
-                  className="shrink-0 rounded border border-red-400/50 px-2 py-1 text-[10px] text-red-200 hover:bg-red-600/30"
-                >
-                  Remove
-                </button>
-              )}
-            </div>
-          ))}
+            ))
+          )}
         </div>
       )}
     </aside>

@@ -31,17 +31,27 @@ export default async function DashboardPage() {
     redirect("/signin");
   }
 
-  const { data } = await supabase
+  const v2Res = await supabase
     .from("offices")
-    .select("id, name, invite_code, created_at")
+    .select("id, name, invite_code, created_at, template_id, max_people")
     .eq("owner_id", user.id)
     .order("created_at", { ascending: false });
+
+  let offices = (v2Res.data ?? []) as OwnerOfficeRow[];
+  if (v2Res.error?.code === "42703") {
+    const legacy = await supabase
+      .from("offices")
+      .select("id, name, invite_code, created_at")
+      .eq("owner_id", user.id)
+      .order("created_at", { ascending: false });
+    offices = (legacy.data ?? []) as OwnerOfficeRow[];
+  }
 
   return (
     <DashboardClient
       ownerId={user.id}
       ownerEmail={user.email ?? "Owner"}
-      initialOffices={(data ?? []) as OwnerOfficeRow[]}
+      initialOffices={offices}
     />
   );
 }

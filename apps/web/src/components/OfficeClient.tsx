@@ -7,6 +7,7 @@ import {
   AVATAR_COUNT,
   AVATAR_FRAMES,
   DEMO_BOT,
+  EMPTY_LAYOUT_CONFIG,
   MAX_NAME_LENGTH,
   MSG,
   OfficeState,
@@ -16,15 +17,19 @@ import {
   type FloorTheme,
   type IdlePayload,
   type JoinOptions,
+  type LayoutConfig,
   type MemberProfile,
+  type OfficeConfigPayload,
   type ProfileUpdatedPayload,
   type PublicTeamInfo,
   type RemovedPayload,
   type ServerErrorPayload,
   type Status,
+  type TemplateId,
 } from "@nearspace/shared";
 import { ChatPeoplePanel, type PersonItem } from "@/components/ChatPeoplePanel";
 import { DeviceCheck } from "@/components/DeviceCheck";
+import { ManageOfficeModal } from "@/components/ManageOfficeModal";
 import { ProfileModal } from "@/components/ProfileModal";
 import { ScreenShareView } from "@/components/ScreenShareView";
 import { SmallScreenGuard } from "@/components/SmallScreenGuard";
@@ -60,9 +65,10 @@ interface ResolvedOffice {
   roomId: string;
   name: string;
   isDemo: boolean;
-  templateId?: string;
-  floorTheme?: string;
+  templateId?: TemplateId;
+  floorTheme?: FloorTheme;
   maxPeople?: number;
+  layoutConfig?: LayoutConfig;
   authRequired: boolean;
   teams?: PublicTeamInfo[];
   rememberedMember?: MemberProfile | null;
@@ -406,7 +412,11 @@ export function OfficeClient({ inviteCode }: OfficeClientProps) {
           selfAvatarId={phase.avatarId}
           selfTeamId={phase.teamId}
           isAnonymous={phase.isAnonymous}
-          teams={resolved.teams ?? []}
+          inviteCode={inviteCode}
+          templateId={resolved.templateId ?? "company"}
+          initialFloorTheme={resolved.floorTheme ?? "warm"}
+          initialLayoutConfig={resolved.layoutConfig ?? EMPTY_LAYOUT_CONFIG}
+          initialTeams={resolved.teams ?? []}
           officeName={resolved.name}
           isDemo={resolved.isDemo}
           onLeft={onLeft}
@@ -587,7 +597,11 @@ function Office({
   selfAvatarId: initialSelfAvatarId,
   selfTeamId: initialSelfTeamId,
   isAnonymous,
-  teams,
+  inviteCode,
+  templateId: initialTemplateId,
+  initialFloorTheme,
+  initialLayoutConfig,
+  initialTeams,
   officeName,
   isDemo,
   onLeft,
@@ -601,7 +615,11 @@ function Office({
   selfAvatarId: number;
   selfTeamId: string | null;
   isAnonymous: boolean;
-  teams: PublicTeamInfo[];
+  inviteCode?: string;
+  templateId: TemplateId;
+  initialFloorTheme: FloorTheme;
+  initialLayoutConfig: LayoutConfig;
+  initialTeams: PublicTeamInfo[];
   officeName: string;
   isDemo: boolean;
   onLeft: () => void;
@@ -618,12 +636,16 @@ function Office({
   const [media, setMedia] = useState<MediaSnapshot>(EMPTY_MEDIA);
   const [panelOpen, setPanelOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [manageOpen, setManageOpen] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
   const [selfName, setSelfName] = useState(initialSelfName);
   const [selfAvatarId, setSelfAvatarId] = useState(initialSelfAvatarId);
   const [selfTeamId, setSelfTeamId] = useState<string | null>(initialSelfTeamId);
+  const [templateId, setTemplateId] = useState<TemplateId>(initialTemplateId);
+  const [teams, setTeams] = useState<PublicTeamInfo[]>(initialTeams);
+  const [layoutConfig, setLayoutConfig] = useState<LayoutConfig>(initialLayoutConfig);
   const [status, setStatus] = useState<Status>("free");
-  const [floorTheme, setFloorTheme] = useState<FloorTheme>("warm");
+  const [floorTheme, setFloorTheme] = useState<FloorTheme>(initialFloorTheme);
   const [officeMessages, setOfficeMessages] = useState<ChatRecord[]>([]);
   const [areaMessages, setAreaMessages] = useState<ChatRecord[]>([]);
   const [chatError, setChatError] = useState<string | null>(null);
@@ -752,6 +774,12 @@ function Office({
       setProfileError(null);
       setProfileOpen(false);
     });
+    const offConfig = room.onMessage(MSG.officeConfig, (cfg: OfficeConfigPayload) => {
+      setTemplateId(cfg.templateId);
+      setTeams(cfg.teams);
+      setLayoutConfig(cfg.layoutConfig);
+      bus.emit("officeConfig", cfg);
+    });
     const offRemoved = room.onMessage(MSG.removed, (p: RemovedPayload) => {
       kickedRef.current = true;
       onRemoved(p.reason);
@@ -770,6 +798,9 @@ function Office({
           avatarId: p.avatarId,
           status: p.status,
           areaId: p.areaId,
+          teamId: p.teamId,
+          x: p.x,
+          y: p.y,
           isOwner: p.isOwner,
           isSelf: id === room.sessionId,
         });
@@ -783,7 +814,16 @@ function Office({
     // Phaser touches `window` when imported, so load it only in the browser.
     void import("@/game/createGame").then(({ createGame }) => {
       if (cancelled || !host.current) return;
-      game = createGame(host.current, { room, bus, isDemo, officeName });
+      game = createGame(host.current, {
+        room,
+        bus,
+        isDemo,
+        officeName,
+        floorTheme: initialFloorTheme,
+        templateId: initialTemplateId,
+        teams: initialTeams,
+        layoutConfig: initialLayoutConfig,
+      });
     });
     return () => {
       cancelled = true;
@@ -796,11 +836,24 @@ function Office({
       offChatNew();
       offError();
       offProfile();
+      offConfig();
       offRemoved();
       offIdle();
       game?.destroy(true);
     };
-  }, [room, bus, isDemo, officeName, onLeft, onRemoved, onIdle]);
+  }, [
+    room,
+    bus,
+    isDemo,
+    officeName,
+    initialFloorTheme,
+    initialTemplateId,
+    initialTeams,
+    initialLayoutConfig,
+    onLeft,
+    onRemoved,
+    onIdle,
+  ]);
 
   useEffect(() => {
     const controller = new MediaController(room, prefs, setMedia);
@@ -1072,9 +1125,27 @@ function Office({
         chatError={chatError}
         onSendChat={sendChat}
         people={people}
+        teams={teams}
         selfIsOwner={selfIsOwner}
         removedSomeone={removedSomeone}
         onRemovePerson={removePerson}
+        onWalkToPerson={(p) => bus.emit("walkTo", { x: p.x, y: p.y })}
+        onAssignTeam={(sessionId, nextTeamId) =>
+          room.send(MSG.ownerAssignTeam, { sessionId, teamId: nextTeamId })
+        }
+      />
+
+      <ManageOfficeModal
+        open={manageOpen}
+        onClose={() => setManageOpen(false)}
+        inviteCode={inviteCode}
+        templateId={templateId}
+        teams={teams}
+        layoutConfig={layoutConfig}
+        onCreateTeam={(input) => room.send(MSG.ownerTeamCreate, input)}
+        onUpdateTeam={(input) => room.send(MSG.ownerTeamUpdate, input)}
+        onDeleteTeam={(id) => room.send(MSG.ownerTeamDelete, { teamId: id })}
+        onUpdateSlot={(input) => room.send(MSG.ownerSlotUpdate, input)}
       />
 
       <ProfileModal
@@ -1179,6 +1250,16 @@ function Office({
         >
           Profile
         </button>
+        {selfIsOwner && (
+          <button
+            type="button"
+            data-testid="manage-toggle"
+            onClick={() => setManageOpen(true)}
+            className="rounded-lg bg-white/15 px-3 py-2 font-medium text-white hover:bg-white/25"
+          >
+            Manage
+          </button>
+        )}
         <button
           type="button"
           onClick={() => void room.leave()}

@@ -1,4 +1,4 @@
-import type { FloorTheme } from "@nearspace/shared";
+import type { FloorTheme, OfficeConfigPayload, Vec2 } from "@nearspace/shared";
 
 /** A tiny typed event bus. Phaser and React talk only through this, never by importing each other. */
 export type Handler<T> = (payload: T) => void;
@@ -45,6 +45,10 @@ export interface GameEvents {
   setFloorTheme: FloorTheme;
   /** Adjust camera zoom (+delta, -delta, or "fit"). */
   setZoom: number | "fit";
+  /** Walk avatar toward a world position using A* pathfinding (never bypasses closed doors). */
+  walkTo: Vec2;
+  /** Live update of teams and template slot overrides from server. */
+  officeConfig: OfficeConfigPayload;
 }
 
 export type GameBus = Bus<GameEvents>;
