@@ -5,6 +5,7 @@ const ci = !!process.env.CI;
 export default defineConfig({
   testDir: "./e2e",
   fullyParallel: false,
+  workers: 1,
   forbidOnly: ci,
   retries: ci ? 1 : 0,
   reporter: ci ? "github" : "list",

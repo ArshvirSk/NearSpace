@@ -16,6 +16,7 @@ const hud = async (page: Page) => {
   return {
     x: Number(await el.getAttribute("data-x")),
     y: Number(await el.getAttribute("data-y")),
+    area: await el.getAttribute("data-area"),
     people: Number(await el.getAttribute("data-people")),
     others: JSON.parse((await el.getAttribute("data-others")) ?? "[]") as {
       x: number;
@@ -41,6 +42,8 @@ test("device check explains missing/blocked media and still lets you enter", asy
   await page.getByLabel("Your name").fill("NoCam");
   await page.getByRole("button", { name: "Enter" }).click();
   await expect(page.getByTestId("hud")).toHaveAttribute("data-x", /\d+/, { timeout: 20_000 });
+  await page.getByRole("button", { name: "Leave" }).click();
+  await expect(page.getByRole("status")).toContainText("left");
 });
 
 test("two people see each other move, proximity updates, and walls hold", async ({
@@ -48,42 +51,88 @@ test("two people see each other move, proximity updates, and walls hold", async 
 }, testInfo) => {
   const a = await enter(browser, "Asha", 2);
   const b = await enter(browser, "Ben", 5);
+  try {
+    await expect.poll(async () => (await hud(a)).people).toBe(2);
+    await expect.poll(async () => (await hud(b)).people).toBe(2);
 
-  await expect.poll(async () => (await hud(a)).people).toBe(2);
-  await expect.poll(async () => (await hud(b)).people).toBe(2);
+    // Both spawn near each other on the open floor, so proximity connects.
+    await expect(a.getByTestId("audience")).toContainText("Ben", { timeout: 5000 });
+    await expect(a.getByTestId("tile-Ben")).toBeVisible();
 
-  // Both spawn near each other on the open floor, so proximity connects.
-  await expect(a.getByTestId("audience")).toContainText("Ben", { timeout: 5000 });
-  await expect(a.getByTestId("tile-Ben")).toBeVisible();
+    await a.screenshot({ path: testInfo.outputPath("office-near.png") });
+    await testInfo.attach("office-near", { path: testInfo.outputPath("office-near.png") });
 
-  await a.screenshot({ path: testInfo.outputPath("office-near.png") });
-  await testInfo.attach("office-near", { path: testInfo.outputPath("office-near.png") });
+    // A walks up for 700 ms. B must see A's drawn position follow.
+    const startA = await hud(a);
+    const bSeesBefore = (await hud(b)).others[0]!;
+    await a.keyboard.down("w");
+    await a.waitForTimeout(700);
+    await a.keyboard.up("w");
+    await a.waitForTimeout(500);
+    const endA = await hud(a);
+    expect(startA.y - endA.y).toBeGreaterThan(60);
+    await expect
+      .poll(async () => Math.abs((await hud(b)).others[0]!.y - endA.y), { timeout: 3000 })
+      .toBeLessThan(4);
+    expect(Math.abs(bSeesBefore.y - endA.y)).toBeGreaterThan(60);
 
-  // A walks up for 700 ms. B must see A's drawn position follow.
-  const startA = await hud(a);
-  const bSeesBefore = (await hud(b)).others[0]!;
-  await a.keyboard.down("w");
-  await a.waitForTimeout(700);
-  await a.keyboard.up("w");
-  await a.waitForTimeout(500);
-  const endA = await hud(a);
-  expect(startA.y - endA.y).toBeGreaterThan(60);
-  await expect
-    .poll(async () => Math.abs((await hud(b)).others[0]!.y - endA.y), { timeout: 3000 })
-    .toBeLessThan(4);
-  expect(Math.abs(bSeesBefore.y - endA.y)).toBeGreaterThan(60);
+    // Walk left into the outer wall for 8 seconds: the box must stay inside the map
+    // and proximity must disconnect once beyond 200 px.
+    await a.keyboard.down("a");
+    await a.waitForTimeout(8000);
+    await a.keyboard.up("a");
+    const wall = await hud(a);
+    expect(wall.x).toBeGreaterThanOrEqual(32 + 10 - 1);
+    expect(wall.x).toBeLessThan(32 + 10 + 6);
+    await expect(a.getByTestId("audience")).toContainText("No one nearby", { timeout: 3000 });
+    await expect(a.getByTestId("tile-Ben")).toHaveCount(0);
 
-  // Walk left into the outer wall for 8 seconds: the box must stay inside the map
-  // and proximity must disconnect once beyond 200 px.
-  await a.keyboard.down("a");
-  await a.waitForTimeout(8000);
-  await a.keyboard.up("a");
-  const wall = await hud(a);
-  expect(wall.x).toBeGreaterThanOrEqual(32 + 10 - 1);
-  expect(wall.x).toBeLessThan(32 + 10 + 6);
-  await expect(a.getByTestId("audience")).toContainText("No one nearby", { timeout: 3000 });
-  await expect(a.getByTestId("tile-Ben")).toHaveCount(0);
+    await a.screenshot({ path: testInfo.outputPath("office-far.png") });
+    await testInfo.attach("office-far", { path: testInfo.outputPath("office-far.png") });
+  } finally {
+    await a.context().close();
+    await b.context().close();
+  }
+});
 
-  await a.screenshot({ path: testInfo.outputPath("office-far.png") });
-  await testInfo.attach("office-far", { path: testInfo.outputPath("office-far.png") });
+test("private room isolates audience from open floor", async ({ browser }, testInfo) => {
+  const a = await enter(browser, "Inside", 3);
+  const b = await enter(browser, "Outside", 6);
+  try {
+    await expect.poll(async () => (await hud(a)).people).toBe(2);
+
+    // Move A up into the clear corridor (y ~ 500), right to doorway col 32 (x ~ 1040), then into room-a.
+    await a.keyboard.down("w");
+    await a.waitForFunction(
+      () => Number(document.querySelector("[data-testid=hud]")?.getAttribute("data-y")) < 520,
+      { timeout: 8000 },
+    );
+    await a.keyboard.up("w");
+
+    await a.keyboard.down("d");
+    await a.waitForFunction(
+      () => Number(document.querySelector("[data-testid=hud]")?.getAttribute("data-x")) > 1030,
+      { timeout: 8000 },
+    );
+    await a.keyboard.up("d");
+
+    await a.keyboard.down("w");
+    await a.waitForFunction(
+      () => document.querySelector("[data-testid=hud]")?.getAttribute("data-area") === "room-a",
+      { timeout: 8000 },
+    );
+    await a.keyboard.up("w");
+
+    await expect(a.getByTestId("hud")).toContainText("Meeting room A");
+    await expect(a.getByTestId("audience")).toContainText("Alone in this room");
+    await expect(b.getByTestId("audience")).toContainText("No one nearby");
+
+    await a.screenshot({ path: testInfo.outputPath("office-private-room.png") });
+    await testInfo.attach("office-private-room", {
+      path: testInfo.outputPath("office-private-room.png"),
+    });
+  } finally {
+    await a.context().close();
+    await b.context().close();
+  }
 });
