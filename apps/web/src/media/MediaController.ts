@@ -316,6 +316,19 @@ export class MediaController {
       this.audioPlaybackBlocked = !room.canPlaybackAudio;
       this.emit();
     });
+    room.on(RoomEvent.Reconnecting, () => {
+      if (this.generation !== myGen || this.destroyed) return;
+      this.connection = "connecting";
+      this.errorMessage = null;
+      this.emit();
+    });
+    room.on(RoomEvent.Reconnected, () => {
+      if (this.generation !== myGen || this.destroyed) return;
+      this.connection = "connected";
+      this.errorMessage = null;
+      this.syncLocalState();
+      this.syncSubscriptions();
+    });
     room.on(RoomEvent.Disconnected, () => {
       if (this.generation !== myGen || this.destroyed) return;
       this.clearAttachedAudio();
@@ -689,6 +702,14 @@ export class MediaController {
   }
 
   retry(): void {
+    this.requestTokenForArea(this.selfAreaId(), true);
+  }
+
+  /** Called after Colyseus reconnects from a drop so LiveKit media & device state restore cleanly. */
+  handleNetworkReconnect(): void {
+    if (this.destroyed) return;
+    this.connectedIds.clear();
+    void this.disconnectLiveKit();
     this.requestTokenForArea(this.selfAreaId(), true);
   }
 

@@ -8,8 +8,10 @@ import {
   MAX_NAME_LENGTH,
   MSG,
   OfficeState,
+  RECONNECT_WINDOW_S,
   type ChatHistoryPayload,
   type ChatRecord,
+  type IdlePayload,
   type JoinOptions,
   type RemovedPayload,
   type ServerErrorPayload,
@@ -18,6 +20,7 @@ import {
 import { ChatPeoplePanel, type PersonItem } from "@/components/ChatPeoplePanel";
 import { DeviceCheck } from "@/components/DeviceCheck";
 import { ScreenShareView } from "@/components/ScreenShareView";
+import { SmallScreenGuard } from "@/components/SmallScreenGuard";
 import { VideoTiles } from "@/components/VideoTiles";
 import { createBus, type GameBus, type HudInfo } from "@/game/events";
 import { getPublicEnv, realtimeHttpBaseUrl } from "@/lib/env";
@@ -26,6 +29,7 @@ import { MediaController, type MediaSnapshot } from "@/media/MediaController";
 import type { InitialMediaPrefs } from "@/media/deviceCheck";
 
 const MAIN_OFFICE_ID = "main";
+const ACTIVITY_HEARTBEAT_MS = 15_000;
 
 const EMPTY_MEDIA: MediaSnapshot = {
   connection: "idle",
@@ -62,8 +66,9 @@ type Phase =
       name: string;
       avatarId: number;
     }
-  | { kind: "error"; message: string }
+  | { kind: "error"; message: string; isFull?: boolean }
   | { kind: "removed"; reason: string }
+  | { kind: "idle"; reason: string }
   | { kind: "left" };
 
 function AvatarPreview({ id, size = 56 }: { id: number; size?: number }) {
@@ -142,13 +147,17 @@ export function OfficeClient({ inviteCode }: OfficeClientProps) {
 
   const onLeft = useCallback(() => setPhase({ kind: "left" }), []);
   const onRemoved = useCallback((reason: string) => setPhase({ kind: "removed", reason }), []);
+  const onIdle = useCallback((reason: string) => setPhase({ kind: "idle", reason }), []);
 
-  async function join(e: React.FormEvent) {
-    e.preventDefault();
+  const performJoin = useCallback(async () => {
     if (!resolved) return;
     setPhase({ kind: "connecting" });
     const env = getPublicEnv();
     const trimmed = name.trim();
+    if (!trimmed) {
+      setPhase({ kind: "form" });
+      return;
+    }
 
     let accessToken: string | undefined;
     if (resolved.authRequired) {
@@ -190,6 +199,14 @@ export function OfficeClient({ inviteCode }: OfficeClientProps) {
         options,
         OfficeState,
       );
+      // Configure automatic reconnection covering the server's 30 s drop window.
+      room.reconnection.enabled = true;
+      room.reconnection.minUptime = 0;
+      room.reconnection.delay = 500;
+      room.reconnection.minDelay = 500;
+      room.reconnection.maxDelay = 3000;
+      room.reconnection.maxRetries = 20;
+
       setPhase({
         kind: "in",
         room,
@@ -200,15 +217,21 @@ export function OfficeClient({ inviteCode }: OfficeClientProps) {
       });
     } catch (err) {
       const raw = err instanceof Error ? err.message : "Could not connect";
+      const isFull = raw.toLowerCase().includes("maxclients") || raw.toLowerCase().includes("full");
       const friendly = raw.includes("blocked")
         ? "You have been removed from this office."
         : raw.includes("invalid_invite")
           ? "This invite link is no longer valid."
-          : raw.toLowerCase().includes("maxclients") || raw.includes("full")
-            ? "This office is full (15 people maximum). Please try again later."
+          : isFull
+            ? "This office is full (15 people maximum). Please try again in a few minutes."
             : raw;
-      setPhase({ kind: "error", message: friendly });
+      setPhase({ kind: "error", message: friendly, isFull });
     }
+  }, [resolved, name, avatarId, inviteCode, mediaPrefs]);
+
+  function join(e: React.FormEvent) {
+    e.preventDefault();
+    void performJoin();
   }
 
   // The room is owned here, not in <Office>, so React StrictMode's dev double-mount cannot drop it.
@@ -222,115 +245,181 @@ export function OfficeClient({ inviteCode }: OfficeClientProps) {
 
   if (inviteError) {
     return (
-      <main className="mx-auto flex min-h-screen max-w-md flex-col items-start justify-center gap-4 p-6">
-        <h1 className="text-2xl font-semibold">Can&apos;t open office</h1>
-        <p role="alert" className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm">
-          {inviteError}
-        </p>
-        <Link href="/" className="rounded bg-accent px-4 py-2 text-sm font-medium text-white">
-          Back home
-        </Link>
-      </main>
+      <>
+        <SmallScreenGuard />
+        <main className="mx-auto flex min-h-screen max-w-md flex-col items-start justify-center gap-4 p-6">
+          <h1 className="text-2xl font-semibold">Can&apos;t open office</h1>
+          <p role="alert" className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm">
+            {inviteError}
+          </p>
+          <Link href="/" className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white">
+            Back home
+          </Link>
+        </main>
+      </>
     );
   }
 
   if (!resolved) {
     return (
-      <main className="mx-auto flex min-h-screen max-w-md items-center justify-center p-6 text-sm text-muted">
-        Loading office…
-      </main>
+      <>
+        <SmallScreenGuard />
+        <main
+          role="status"
+          className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center gap-3 p-6 text-sm text-muted"
+        >
+          <div className="h-6 w-6 animate-spin rounded-full border-2 border-current/25 border-t-accent" />
+          <span>Loading office…</span>
+        </main>
+      </>
+    );
+  }
+
+  if (phase.kind === "removed") {
+    return (
+      <>
+        <SmallScreenGuard />
+        <main className="mx-auto flex min-h-screen max-w-md flex-col items-start justify-center gap-4 p-6">
+          <h1 className="text-2xl font-semibold">Removed from {resolved.name}</h1>
+          <p role="alert" className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm">
+            {phase.reason}
+          </p>
+          <Link href="/" className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white">
+            Back home
+          </Link>
+        </main>
+      </>
+    );
+  }
+
+  if (phase.kind === "idle") {
+    return (
+      <>
+        <SmallScreenGuard />
+        <main
+          data-testid="idle-screen"
+          className="mx-auto flex min-h-screen max-w-md flex-col items-start justify-center gap-4 p-6"
+        >
+          <h1 className="text-2xl font-semibold">Still there?</h1>
+          <p role="status" className="text-sm text-muted">
+            {phase.reason}
+          </p>
+          <div className="flex gap-3">
+            <button
+              type="button"
+              data-testid="rejoin-button"
+              onClick={() => void performJoin()}
+              className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white"
+            >
+              Rejoin
+            </button>
+            <Link
+              href="/"
+              className="rounded-lg border border-current/25 px-4 py-2 text-sm font-medium hover:bg-current/5"
+            >
+              Back home
+            </Link>
+          </div>
+        </main>
+      </>
     );
   }
 
   if (phase.kind === "in") {
     return (
-      <Office
-        room={phase.room}
-        bus={phase.bus}
-        prefs={phase.prefs}
-        selfName={phase.name}
-        selfAvatarId={phase.avatarId}
-        officeName={resolved.name}
-        onLeft={onLeft}
-        onRemoved={onRemoved}
-      />
+      <>
+        <SmallScreenGuard />
+        <Office
+          room={phase.room}
+          bus={phase.bus}
+          prefs={phase.prefs}
+          selfName={phase.name}
+          selfAvatarId={phase.avatarId}
+          officeName={resolved.name}
+          onLeft={onLeft}
+          onRemoved={onRemoved}
+          onIdle={onIdle}
+        />
+      </>
     );
   }
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-3xl flex-col justify-center gap-6 p-6">
-      <div>
-        <div className="flex items-center gap-2">
-          <h1 className="text-2xl font-semibold">{resolved.name}</h1>
-          {resolved.isDemo && (
-            <span className="rounded bg-accent/15 px-2 py-0.5 text-xs font-medium text-accent">
-              Demo
-            </span>
-          )}
+    <>
+      <SmallScreenGuard />
+      <main className="mx-auto flex min-h-screen max-w-3xl flex-col justify-center gap-6 p-6">
+        <div>
+          <div className="flex items-center gap-2">
+            <h1 className="text-2xl font-semibold">{resolved.name}</h1>
+            {resolved.isDemo && (
+              <span className="rounded bg-accent/15 px-2 py-0.5 text-xs font-medium text-accent">
+                Demo
+              </span>
+            )}
+          </div>
+          <p className="mt-1 text-sm text-muted">
+            Pick your name and avatar, check your mic and camera, then walk in.
+          </p>
         </div>
-        <p className="mt-1 text-sm text-muted">
-          Pick your name and avatar, check your mic and camera, then walk in.
-        </p>
-      </div>
-      {phase.kind === "error" && (
-        <p role="alert" className="rounded border border-red-500/50 p-3 text-sm">
-          {phase.message}
-        </p>
-      )}
-      {phase.kind === "removed" && (
-        <p role="alert" className="rounded border border-red-500/50 bg-red-500/10 p-3 text-sm">
-          {phase.reason}
-        </p>
-      )}
-      {phase.kind === "left" && (
-        <p role="status" className="rounded border border-current/30 p-3 text-sm">
-          You left the office.
-        </p>
-      )}
-      <form onSubmit={join} className="grid gap-6 md:grid-cols-2">
-        <div className="flex flex-col gap-4">
-          <label className="flex flex-col gap-1 text-sm">
-            Your name
-            <input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              maxLength={MAX_NAME_LENGTH}
-              required
-              className="rounded border border-current/30 bg-transparent px-3 py-2 text-base"
-            />
-          </label>
-          <fieldset className="flex flex-wrap gap-2">
-            <legend className="mb-1 text-sm">Avatar</legend>
-            {Array.from({ length: AVATAR_COUNT }, (_, i) => (
-              <label
-                key={i}
-                className={`cursor-pointer rounded border p-1 ${
-                  avatarId === i ? "border-accent ring-2 ring-accent" : "border-current/20"
-                }`}
-              >
-                <input
-                  type="radio"
-                  name="avatar"
-                  className="sr-only"
-                  checked={avatarId === i}
-                  onChange={() => setAvatarId(i)}
-                  aria-label={`Avatar ${i + 1}`}
-                />
-                <AvatarPreview id={i} />
-              </label>
-            ))}
-          </fieldset>
-          <button
-            type="submit"
-            disabled={phase.kind === "connecting" || name.trim() === ""}
-            className="mt-2 rounded bg-accent px-4 py-2.5 font-medium text-white disabled:opacity-50"
+        {phase.kind === "error" && (
+          <div
+            role="alert"
+            data-testid={phase.isFull ? "office-full" : "join-error"}
+            className="rounded-lg border border-red-500/50 bg-red-500/10 p-3 text-sm"
           >
-            {phase.kind === "connecting" ? "Connecting…" : "Enter"}
-          </button>
-        </div>
-        <DeviceCheck value={mediaPrefs} onChange={setMediaPrefs} />
-      </form>
-    </main>
+            {phase.message}
+          </div>
+        )}
+        {phase.kind === "left" && (
+          <p role="status" className="rounded-lg border border-current/30 p-3 text-sm">
+            You left the office.
+          </p>
+        )}
+        <form onSubmit={join} className="grid gap-6 md:grid-cols-2">
+          <div className="flex flex-col gap-4">
+            <label className="flex flex-col gap-1 text-sm">
+              Your name
+              <input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                maxLength={MAX_NAME_LENGTH}
+                required
+                className="rounded border border-current/30 bg-transparent px-3 py-2 text-base"
+              />
+            </label>
+            <fieldset className="flex flex-wrap gap-2">
+              <legend className="mb-1 text-sm">Avatar</legend>
+              {Array.from({ length: AVATAR_COUNT }, (_, i) => (
+                <label
+                  key={i}
+                  className={`cursor-pointer rounded border p-1 ${
+                    avatarId === i ? "border-accent ring-2 ring-accent" : "border-current/20"
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="avatar"
+                    className="sr-only"
+                    checked={avatarId === i}
+                    onChange={() => setAvatarId(i)}
+                    aria-label={`Avatar ${i + 1}`}
+                  />
+                  <AvatarPreview id={i} />
+                </label>
+              ))}
+            </fieldset>
+            <button
+              type="submit"
+              disabled={phase.kind === "connecting" || name.trim() === ""}
+              className="mt-2 rounded bg-accent px-4 py-2.5 font-medium text-white disabled:opacity-50"
+            >
+              {phase.kind === "connecting" ? "Connecting…" : "Enter"}
+            </button>
+          </div>
+          <DeviceCheck value={mediaPrefs} onChange={setMediaPrefs} />
+        </form>
+      </main>
+    </>
   );
 }
 
@@ -343,6 +432,7 @@ function Office({
   officeName,
   onLeft,
   onRemoved,
+  onIdle,
 }: {
   room: Room<OfficeState>;
   bus: GameBus;
@@ -352,10 +442,11 @@ function Office({
   officeName: string;
   onLeft: () => void;
   onRemoved: (reason: string) => void;
+  onIdle: (reason: string) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const mediaRef = useRef<MediaController | null>(null);
-  const removedRef = useRef(false);
+  const kickedRef = useRef(false);
   const [hud, setHud] = useState<HudInfo | null>(null);
   const [media, setMedia] = useState<MediaSnapshot>(EMPTY_MEDIA);
   const [panelOpen, setPanelOpen] = useState(false);
@@ -366,14 +457,60 @@ function Office({
   const [people, setPeople] = useState<PersonItem[]>([]);
   const [selfIsOwner, setSelfIsOwner] = useState(false);
   const [removedSomeone, setRemovedSomeone] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
+  const [reconnectLeftS, setReconnectLeftS] = useState(RECONNECT_WINDOW_S);
+
+  // Send throttled activity heartbeats on user input so reading/clicking keeps the session alive.
+  useEffect(() => {
+    let lastSent = 0;
+    const ping = () => {
+      const now = Date.now();
+      if (now - lastSent < ACTIVITY_HEARTBEAT_MS) return;
+      lastSent = now;
+      room.send(MSG.activity, {});
+    };
+    window.addEventListener("keydown", ping, { passive: true });
+    window.addEventListener("pointerdown", ping, { passive: true });
+    window.addEventListener("wheel", ping, { passive: true });
+    return () => {
+      window.removeEventListener("keydown", ping);
+      window.removeEventListener("pointerdown", ping);
+      window.removeEventListener("wheel", ping);
+    };
+  }, [room]);
+
+  // Countdown while reconnecting.
+  useEffect(() => {
+    if (!reconnecting) return;
+    const t = setInterval(() => {
+      setReconnectLeftS((s) => Math.max(0, s - 1));
+    }, 1000);
+    return () => clearInterval(t);
+  }, [reconnecting]);
 
   useEffect(() => {
     let game: { destroy: (removeCanvas: boolean) => void } | undefined;
     let cancelled = false;
     const offHud = bus.on("hud", setHud);
-    const offDisc = bus.on("disconnected", () => {
-      if (!removedRef.current) onLeft();
-    });
+
+    const handleDrop = () => {
+      if (kickedRef.current) return;
+      setReconnecting(true);
+      setReconnectLeftS(RECONNECT_WINDOW_S);
+    };
+    const handleReconnect = () => {
+      setReconnecting(false);
+      setReconnectLeftS(RECONNECT_WINDOW_S);
+      bus.emit("reconnected", undefined);
+      mediaRef.current?.handleNetworkReconnect();
+    };
+    const handleLeave = () => {
+      setReconnecting(false);
+      if (!kickedRef.current) onLeft();
+    };
+    room.onDrop(handleDrop);
+    room.onReconnect(handleReconnect);
+    room.onLeave(handleLeave);
 
     const offHistory = room.onMessage(MSG.chatHistory, (payload: ChatHistoryPayload) => {
       if (payload.scope === "office") setOfficeMessages(payload.messages);
@@ -391,8 +528,12 @@ function Office({
       if (err.scope === "chat" || err.scope === "room") setChatError(err.message);
     });
     const offRemoved = room.onMessage(MSG.removed, (p: RemovedPayload) => {
-      removedRef.current = true;
+      kickedRef.current = true;
       onRemoved(p.reason);
+    });
+    const offIdle = room.onMessage(MSG.idle, (p: IdlePayload) => {
+      kickedRef.current = true;
+      onIdle(p.reason);
     });
 
     const syncPeople = () => {
@@ -422,15 +563,18 @@ function Office({
     return () => {
       cancelled = true;
       clearInterval(peopleTimer);
+      room.onDrop.remove(handleDrop);
+      room.onReconnect.remove(handleReconnect);
+      room.onLeave.remove(handleLeave);
       offHud();
-      offDisc();
       offHistory();
       offChatNew();
       offError();
       offRemoved();
+      offIdle();
       game?.destroy(true);
     };
-  }, [room, bus, onLeft, onRemoved]);
+  }, [room, bus, onLeft, onRemoved, onIdle]);
 
   useEffect(() => {
     const controller = new MediaController(room, prefs, setMedia);
@@ -525,7 +669,20 @@ function Office({
           </div>
         </div>
 
-        {media.errorMessage && (
+        {reconnecting && (
+          <div
+            role="status"
+            data-testid="reconnecting-banner"
+            className="pointer-events-auto flex items-center gap-2 rounded-lg border border-amber-400/60 bg-zinc-900/95 px-4 py-2 text-xs text-amber-100 shadow-lg"
+          >
+            <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-amber-300/30 border-t-amber-300" />
+            <span>
+              Connection lost — reconnecting… ({reconnectLeftS}s left to restore your spot)
+            </span>
+          </div>
+        )}
+
+        {media.errorMessage && !reconnecting && (
           <div
             role="alert"
             data-testid="media-error"

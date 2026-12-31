@@ -34,8 +34,10 @@ export interface HudInfo {
 
 export interface GameEvents {
   hud: HudInfo;
-  /** The server closed our connection or it dropped. Phase 5 turns this into reconnect handling. */
+  /** The server closed our connection or the reconnect window expired. */
   disconnected: { code?: number };
+  /** Fired after Colyseus reconnects so Phaser re-syncs position from authoritative state. */
+  reconnected: undefined;
 }
 
 export type GameBus = Bus<GameEvents>;

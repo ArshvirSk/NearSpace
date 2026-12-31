@@ -145,7 +145,16 @@ export class OfficeScene extends Phaser.Scene {
       this.epoch = fix.epoch;
       this.path = [];
     });
-    this.room.onLeave((code) => this.bus.emit("disconnected", { code }));
+    const offReconnect = this.bus.on("reconnected", () => {
+      const p = this.room.state.players.get(this.room.sessionId);
+      if (p) {
+        this.pos = { x: p.x, y: p.y };
+        this.dir = (p.direction as Direction) || "down";
+      }
+      this.path = [];
+      this.lastSent = { x: NaN, y: NaN, moving: false, dir: this.dir };
+    });
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, offReconnect);
   }
 
   private makeFigure(name: string, avatarId: number): Figure {
