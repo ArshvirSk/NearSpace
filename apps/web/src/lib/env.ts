@@ -12,3 +12,20 @@ export type PublicEnv = z.infer<typeof publicEnvSchema>;
 export function parsePublicEnv(source: Record<string, string | undefined>): PublicEnv {
   return publicEnvSchema.parse(source);
 }
+
+/** Reads public browser env vars (must be accessed statically for Next.js inlining). */
+export function getPublicEnv(): PublicEnv {
+  return parsePublicEnv({
+    NEXT_PUBLIC_REALTIME_URL: process.env.NEXT_PUBLIC_REALTIME_URL,
+    NEXT_PUBLIC_SUPABASE_URL: process.env.NEXT_PUBLIC_SUPABASE_URL,
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+  });
+}
+
+export function isSupabaseConfigured(env: PublicEnv = getPublicEnv()): boolean {
+  return Boolean(env.NEXT_PUBLIC_SUPABASE_URL && env.NEXT_PUBLIC_SUPABASE_ANON_KEY);
+}
+
+export function realtimeHttpBaseUrl(wsUrl: string): string {
+  return wsUrl.replace(/^wss:/, "https:").replace(/^ws:/, "http:").replace(/\/$/, "");
+}
