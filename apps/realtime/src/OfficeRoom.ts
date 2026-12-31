@@ -4,6 +4,7 @@ import {
   CHAT_RATE_MAX,
   CHAT_RATE_WINDOW_MS,
   IDLE_TIMEOUT_MS,
+  MAX_PEOPLE_HARD_CAP,
   MAX_PEOPLE_PER_OFFICE,
   MEDIA_TOKEN_RATE_MAX,
   MEDIA_TOKEN_RATE_WINDOW_MS,
@@ -22,6 +23,7 @@ import {
   moveMessageSchema,
   officeMap,
   ownerRemoveSchema,
+  profileUpdateSchema,
   statusMessageSchema,
   validateMove,
   type ChatHistoryPayload,
@@ -29,13 +31,14 @@ import {
   type IdlePayload,
   type MoveBudget,
   type MoveCorrection,
+  type ProfileUpdatedPayload,
   type RemovedPayload,
   type ServerErrorPayload,
   type ShareDeniedPayload,
   type ShareGrantedPayload,
 } from "@nearspace/shared";
 import { LiveKitMediaService, MediaServiceError, type MediaService } from "./media";
-import { InMemoryDataStore, type DataStore } from "./store";
+import { InMemoryDataStore, canJoinTeam, type DataStore } from "./store";
 
 interface Motion {
   budget: MoveBudget;
@@ -46,6 +49,7 @@ interface Motion {
 interface VerifiedAuth {
   name: string;
   avatarId: number;
+  teamId: string | null;
   userId: string;
   isOwner: boolean;
   isAnonymous: boolean;
@@ -56,6 +60,7 @@ export interface OfficeRoomCreateOptions {
   officeId?: string;
   ownerId?: string | null;
   isDemo?: boolean;
+  maxPeople?: number;
 }
 
 /** Picks a free spot at or near the spawn so two joiners do not stack on one pixel. */
@@ -77,6 +82,7 @@ export interface OfficeRoomLimits {
   idleTimeoutMs?: number;
   idleCheckMs?: number;
   reconnectWindowS?: number;
+  maxPeople?: number;
 }
 
 export function createOfficeRoom(
@@ -87,9 +93,13 @@ export function createOfficeRoom(
   const idleTimeoutMs = limits.idleTimeoutMs ?? IDLE_TIMEOUT_MS;
   const idleCheckMs = limits.idleCheckMs ?? 30_000;
   const reconnectWindowS = limits.reconnectWindowS ?? RECONNECT_WINDOW_S;
+  const defaultMaxPeople = Math.max(
+    1,
+    Math.min(MAX_PEOPLE_HARD_CAP, limits.maxPeople ?? MAX_PEOPLE_PER_OFFICE),
+  );
 
   return class OfficeRoom extends Room<{ state: OfficeState }> {
-    override maxClients = MAX_PEOPLE_PER_OFFICE;
+    override maxClients = defaultMaxPeople;
     /** Offices are created explicitly, so an empty one must not vanish (and a full one must not fork). */
     override autoDispose = false;
     override state = new OfficeState();
@@ -119,8 +129,87 @@ export function createOfficeRoom(
       if (options?.roomId) this.roomId = options.roomId;
       this.officeId = options?.officeId ?? this.roomId;
       this.ownerId = options?.ownerId ?? null;
+      if (typeof options?.maxPeople === "number") {
+        this.maxClients = Math.max(1, Math.min(MAX_PEOPLE_HARD_CAP, options.maxPeople));
+      }
       this.patchRate = 50;
       this.maxMessagesPerSecond = 40;
+
+      this.onMessage(MSG.profileUpdate, async (client, raw: unknown) => {
+        const parsed = profileUpdateSchema.safeParse(raw);
+        if (!parsed.success) return;
+        const player = this.state.players.get(client.sessionId);
+        const auth = this.authBySession.get(client.sessionId);
+        if (!player || !auth) return;
+        this.touch(client.sessionId);
+
+        let nextTeamId: string | null = player.teamId || null;
+        if (parsed.data.teamId !== undefined) {
+          if (parsed.data.teamId === null) {
+            nextTeamId = null;
+          } else if (store.isConfigured()) {
+            const teams = await store.listTeams(this.officeId);
+            const target = teams.find((t) => t.id === parsed.data.teamId);
+            if (!target) {
+              const err: ServerErrorPayload = {
+                code: "team_forbidden",
+                scope: "room",
+                message: "That team does not exist.",
+              };
+              client.send(MSG.error, err);
+              return;
+            }
+            const existingMember = await store.getMember(this.officeId, player.userId);
+            if (
+              !canJoinTeam(target, {
+                isOwner: auth.isOwner,
+                currentMemberTeamId: existingMember?.teamId ?? auth.teamId,
+                suppliedToken: parsed.data.teamInviteToken,
+              })
+            ) {
+              const err: ServerErrorPayload = {
+                code: "team_forbidden",
+                scope: "room",
+                message:
+                  "This team is invite-only. Ask the owner to assign you or share the team invite token.",
+              };
+              client.send(MSG.error, err);
+              console.log(`team switch denied office=${this.officeId} session=${client.sessionId}`);
+              return;
+            }
+            nextTeamId = target.id;
+          } else {
+            nextTeamId = parsed.data.teamId;
+          }
+        }
+
+        const nextName = parsed.data.name ?? player.name;
+        const nextAvatar = parsed.data.avatarId ?? player.avatarId;
+        player.name = nextName;
+        player.avatarId = nextAvatar;
+        player.teamId = nextTeamId ?? "";
+        auth.name = nextName;
+        auth.avatarId = nextAvatar;
+        auth.teamId = nextTeamId;
+
+        if (store.isConfigured()) {
+          await store.upsertMember({
+            officeId: this.officeId,
+            userId: player.userId,
+            displayName: nextName,
+            avatarId: nextAvatar,
+            teamId: nextTeamId,
+            role: auth.isOwner ? "owner" : "member",
+          });
+        }
+
+        const reply: ProfileUpdatedPayload = {
+          name: nextName,
+          avatarId: nextAvatar,
+          teamId: nextTeamId,
+        };
+        client.send(MSG.profileUpdated, reply);
+      });
 
       // Disconnect clients after idleTimeoutMs with no movement, chat, status, or input activity.
       this.clock.setInterval(() => {
@@ -483,7 +572,7 @@ export function createOfficeRoom(
       console.log(`share stopped office=${this.roomId} area=${areaId} session=${sessionId}`);
     }
 
-    /** Validates join options, Supabase JWT, invite code and block list before a seat is used. */
+    /** Validates join options, Supabase JWT, invite code, block list, remembered profile and team access. */
     override async onAuth(client: Client, options: unknown): Promise<VerifiedAuth> {
       const parsed = joinOptionsSchema.safeParse(options);
       if (!parsed.success) throw new ServerError(400, "invalid_join_options");
@@ -493,6 +582,7 @@ export function createOfficeRoom(
         return {
           name: opts.name,
           avatarId: opts.avatarId,
+          teamId: opts.teamId ?? null,
           userId: client.sessionId,
           isOwner: false,
           isAnonymous: true,
@@ -511,13 +601,64 @@ export function createOfficeRoom(
         this.ownerId = office.ownerId;
       }
 
+      // Always check block list BEFORE reading remembered member profile.
       const blocked = await store.isBlocked(this.officeId, user.userId);
       if (blocked) throw new ServerError(403, "blocked");
 
       const isOwner = !user.isAnonymous && this.ownerId !== null && user.userId === this.ownerId;
-      return {
-        name: opts.name,
+      const existingMember = await store.getMember(this.officeId, user.userId);
+      const teams = await store.listTeams(this.officeId);
+
+      // Resolve requested team id (if provided) or open team slug (never grants access to team_only).
+      let resolvedTeamId: string | null = existingMember?.teamId ?? null;
+      if (opts.teamId) {
+        const target = teams.find((t) => t.id === opts.teamId);
+        if (!target) {
+          throw new ServerError(403, "team_forbidden");
+        }
+        if (
+          !canJoinTeam(target, {
+            isOwner,
+            currentMemberTeamId: existingMember?.teamId ?? null,
+            suppliedToken: opts.teamInviteToken,
+          })
+        ) {
+          throw new ServerError(403, "team_forbidden");
+        }
+        resolvedTeamId = target.id;
+      } else if (opts.teamSlug && !resolvedTeamId) {
+        const target = teams.find((t) => t.slug === opts.teamSlug);
+        // Only preselect open teams from a URL slug; unknown or team_only slugs fall back cleanly.
+        if (target && target.accessMode === "everyone") {
+          resolvedTeamId = target.id;
+        } else if (
+          target &&
+          target.accessMode === "team_only" &&
+          opts.teamInviteToken &&
+          canJoinTeam(target, {
+            isOwner,
+            currentMemberTeamId: null,
+            suppliedToken: opts.teamInviteToken,
+          })
+        ) {
+          resolvedTeamId = target.id;
+        }
+      }
+
+      // Persist/update remembered member profile (role always computed server-side).
+      const saved = await store.upsertMember({
+        officeId: this.officeId,
+        userId: user.userId,
+        displayName: opts.name,
         avatarId: opts.avatarId,
+        teamId: resolvedTeamId,
+        role: isOwner ? "owner" : "member",
+      });
+
+      return {
+        name: saved.displayName,
+        avatarId: saved.avatarId,
+        teamId: saved.teamId,
         userId: user.userId,
         isOwner,
         isAnonymous: user.isAnonymous,
@@ -531,6 +672,7 @@ export function createOfficeRoom(
       player.userId = auth.userId;
       player.name = auth.name;
       player.avatarId = auth.avatarId;
+      player.teamId = auth.teamId ?? "";
       player.isOwner = auth.isOwner;
       player.status = "free";
       player.x = spot.x;

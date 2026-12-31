@@ -68,6 +68,9 @@ beforeEach(() => {
     name: "Acme HQ",
     inviteCode: INVITE,
     isDemo: false,
+    templateId: "company",
+    floorTheme: "warm",
+    maxPeople: 30,
   });
   store.tokens.set("tok-owner", { userId: "owner-1", isAnonymous: false });
   store.tokens.set("tok-guest", { userId: "guest-1", isAnonymous: true });

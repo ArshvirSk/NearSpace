@@ -1,6 +1,6 @@
 import { createEndpoint, createRouter, defineRoom, defineServer, matchMaker } from "@colyseus/core";
 import { WebSocketTransport } from "@colyseus/ws-transport";
-import { inviteCodeSchema } from "@nearspace/shared";
+import { inviteCodeSchema, type MemberProfile } from "@nearspace/shared";
 import { createOfficeRoom, type OfficeRoomLimits } from "./OfficeRoom";
 import {
   allowedOriginsFromEnv,
@@ -9,7 +9,7 @@ import {
   supabaseConfigFromEnv,
 } from "./env";
 import { LiveKitMediaService, type MediaService } from "./media";
-import { InMemoryDataStore, SupabaseDataStore, type DataStore } from "./store";
+import { InMemoryDataStore, SupabaseDataStore, toPublicTeam, type DataStore } from "./store";
 
 /** Phase 1-3 local dev office room id (used when Supabase is not configured). */
 export const MAIN_OFFICE_ID = "main";
@@ -28,6 +28,7 @@ async function ensureOfficeRoom(office: {
   id: string;
   ownerId: string | null;
   isDemo: boolean;
+  maxPeople?: number;
 }): Promise<string> {
   const existing = ensuringRooms.get(office.id);
   if (existing) return existing;
@@ -40,6 +41,7 @@ async function ensureOfficeRoom(office: {
       officeId: office.id,
       ownerId: office.ownerId,
       isDemo: office.isDemo,
+      maxPeople: office.maxPeople,
     });
     return office.id;
   })().finally(() => {
@@ -48,6 +50,12 @@ async function ensureOfficeRoom(office: {
 
   ensuringRooms.set(office.id, task);
   return task;
+}
+
+function bearerToken(request: Request | undefined): string | null {
+  const header = request?.headers.get("authorization") ?? "";
+  const m = /^Bearer\s+(.+)$/i.exec(header.trim());
+  return m?.[1]?.trim() || null;
 }
 
 function corsHeaders(
@@ -103,7 +111,13 @@ export function buildServer(options: BuildServerOptions = {}) {
           roomId,
           name: parsed.data === "demo" ? "Nearspace Demo" : "Local Office",
           isDemo: parsed.data === "demo",
+          templateId: "company",
+          floorTheme: "warm",
+          maxPeople: 30,
           authRequired: false,
+          teams: [],
+          rememberedMember: null,
+          isBlocked: false,
         }),
         { status: 200, headers },
       );
@@ -117,6 +131,22 @@ export function buildServer(options: BuildServerOptions = {}) {
       });
     }
 
+    const teams = (await store.listTeams(office.id)).map(toPublicTeam);
+
+    // If caller supplied a Supabase access token, check block list BEFORE returning saved profile.
+    let rememberedMember: MemberProfile | null = null;
+    let isBlocked = false;
+    const token = bearerToken(ctx.request);
+    if (token) {
+      const user = await store.verifyUser(token);
+      if (user) {
+        isBlocked = await store.isBlocked(office.id, user.userId);
+        if (!isBlocked) {
+          rememberedMember = await store.getMember(office.id, user.userId);
+        }
+      }
+    }
+
     const roomId = await ensureOfficeRoom(office);
     return new Response(
       JSON.stringify({
@@ -124,7 +154,13 @@ export function buildServer(options: BuildServerOptions = {}) {
         roomId,
         name: office.name,
         isDemo: office.isDemo,
+        templateId: office.templateId,
+        floorTheme: office.floorTheme,
+        maxPeople: office.maxPeople,
         authRequired: true,
+        teams,
+        rememberedMember,
+        isBlocked,
       }),
       { status: 200, headers },
     );
