@@ -5,7 +5,7 @@ async function enter(browser: Browser, name: string, avatar: number) {
   const page = await context.newPage();
   await page.goto("/play");
   await page.getByLabel("Your name").fill(name);
-  await page.getByLabel(`Avatar ${avatar}`).check({ force: true });
+  await page.getByLabel(`Avatar ${avatar}`, { exact: true }).check({ force: true });
   await page.getByRole("button", { name: "Enter" }).click();
   await expect(page.getByTestId("hud")).toHaveAttribute("data-x", /\d+/, { timeout: 20_000 });
   return page;

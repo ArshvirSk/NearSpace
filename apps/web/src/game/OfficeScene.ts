@@ -2,8 +2,10 @@ import Phaser from "phaser";
 import type { Room } from "@colyseus/sdk";
 import {
   AVATAR_COUNT,
+  AVATAR_FRAMES,
   CONNECT_RADIUS,
   DEMO_BOT,
+  DISCONNECT_RADIUS,
   MOVE_SEND_HZ,
   MSG,
   PLAYER_SPEED,
@@ -13,10 +15,13 @@ import {
   moveWithSlide,
   officeMap,
   officeMapJson,
+  tilesV2,
   zoneNameAt,
   type Direction,
+  type FloorTheme,
   type MoveCorrection,
   type OfficeState,
+  type Status,
   type Vec2,
 } from "@nearspace/shared";
 import type { GameBus } from "./events";
@@ -25,31 +30,78 @@ export interface SceneData {
   room: Room<OfficeState>;
   bus: GameBus;
   isDemo?: boolean;
+  officeName?: string;
+  floorTheme?: FloorTheme;
 }
 
 /** Rows of the avatar sheet, in order. */
 const DIR_ROW: Record<Direction, number> = { down: 0, left: 1, right: 2, up: 3 };
-const SHEET_COLUMNS = AVATAR_COUNT * 3;
+const SHEET_COLUMNS = AVATAR_COUNT * AVATAR_FRAMES;
 const frameOf = (avatarId: number, dir: Direction, step: number) =>
-  DIR_ROW[dir] * SHEET_COLUMNS + avatarId * 3 + step;
+  DIR_ROW[dir] * SHEET_COLUMNS +
+  Math.max(0, Math.min(AVATAR_COUNT - 1, avatarId)) * AVATAR_FRAMES +
+  step;
+
+const IDX = tilesV2.index as Record<string, number>;
+const tileId = (key: string): number => IDX[key] ?? 0;
+
+const THEME_FLOOR: Record<FloorTheme, [string, string]> = {
+  warm: ["FLOOR_WARM_A", "FLOOR_WARM_B"],
+  slate: ["FLOOR_SLATE_A", "FLOOR_SLATE_B"],
+  studio: ["FLOOR_STUDIO_A", "FLOOR_STUDIO_B"],
+};
+
+const THEME_BG: Record<FloorTheme, string> = {
+  warm: "#b98f68",
+  slate: "#a3aab1",
+  studio: "#d2cec5",
+};
+
+const STATUS_COLORS: Record<Status, number> = {
+  free: 0x10b981,
+  busy: 0xef4444,
+  away: 0xf59e0b,
+};
+
 /** How quickly remote avatars catch up with the server position (per second). */
 const REMOTE_CATCHUP = 14;
+const DOOR_OPEN_RADIUS = 74;
 
 interface Figure {
   sprite: Phaser.GameObjects.Sprite;
   label: Phaser.GameObjects.Text;
+  statusDot: Phaser.GameObjects.Arc;
   avatarId: number;
   dir: Direction;
   moving: boolean;
+  status: Status;
+}
+
+interface DoorVisual {
+  cx: number;
+  cy: number;
+  left: Phaser.GameObjects.Image;
+  right: Phaser.GameObjects.Image;
+  open: boolean;
+}
+
+function getTileLayer(name: string): number[] | undefined {
+  const layer = officeMapJson.layers.find((l) => l.type === "tilelayer" && l.name === name);
+  return layer && layer.type === "tilelayer" ? layer.data : undefined;
 }
 
 export class OfficeScene extends Phaser.Scene {
   private room!: Room<OfficeState>;
   private bus!: GameBus;
   private isDemo = false;
+  private officeName = "Nearspace HQ";
+  private currentTheme: FloorTheme = "warm";
 
+  private floorTiles: { img: Phaser.GameObjects.Image; tx: number; ty: number }[] = [];
+  private doors: DoorVisual[] = [];
   private me!: Figure;
   private proximityRing!: Phaser.GameObjects.Arc;
+  private ringAlpha = 0;
   private botPulse?: Phaser.GameObjects.Arc;
   private pos: Vec2 = { x: 0, y: 0 };
   private dir: Direction = "down";
@@ -63,6 +115,8 @@ export class OfficeScene extends Phaser.Scene {
   private cursors!: Phaser.Types.Input.Keyboard.CursorKeys;
   private others = new Map<string, Figure>();
   private privateLabels = new Map<string, Phaser.GameObjects.Text>();
+  private baseZoom = 1.45;
+  private userZoomOffset = 0;
 
   constructor() {
     super("office");
@@ -72,89 +126,267 @@ export class OfficeScene extends Phaser.Scene {
     this.room = data.room;
     this.bus = data.bus;
     this.isDemo = Boolean(data.isDemo);
+    this.officeName = data.officeName?.trim() || "Nearspace HQ";
+    this.currentTheme = data.floorTheme ?? "warm";
   }
 
   preload() {
-    this.load.tilemapTiledJSON("office", officeMapJson as unknown as object);
-    this.load.image("tileset", "/assets/tileset.png");
-    this.load.spritesheet("avatars", "/assets/avatars.png", {
+    this.load.spritesheet("tilesV2", "/assets/office-tiles-v2.png", {
+      frameWidth: TILE_SIZE,
+      frameHeight: TILE_SIZE,
+    });
+    this.load.spritesheet("avatarsV2", "/assets/avatars-v2.png", {
       frameWidth: TILE_SIZE,
       frameHeight: TILE_SIZE,
     });
   }
 
+  private minFillZoom() {
+    const zX = this.scale.width / officeMap.widthPx;
+    const zY = this.scale.height / officeMap.heightPx;
+    return Math.max(zX, zY, 1);
+  }
+
+  private applyZoom() {
+    const minZ = this.minFillZoom();
+    const target = Math.max(
+      minZ,
+      Math.min(3.2, Math.max(this.baseZoom, minZ) + this.userZoomOffset),
+    );
+    this.cameras.main.setZoom(target);
+  }
+
   create() {
-    const map = this.make.tilemap({ key: "office" });
-    const tileset = map.addTilesetImage("office", "tileset");
-    if (!tileset) throw new Error("tileset missing");
-    for (const [depth, name] of ["floor", "walls", "furniture"].entries()) {
-      map.createLayer(name, tileset, 0, 0)?.setDepth(depth);
+    const W = officeMap.tilesWide;
+    const H = officeMap.tilesHigh;
+    const warmAGid = tileId("FLOOR_WARM_A") + 1;
+    const warmBGid = tileId("FLOOR_WARM_B") + 1;
+    const [fa, fb] = THEME_FLOOR[this.currentTheme];
+
+    // 1. Floor layer (swappable theme tiles tagged in floorTiles)
+    const floorData = getTileLayer("floor") ?? [];
+    for (let ty = 0; ty < H; ty++) {
+      for (let tx = 0; tx < W; tx++) {
+        const gid = floorData[ty * W + tx] ?? 0;
+        if (gid === 0) continue;
+        const isThemeable = gid === warmAGid || gid === warmBGid;
+        const frame = isThemeable ? tileId((tx + ty) % 2 === 0 ? fa : fb) : gid - 1;
+        const img = this.add
+          .image(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, "tilesV2", frame)
+          .setDepth(0);
+        if (isThemeable) this.floorTiles.push({ img, tx, ty });
+      }
     }
 
-    // Subtle zone labels directly on the floor; private rooms also display live occupancy.
-    for (const a of officeMap.areas) {
-      const labelText = a.isPrivate ? `${a.name} · Private (0)` : a.name;
-      const labelY = a.isPrivate
-        ? a.y + 28
-        : a.name === "Entrance"
-          ? a.y + a.height - 32
-          : a.y + 16;
-      const t = this.add
-        .text(a.x + a.width / 2, labelY, labelText, {
-          fontFamily: "system-ui, sans-serif",
-          fontSize: "12px",
-          fontStyle: a.isPrivate ? "bold" : "normal",
-          color: a.isPrivate ? "#1e3a8a" : "#4b5563",
-          backgroundColor: a.isPrivate ? "#ffffffcc" : "#ffffff88",
-          padding: { x: 6, y: 2 },
-        })
-        .setOrigin(0.5, 0)
-        .setDepth(4);
-      if (a.isPrivate) this.privateLabels.set(a.areaId, t);
+    // 2. Non-blocking flat decor layer (rugs, wall shadow, welcome mat)
+    const decorData = getTileLayer("decor") ?? [];
+    for (let ty = 0; ty < H; ty++) {
+      for (let tx = 0; tx < W; tx++) {
+        const gid = decorData[ty * W + tx] ?? 0;
+        if (gid === 0) continue;
+        this.add
+          .image(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, "tilesV2", gid - 1)
+          .setDepth(gid - 1 === tileId("SHADOW_WALL") ? 3 : 1);
+      }
     }
 
-    // Labelled local audio bot for solo demo visitors (zero LiveKit minutes).
-    if (this.isDemo) {
-      this.botPulse = this.add
-        .circle(DEMO_BOT.x, DEMO_BOT.y, 26, 0x10b981, 0.14)
-        .setStrokeStyle(1.5, 0x10b981, 0.55)
-        .setDepth(6);
-      const bot = this.makeFigure(DEMO_BOT.name, DEMO_BOT.avatarId);
-      bot.label.setStyle({ backgroundColor: "#0f766ee6", color: "#ffffff" });
-      this.placeFigure(bot, DEMO_BOT.x, DEMO_BOT.y);
-      this.tweens.add({
-        targets: this.botPulse,
-        scale: { from: 0.9, to: 1.9 },
-        alpha: { from: 0.65, to: 0 },
-        duration: 1800,
-        repeat: -1,
-        ease: "Sine.easeOut",
+    // 3. Y-depth sorted blocking layers: walls & furniture
+    const wallsData = getTileLayer("walls") ?? [];
+    const glassVGid = tileId("GLASS_V") + 1;
+    const wallCapGid = tileId("WALL_CAP") + 1;
+    for (let ty = 0; ty < H; ty++) {
+      for (let tx = 0; tx < W; tx++) {
+        const gid = wallsData[ty * W + tx] ?? 0;
+        if (gid === 0) continue;
+        const depth =
+          ty === 0
+            ? TILE_SIZE
+            : gid === wallCapGid
+              ? officeMap.heightPx + 10
+              : gid === glassVGid
+                ? (ty + 1) * TILE_SIZE - 1
+                : (ty + 1) * TILE_SIZE;
+        this.add
+          .image(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, "tilesV2", gid - 1)
+          .setDepth(depth);
+      }
+    }
+
+    const furnitureData = getTileLayer("furniture") ?? [];
+    const dividerSet = new Set([
+      tileId("DIVIDER_BLUE") + 1,
+      tileId("DIVIDER_SAGE") + 1,
+      tileId("DIVIDER_RUST") + 1,
+      tileId("DIVIDER_GOLD") + 1,
+    ]);
+    for (let ty = 0; ty < H; ty++) {
+      for (let tx = 0; tx < W; tx++) {
+        const gid = furnitureData[ty * W + tx] ?? 0;
+        if (gid === 0) continue;
+        const depth = dividerSet.has(gid) ? ty * TILE_SIZE + 22 : (ty + 1) * TILE_SIZE;
+        this.add
+          .image(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, "tilesV2", gid - 1)
+          .setDepth(depth);
+      }
+    }
+
+    // 4. Non-blocking chairs (rendered slightly behind avatars standing on the seat)
+    const chairsData = getTileLayer("chairs") ?? [];
+    for (let ty = 0; ty < H; ty++) {
+      for (let tx = 0; tx < W; tx++) {
+        const gid = chairsData[ty * W + tx] ?? 0;
+        if (gid === 0) continue;
+        this.add
+          .image(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, "tilesV2", gid - 1)
+          .setDepth(ty * TILE_SIZE + 14);
+      }
+    }
+
+    // 5. Animated sliding glass doors on private rooms
+    for (const d of officeMap.doors) {
+      const tx = Math.floor(d.x / TILE_SIZE);
+      const ty = Math.floor(d.y / TILE_SIZE);
+      const left = this.add
+        .image(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, "tilesV2", tileId("DOOR_CLOSED_L"))
+        .setDepth((ty + 1) * TILE_SIZE);
+      const right = this.add
+        .image((tx + 1) * TILE_SIZE + 16, ty * TILE_SIZE + 16, "tilesV2", tileId("DOOR_CLOSED_R"))
+        .setDepth((ty + 1) * TILE_SIZE);
+      this.doors.push({
+        cx: d.x + d.width / 2,
+        cy: d.y + d.height / 2,
+        left,
+        right,
+        open: false,
       });
     }
 
-    // One walking animation per avatar and direction.
+    // 6. Crisp, unclipped zone & room signs
+    for (const a of officeMap.areas) {
+      if (a.isPrivate) {
+        const sign = this.add
+          .text(a.x + a.width / 2, a.y + a.height + 26, `${a.name} · Closed (0)`, {
+            fontFamily: "system-ui, sans-serif",
+            fontSize: "10px",
+            fontStyle: "bold",
+            color: "#1e3a8a",
+            backgroundColor: "#ffffffee",
+            padding: { x: 6, y: 2 },
+            resolution: 2,
+          })
+          .setOrigin(0.5, 0)
+          .setDepth(1500);
+        this.privateLabels.set(a.areaId, sign);
+      } else if (a.spaceType === "reception") {
+        this.add
+          .text(a.x + 3.5 * TILE_SIZE, a.y + 1.15 * TILE_SIZE, `${this.officeName} · RECEPTION`, {
+            fontFamily: "system-ui, sans-serif",
+            fontSize: "9.5px",
+            fontStyle: "bold",
+            color: "#5b4128",
+            backgroundColor: "#fff8e8ee",
+            padding: { x: 6, y: 2 },
+            resolution: 2,
+          })
+          .setOrigin(0.5, 0)
+          .setDepth(1450);
+      } else if (a.spaceType === "focus") {
+        this.add
+          .text(a.x + a.width / 2, a.y + a.height - 8, "Focus Zone · Quiet", {
+            fontFamily: "system-ui, sans-serif",
+            fontSize: "9.5px",
+            fontStyle: "bold",
+            color: "#14532d",
+            backgroundColor: "#f0fdf4ee",
+            padding: { x: 6, y: 2 },
+            resolution: 2,
+          })
+          .setOrigin(0.5, 1)
+          .setDepth(1450);
+      } else {
+        const labelY =
+          a.spaceType === "lounge"
+            ? a.y + 12
+            : a.spaceType === "cafeteria"
+              ? a.y + 10
+              : a.name === "Product"
+                ? a.y + 28
+                : a.y + 42;
+        this.add
+          .text(a.x + a.width / 2, labelY, a.name.toUpperCase(), {
+            fontFamily: "system-ui, sans-serif",
+            fontSize: "9.5px",
+            fontStyle: "bold",
+            color: a.accent ?? "#374151",
+            backgroundColor: "#ffffffea",
+            padding: { x: 6, y: 2 },
+            resolution: 2,
+          })
+          .setOrigin(0.5, 0)
+          .setDepth(1450);
+      }
+    }
+
+    // 7. Create idle breathing + walk animations for all 14 avatars
     for (let a = 0; a < AVATAR_COUNT; a++) {
       for (const dir of Object.keys(DIR_ROW) as Direction[]) {
         this.anims.create({
+          key: `idle-${a}-${dir}`,
+          frames: [0, 1].map((s) => ({ key: "avatarsV2", frame: frameOf(a, dir, s) })),
+          frameRate: 1.8,
+          repeat: -1,
+        });
+        this.anims.create({
           key: `walk-${a}-${dir}`,
-          frames: [0, 1, 0, 2].map((s) => ({ key: "avatars", frame: frameOf(a, dir, s) })),
+          frames: [2, 0, 3, 0].map((s) => ({ key: "avatarsV2", frame: frameOf(a, dir, s) })),
           frameRate: 8,
           repeat: -1,
         });
       }
     }
 
+    // 8. Labelled local audio bot for solo demo visitors (zero LiveKit minutes)
+    if (this.isDemo) {
+      this.botPulse = this.add
+        .circle(DEMO_BOT.x, DEMO_BOT.y - 4, 20, 0x10b981, 0.14)
+        .setStrokeStyle(1.5, 0x10b981, 0.7)
+        .setDepth(DEMO_BOT.y + 1);
+      const bot = this.makeFigure(DEMO_BOT.name, DEMO_BOT.avatarId, "free");
+      bot.label.setStyle({ backgroundColor: "#0f766ee6", color: "#ffffff" });
+      this.placeFigure(bot, DEMO_BOT.x, DEMO_BOT.y);
+      this.tweens.add({
+        targets: this.botPulse,
+        scale: { from: 0.9, to: 1.85 },
+        alpha: { from: 0.75, to: 0 },
+        duration: 1800,
+        repeat: -1,
+        ease: "Sine.easeOut",
+      });
+    }
+
+    // 9. Self avatar + subtle fading proximity ring
     const self = this.room.state.players.get(this.room.sessionId);
     this.pos = { x: self?.x ?? officeMap.spawn.x, y: self?.y ?? officeMap.spawn.y };
     this.proximityRing = this.add
-      .circle(this.pos.x, this.pos.y, CONNECT_RADIUS, 0x2f6fed, 0.04)
-      .setStrokeStyle(1.5, 0x2f6fed, 0.25)
-      .setDepth(5);
-    this.me = this.makeFigure(self?.name ?? "You", self?.avatarId ?? 0);
+      .circle(this.pos.x, this.pos.y, CONNECT_RADIUS, 0x2f6fed, 0.05)
+      .setStrokeStyle(1.5, 0x2f6fed, 0.35)
+      .setAlpha(0)
+      .setDepth(4);
+    this.me = this.makeFigure(
+      self?.name ?? "You",
+      self?.avatarId ?? 0,
+      ((self?.status as Status) || "free") as Status,
+    );
+    this.placeFigure(this.me, this.pos.x, this.pos.y);
 
+    // 10. Camera fills 100% of window, follows avatar smoothly with zoom controls
     this.cameras.main.setBounds(0, 0, officeMap.widthPx, officeMap.heightPx);
-    this.cameras.main.startFollow(this.me.sprite, true, 0.12, 0.12);
-    this.cameras.main.setBackgroundColor("#1c1d1f");
+    this.cameras.main.centerOn(this.pos.x, this.pos.y);
+    this.cameras.main.startFollow(this.me.sprite, true, 0.14, 0.14);
+    this.cameras.main.setBackgroundColor(THEME_BG[this.currentTheme]);
+    this.baseZoom = 1.45;
+    this.applyZoom();
+    this.scale.on("resize", () => this.applyZoom());
 
     const kb = this.input.keyboard;
     if (!kb) throw new Error("keyboard input unavailable");
@@ -168,12 +400,12 @@ export class OfficeScene extends Phaser.Scene {
       this.path = findPath(officeMap, this.pos, { x: pointer.worldX, y: pointer.worldY });
     });
 
-    // The server tells us when it disagrees with a move. We snap and use the new epoch.
     this.room.onMessage(MSG.moveCorrect, (fix: MoveCorrection) => {
       this.pos = { x: fix.x, y: fix.y };
       this.epoch = fix.epoch;
       this.path = [];
     });
+
     const offReconnect = this.bus.on("reconnected", () => {
       const p = this.room.state.players.get(this.room.sessionId);
       if (p) {
@@ -183,33 +415,66 @@ export class OfficeScene extends Phaser.Scene {
       this.path = [];
       this.lastSent = { x: NaN, y: NaN, moving: false, dir: this.dir };
     });
-    this.events.once(Phaser.Scenes.Events.SHUTDOWN, offReconnect);
+
+    const offTheme = this.bus.on("setFloorTheme", (theme) => {
+      this.currentTheme = theme;
+      this.cameras.main.setBackgroundColor(THEME_BG[theme]);
+      const [a, b] = THEME_FLOOR[theme];
+      for (const ft of this.floorTiles) {
+        ft.img.setFrame(tileId((ft.tx + ft.ty) % 2 === 0 ? a : b));
+      }
+    });
+
+    const offZoom = this.bus.on("setZoom", (delta) => {
+      if (delta === "fit") {
+        this.userZoomOffset = this.minFillZoom() - Math.max(this.baseZoom, this.minFillZoom());
+      } else {
+        this.userZoomOffset = Math.max(-0.8, Math.min(1.6, this.userZoomOffset + delta));
+      }
+      this.applyZoom();
+    });
+
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      offReconnect();
+      offTheme();
+      offZoom();
+    });
   }
 
-  private makeFigure(name: string, avatarId: number): Figure {
-    const sprite = this.add.sprite(0, 0, "avatars", frameOf(avatarId, "down", 0)).setDepth(10);
+  private makeFigure(name: string, avatarId: number, status: Status = "free"): Figure {
+    const safeAvatar = Math.max(0, Math.min(AVATAR_COUNT - 1, avatarId));
+    const sprite = this.add.sprite(0, 0, "avatarsV2", frameOf(safeAvatar, "down", 0));
+    sprite.play(`idle-${safeAvatar}-down`);
     const label = this.add
       .text(0, 0, name, {
         fontFamily: "system-ui, sans-serif",
-        fontSize: "11px",
+        fontSize: "9.5px",
+        fontStyle: "bold",
         color: "#ffffff",
-        backgroundColor: "#00000088",
-        padding: { x: 3, y: 1 },
+        backgroundColor: "#18181bd9",
+        padding: { x: 4, y: 1.5 },
+        resolution: 2,
       })
       .setOrigin(0.5, 1)
-      .setDepth(11);
-    return { sprite, label, avatarId, dir: "down", moving: false };
+      .setDepth(2000);
+    const statusDot = this.add
+      .circle(0, 0, 2.6, STATUS_COLORS[status])
+      .setStrokeStyle(1, 0x18181b)
+      .setDepth(2001);
+    return { sprite, label, statusDot, avatarId: safeAvatar, dir: "down", moving: false, status };
   }
 
   private placeFigure(f: Figure, x: number, y: number) {
-    // The avatar's feet sit on (x, y); the sprite is drawn a little above it.
-    f.sprite.setPosition(x, y - 6);
-    f.label.setPosition(x, y - 26);
+    // Feet sit on (x, y); Y-depth sorting places avatars behind/in front of furniture accurately.
+    f.sprite.setPosition(x, y - 10).setDepth(y);
+    f.label.setPosition(x, y - 30);
+    f.statusDot.setPosition(x - f.label.width / 2 - 4, f.label.y - f.label.height / 2);
   }
 
   private show(f: Figure, dir: Direction, moving: boolean) {
-    if (moving) {
-      f.sprite.play({ key: `walk-${f.avatarId}-${dir}`, repeat: -1 }, true);
+    const animKey = `${moving ? "walk" : "idle"}-${f.avatarId}-${dir}`;
+    if (this.anims.exists(animKey)) {
+      f.sprite.play({ key: animKey, repeat: -1 }, true);
     } else {
       f.sprite.stop();
       f.sprite.setFrame(frameOf(f.avatarId, dir, 0));
@@ -221,6 +486,8 @@ export class OfficeScene extends Phaser.Scene {
   override update(time: number, deltaMs: number) {
     this.updateSelf(time, deltaMs);
     this.updateOthers(deltaMs);
+    this.updateDoors();
+    this.updateProximityRing(deltaMs);
     this.updateHud(time);
   }
 
@@ -268,15 +535,79 @@ export class OfficeScene extends Phaser.Scene {
         (vy / len) * PLAYER_SPEED * dt,
       );
       moved = this.pos.x !== before.x || this.pos.y !== before.y;
-      if (!moved) this.path = []; // stuck against something
+      if (!moved) this.path = [];
       this.dir = Math.abs(vx) > Math.abs(vy) ? (vx < 0 ? "left" : "right") : vy < 0 ? "up" : "down";
     }
 
+    // Keep self name/avatar/status synced if edited inside the office
+    const self = this.room.state.players.get(this.room.sessionId);
+    if (self) {
+      if (self.name && self.name !== this.me.label.text) this.me.label.setText(self.name);
+      const nextAvatar = Math.max(0, Math.min(AVATAR_COUNT - 1, self.avatarId));
+      if (nextAvatar !== this.me.avatarId) {
+        this.me.avatarId = nextAvatar;
+        this.show(this.me, this.dir, moved);
+      }
+      const nextStatus = ((self.status as Status) || "free") as Status;
+      if (nextStatus !== this.me.status) {
+        this.me.status = nextStatus;
+        this.me.statusDot.setFillStyle(STATUS_COLORS[nextStatus]);
+      }
+    }
+
     this.placeFigure(this.me, this.pos.x, this.pos.y);
-    this.proximityRing.setPosition(this.pos.x, this.pos.y);
-    this.proximityRing.setVisible(areaAt(officeMap, this.pos.x, this.pos.y) === "open");
-    this.show(this.me, this.dir, moved);
+    if (moved !== this.me.moving || this.dir !== this.me.dir) {
+      this.show(this.me, this.dir, moved);
+    }
     this.sendMove(time, moved);
+  }
+
+  private updateProximityRing(deltaMs: number) {
+    this.proximityRing.setPosition(this.pos.x, this.pos.y);
+    const inOpen = areaAt(officeMap, this.pos.x, this.pos.y) === "open";
+    let someoneNear = false;
+    if (inOpen) {
+      if (
+        this.isDemo &&
+        Math.hypot(DEMO_BOT.x - this.pos.x, DEMO_BOT.y - this.pos.y) <= DISCONNECT_RADIUS
+      ) {
+        someoneNear = true;
+      }
+      if (!someoneNear) {
+        for (const [id, p] of this.room.state.players.entries()) {
+          if (id === this.room.sessionId || p.areaId !== "open") continue;
+          if (Math.hypot(p.x - this.pos.x, p.y - this.pos.y) <= DISCONNECT_RADIUS) {
+            someoneNear = true;
+            break;
+          }
+        }
+      }
+    }
+    const targetAlpha = someoneNear ? 0.95 : 0;
+    const step = Math.min(1, (deltaMs / 1000) * 5);
+    this.ringAlpha += (targetAlpha - this.ringAlpha) * step;
+    this.proximityRing.setAlpha(this.ringAlpha);
+    this.proximityRing.setVisible(this.ringAlpha > 0.02);
+  }
+
+  private updateDoors() {
+    for (const d of this.doors) {
+      let shouldOpen = false;
+      for (const p of this.room.state.players.values()) {
+        if (Math.hypot(p.x - d.cx, p.y - d.cy) <= DOOR_OPEN_RADIUS) {
+          shouldOpen = true;
+          break;
+        }
+      }
+      if (!shouldOpen && Math.hypot(this.pos.x - d.cx, this.pos.y - d.cy) <= DOOR_OPEN_RADIUS) {
+        shouldOpen = true;
+      }
+      if (shouldOpen !== d.open) {
+        d.open = shouldOpen;
+        d.left.setFrame(tileId(shouldOpen ? "DOOR_OPEN_L" : "DOOR_CLOSED_L"));
+        d.right.setFrame(tileId(shouldOpen ? "DOOR_OPEN_R" : "DOOR_CLOSED_R"));
+      }
+    }
   }
 
   /** At most MOVE_SEND_HZ per second, and only when something changed. */
@@ -305,18 +636,27 @@ export class OfficeScene extends Phaser.Scene {
     for (const [id, p] of players.entries()) {
       if (id === this.room.sessionId) continue;
       let f = this.others.get(id);
+      const nextStatus = ((p.status as Status) || "free") as Status;
       if (!f) {
-        f = this.makeFigure(p.name, p.avatarId);
+        f = this.makeFigure(p.name, p.avatarId, nextStatus);
         this.placeFigure(f, p.x, p.y);
         this.others.set(id, f);
+      } else {
+        if (p.name && p.name !== f.label.text) f.label.setText(p.name);
+        const nextAvatar = Math.max(0, Math.min(AVATAR_COUNT - 1, p.avatarId));
+        if (nextAvatar !== f.avatarId) f.avatarId = nextAvatar;
+        if (nextStatus !== f.status) {
+          f.status = nextStatus;
+          f.statusDot.setFillStyle(STATUS_COLORS[nextStatus]);
+        }
       }
       const cx = f.sprite.x;
-      const cy = f.sprite.y + 6;
+      const cy = f.sprite.y + 10;
       const far = Math.hypot(p.x - cx, p.y - cy) > 160;
       const nx = far ? p.x : cx + (p.x - cx) * k;
       const ny = far ? p.y : cy + (p.y - cy) * k;
       this.placeFigure(f, nx, ny);
-      const dir = p.direction as Direction;
+      const dir = (p.direction as Direction) || "down";
       const moving = p.moving || Math.hypot(p.x - nx, p.y - ny) > 1.5;
       if (dir !== f.dir || moving !== f.moving) this.show(f, dir, moving);
     }
@@ -324,6 +664,7 @@ export class OfficeScene extends Phaser.Scene {
       if (!players.has(id)) {
         f.sprite.destroy();
         f.label.destroy();
+        f.statusDot.destroy();
         this.others.delete(id);
       }
     }
@@ -332,7 +673,6 @@ export class OfficeScene extends Phaser.Scene {
   private updateHud(time: number) {
     if (time - this.lastHudAt < 200) return;
     this.lastHudAt = time;
-    // Update occupancy badges on private room labels.
     for (const a of officeMap.areas) {
       if (!a.isPrivate) continue;
       const label = this.privateLabels.get(a.areaId);
@@ -341,7 +681,7 @@ export class OfficeScene extends Phaser.Scene {
       for (const p of this.room.state.players.values()) {
         if (p.areaId === a.areaId) count += 1;
       }
-      label.setText(`${a.name} · Private (${count})`);
+      label.setText(`${a.name} · Closed (${count})`);
     }
     const self = this.room.state.players.get(this.room.sessionId);
     this.bus.emit("hud", {
@@ -350,9 +690,10 @@ export class OfficeScene extends Phaser.Scene {
       zone: zoneNameAt(officeMap, this.pos.x, this.pos.y),
       areaId: self?.areaId ?? "open",
       people: this.room.state.players.size,
+      zoom: Number(this.cameras.main.zoom.toFixed(2)),
       others: [...this.others.values()].map((f) => ({
         x: Math.round(f.sprite.x),
-        y: Math.round(f.sprite.y + 6),
+        y: Math.round(f.sprite.y + 10),
       })),
     });
   }

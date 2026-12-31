@@ -1,7 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { AVATAR_COUNT, MAX_NAME_LENGTH, type PublicTeamInfo } from "@nearspace/shared";
+import {
+  AVATAR_COUNT,
+  AVATAR_FRAMES,
+  MAX_NAME_LENGTH,
+  type PublicTeamInfo,
+} from "@nearspace/shared";
 import { createBrowserSupabase } from "@/lib/supabase/client";
 
 function AvatarSprite({ id, size = 40 }: { id: number; size?: number }) {
@@ -13,9 +18,9 @@ function AvatarSprite({ id, size = 40 }: { id: number; size?: number }) {
         display: "inline-block",
         width: size,
         height: size,
-        backgroundImage: "url(/assets/avatars.png)",
-        backgroundSize: `${AVATAR_COUNT * 3 * 32 * scale}px ${4 * 32 * scale}px`,
-        backgroundPosition: `${-id * 3 * 32 * scale}px 0`,
+        backgroundImage: "url(/assets/avatars-v2.png)",
+        backgroundSize: `${AVATAR_COUNT * AVATAR_FRAMES * 32 * scale}px ${4 * 32 * scale}px`,
+        backgroundPosition: `${-id * AVATAR_FRAMES * 32 * scale}px 0`,
         imageRendering: "pixelated",
       }}
     />

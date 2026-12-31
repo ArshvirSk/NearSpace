@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Client, type Room } from "@colyseus/sdk";
 import {
   AVATAR_COUNT,
+  AVATAR_FRAMES,
   DEMO_BOT,
   MAX_NAME_LENGTH,
   MSG,
@@ -12,6 +13,7 @@ import {
   RECONNECT_WINDOW_S,
   type ChatHistoryPayload,
   type ChatRecord,
+  type FloorTheme,
   type IdlePayload,
   type JoinOptions,
   type MemberProfile,
@@ -85,7 +87,7 @@ type Phase =
   | { kind: "idle"; reason: string }
   | { kind: "left" };
 
-function AvatarPreview({ id, size = 56 }: { id: number; size?: number }) {
+function AvatarPreview({ id, size = 48 }: { id: number; size?: number }) {
   const scale = size / 32;
   return (
     <span
@@ -94,9 +96,9 @@ function AvatarPreview({ id, size = 56 }: { id: number; size?: number }) {
         display: "inline-block",
         width: size,
         height: size,
-        backgroundImage: "url(/assets/avatars.png)",
-        backgroundSize: `${AVATAR_COUNT * 3 * 32 * scale}px ${4 * 32 * scale}px`,
-        backgroundPosition: `${-id * 3 * 32 * scale}px 0`,
+        backgroundImage: "url(/assets/avatars-v2.png)",
+        backgroundSize: `${AVATAR_COUNT * AVATAR_FRAMES * 32 * scale}px ${4 * 32 * scale}px`,
+        backgroundPosition: `${-id * AVATAR_FRAMES * 32 * scale}px 0`,
         imageRendering: "pixelated",
       }}
     />
@@ -621,6 +623,7 @@ function Office({
   const [selfAvatarId, setSelfAvatarId] = useState(initialSelfAvatarId);
   const [selfTeamId, setSelfTeamId] = useState<string | null>(initialSelfTeamId);
   const [status, setStatus] = useState<Status>("free");
+  const [floorTheme, setFloorTheme] = useState<FloorTheme>("warm");
   const [officeMessages, setOfficeMessages] = useState<ChatRecord[]>([]);
   const [areaMessages, setAreaMessages] = useState<ChatRecord[]>([]);
   const [chatError, setChatError] = useState<string | null>(null);
@@ -780,7 +783,7 @@ function Office({
     // Phaser touches `window` when imported, so load it only in the browser.
     void import("@/game/createGame").then(({ createGame }) => {
       if (cancelled || !host.current) return;
-      game = createGame(host.current, { room, bus, isDemo });
+      game = createGame(host.current, { room, bus, isDemo, officeName });
     });
     return () => {
       cancelled = true;
@@ -797,7 +800,7 @@ function Office({
       offIdle();
       game?.destroy(true);
     };
-  }, [room, bus, isDemo, onLeft, onRemoved, onIdle]);
+  }, [room, bus, isDemo, officeName, onLeft, onRemoved, onIdle]);
 
   useEffect(() => {
     const controller = new MediaController(room, prefs, setMedia);
@@ -904,20 +907,65 @@ function Office({
             />
           </div>
 
-          <div className="pointer-events-auto shrink-0 rounded-lg bg-black/70 px-2.5 py-1.5 text-[11px] text-white/90 backdrop-blur">
-            Media:{" "}
-            <span
-              data-testid="media-status"
-              className={
-                media.connection === "connected"
-                  ? "text-emerald-400"
-                  : media.connection === "connecting"
-                    ? "text-amber-300"
-                    : "text-red-300"
-              }
-            >
-              {media.connection}
-            </span>
+          <div className="pointer-events-auto flex shrink-0 flex-col items-end gap-1.5">
+            <div className="rounded-lg bg-black/70 px-2.5 py-1.5 text-[11px] text-white/90 backdrop-blur">
+              Media:{" "}
+              <span
+                data-testid="media-status"
+                className={
+                  media.connection === "connected"
+                    ? "text-emerald-400"
+                    : media.connection === "connecting"
+                      ? "text-amber-300"
+                      : "text-red-300"
+                }
+              >
+                {media.connection}
+              </span>
+            </div>
+            <div className="flex items-center gap-1 rounded-lg bg-black/70 p-1 text-[10px] text-white backdrop-blur">
+              {(["warm", "slate", "studio"] as const).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  data-testid={`theme-${t}`}
+                  onClick={() => {
+                    setFloorTheme(t);
+                    bus.emit("setFloorTheme", t);
+                  }}
+                  className={`rounded px-1.5 py-0.5 capitalize ${
+                    floorTheme === t ? "bg-accent text-white" : "text-white/75 hover:bg-white/15"
+                  }`}
+                >
+                  {t}
+                </button>
+              ))}
+              <span className="mx-0.5 h-3 w-px bg-white/20" aria-hidden />
+              <button
+                type="button"
+                aria-label="Zoom out"
+                onClick={() => bus.emit("setZoom", -0.2)}
+                className="rounded px-1.5 py-0.5 hover:bg-white/15"
+              >
+                −
+              </button>
+              <button
+                type="button"
+                aria-label="Fit map"
+                onClick={() => bus.emit("setZoom", "fit")}
+                className="rounded px-1 py-0.5 text-white/80 hover:bg-white/15"
+              >
+                {hud?.zoom ? `${hud.zoom.toFixed(1)}×` : "Fit"}
+              </button>
+              <button
+                type="button"
+                aria-label="Zoom in"
+                onClick={() => bus.emit("setZoom", 0.2)}
+                className="rounded px-1.5 py-0.5 hover:bg-white/15"
+              >
+                +
+              </button>
+            </div>
           </div>
         </div>
 

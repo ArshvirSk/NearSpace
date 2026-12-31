@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { AVATAR_COUNT } from "@nearspace/shared";
+import { AVATAR_COUNT, AVATAR_FRAMES } from "@nearspace/shared";
 import type { LocalVideoTrack, RemoteVideoTrack } from "livekit-client";
 import type { RemoteTile } from "@/media/MediaController";
 
@@ -14,9 +14,9 @@ function AvatarBadge({ id, size = 40 }: { id: number; size?: number }) {
         display: "inline-block",
         width: size,
         height: size,
-        backgroundImage: "url(/assets/avatars.png)",
-        backgroundSize: `${AVATAR_COUNT * 3 * 32 * scale}px ${4 * 32 * scale}px`,
-        backgroundPosition: `${-id * 3 * 32 * scale}px 0`,
+        backgroundImage: "url(/assets/avatars-v2.png)",
+        backgroundSize: `${AVATAR_COUNT * AVATAR_FRAMES * 32 * scale}px ${4 * 32 * scale}px`,
+        backgroundPosition: `${-id * AVATAR_FRAMES * 32 * scale}px 0`,
         imageRendering: "pixelated",
       }}
     />

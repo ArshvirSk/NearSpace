@@ -1,3 +1,5 @@
+import type { FloorTheme } from "@nearspace/shared";
+
 /** A tiny typed event bus. Phaser and React talk only through this, never by importing each other. */
 export type Handler<T> = (payload: T) => void;
 
@@ -28,6 +30,7 @@ export interface HudInfo {
   zone: string;
   areaId: string;
   people: number;
+  zoom?: number;
   /** Where the other avatars are drawn, for the HUD and tests. */
   others: { x: number; y: number }[];
 }
@@ -38,6 +41,10 @@ export interface GameEvents {
   disconnected: { code?: number };
   /** Fired after Colyseus reconnects so Phaser re-syncs position from authoritative state. */
   reconnected: undefined;
+  /** Switch office floor material theme live. */
+  setFloorTheme: FloorTheme;
+  /** Adjust camera zoom (+delta, -delta, or "fit"). */
+  setZoom: number | "fit";
 }
 
 export type GameBus = Bus<GameEvents>;
