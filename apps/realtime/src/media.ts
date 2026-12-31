@@ -4,13 +4,22 @@ import {
   type MediaTokenPayload,
   type ServerErrorCode,
 } from "@nearspace/shared";
-import { AccessToken, RoomServiceClient } from "livekit-server-sdk";
+import { AccessToken, RoomServiceClient, TrackSource } from "livekit-server-sdk";
+
+const BASE_PUBLISH_SOURCES: TrackSource[] = [TrackSource.CAMERA, TrackSource.MICROPHONE];
+const SHARE_PUBLISH_SOURCES: TrackSource[] = [
+  TrackSource.CAMERA,
+  TrackSource.MICROPHONE,
+  TrackSource.SCREEN_SHARE,
+  TrackSource.SCREEN_SHARE_AUDIO,
+];
 
 export interface IssueTokenInput {
   officeId: string;
   areaId: string;
   identity: string;
   name: string;
+  allowScreenShare?: boolean;
 }
 
 export interface RemoveParticipantInput {
@@ -19,10 +28,18 @@ export interface RemoveParticipantInput {
   identity: string;
 }
 
+export interface SetScreenShareInput {
+  officeId: string;
+  areaId: string;
+  identity: string;
+  allowed: boolean;
+}
+
 export interface MediaService {
   isConfigured(): boolean;
   issueToken(input: IssueTokenInput): Promise<MediaTokenPayload>;
   removeParticipant(input: RemoveParticipantInput): Promise<void>;
+  setScreenShareAllowed(input: SetScreenShareInput): Promise<void>;
 }
 
 export class MediaServiceError extends Error {
@@ -88,6 +105,7 @@ export class LiveKitMediaService implements MediaService {
         roomJoin: true,
         room: roomName,
         canPublish: true,
+        canPublishSources: input.allowScreenShare ? SHARE_PUBLISH_SOURCES : BASE_PUBLISH_SOURCES,
         canSubscribe: true,
         // Text chat flows over Colyseus (validated + persisted), not LiveKit data channels.
         canPublishData: false,
@@ -120,6 +138,30 @@ export class LiveKitMediaService implements MediaService {
       if (isNotFoundError(err)) return;
       // Log metadata only — never tokens or media.
       console.log(`media remove failed office=${input.officeId} area=${input.areaId}`);
+    }
+  }
+
+  async setScreenShareAllowed(input: SetScreenShareInput): Promise<void> {
+    if (!this.roomService) {
+      throw new MediaServiceError("media_unavailable", "Audio and video are not configured.");
+    }
+    const roomName = livekitRoomName(input.officeId, input.areaId);
+    try {
+      await this.roomService.updateParticipant(roomName, input.identity, {
+        permission: {
+          canPublish: true,
+          canSubscribe: true,
+          canPublishData: false,
+          canPublishSources: input.allowed ? SHARE_PUBLISH_SOURCES : BASE_PUBLISH_SOURCES,
+        },
+      });
+    } catch (err) {
+      // Revoking a participant who already disconnected is a harmless no-op.
+      if (!input.allowed && isNotFoundError(err)) return;
+      throw new MediaServiceError(
+        "media_unavailable",
+        "Could not update screen share permission right now.",
+      );
     }
   }
 }

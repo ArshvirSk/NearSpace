@@ -9,22 +9,39 @@ import {
   type MediaTokenPayload,
   type MoveCorrection,
   type ServerErrorPayload,
+  type ShareDeniedPayload,
+  type ShareGrantedPayload,
 } from "@nearspace/shared";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { MediaServiceError, type MediaService, type RemoveParticipantInput } from "./media";
+import {
+  MediaServiceError,
+  type MediaService,
+  type RemoveParticipantInput,
+  type SetScreenShareInput,
+} from "./media";
 import { MAIN_OFFICE_ID, startServer } from "./server";
 
 class FakeMediaService implements MediaService {
   configured = true;
   failCode: "media_unavailable" | "quota_exceeded" | null = null;
-  issued: Array<{ officeId: string; areaId: string; identity: string; name: string }> = [];
+  failShare = false;
+  issued: Array<{
+    officeId: string;
+    areaId: string;
+    identity: string;
+    name: string;
+    allowScreenShare?: boolean;
+  }> = [];
   removed: RemoveParticipantInput[] = [];
+  shareUpdates: SetScreenShareInput[] = [];
 
   reset() {
     this.configured = true;
     this.failCode = null;
+    this.failShare = false;
     this.issued = [];
     this.removed = [];
+    this.shareUpdates = [];
   }
 
   isConfigured() {
@@ -36,6 +53,7 @@ class FakeMediaService implements MediaService {
     areaId: string;
     identity: string;
     name: string;
+    allowScreenShare?: boolean;
   }): Promise<MediaTokenPayload> {
     if (!this.configured) {
       throw new MediaServiceError("media_unavailable", "Not configured");
@@ -56,6 +74,13 @@ class FakeMediaService implements MediaService {
 
   async removeParticipant(input: RemoveParticipantInput) {
     this.removed.push(input);
+  }
+
+  async setScreenShareAllowed(input: SetScreenShareInput) {
+    if (this.failShare && input.allowed) {
+      throw new MediaServiceError("media_unavailable", "Simulated share failure");
+    }
+    this.shareUpdates.push(input);
   }
 }
 
@@ -296,4 +321,114 @@ describe("OfficeRoom", () => {
     await waitFor(() => fakeMedia.removed.some((r) => r.areaId === "open"));
     await a.room.leave();
   }, 20000);
+
+  it("isolates private rooms: an outsider cannot get a token for room-a or room-b", async () => {
+    const inside = await join("Insider");
+    const outside = await join("Outsider");
+
+    // Walk insider into room-a.
+    await inside.walk(inside.pos().x, 15.5 * 32);
+    await inside.walk(32.5 * 32, 15.5 * 32);
+    await inside.walk(32.5 * 32, 7.5 * 32);
+    await waitFor(() => inside.room.state.players.get(inside.room.sessionId)?.areaId === "room-a");
+
+    let insiderTok: MediaTokenPayload | undefined;
+    let outsiderTok: MediaTokenPayload | undefined;
+    inside.room.onMessage(MSG.mediaToken, (p: MediaTokenPayload) => {
+      insiderTok = p;
+    });
+    outside.room.onMessage(MSG.mediaToken, (p: MediaTokenPayload) => {
+      outsiderTok = p;
+    });
+
+    inside.room.send(MSG.mediaToken, {});
+    // Modified client tries to request room-a directly.
+    outside.room.send(MSG.mediaToken, {
+      areaId: "room-a",
+      room: livekitRoomName(MAIN_OFFICE_ID, "room-a"),
+    });
+    await waitFor(() => insiderTok !== undefined && outsiderTok !== undefined);
+
+    expect(insiderTok?.roomName).toBe(livekitRoomName(MAIN_OFFICE_ID, "room-a"));
+    expect(outsiderTok?.roomName).toBe(livekitRoomName(MAIN_OFFICE_ID, "open"));
+    expect(outsiderTok?.roomName).not.toBe(insiderTok?.roomName);
+
+    // Insider walks back out to open floor: evicted from room-a.
+    await inside.walk(32.5 * 32, 10.5 * 32);
+    await waitFor(() => inside.room.state.players.get(inside.room.sessionId)?.areaId === "open");
+    await waitFor(() =>
+      fakeMedia.removed.some((r) => r.areaId === "room-a" && r.identity === inside.room.sessionId),
+    );
+
+    await inside.room.leave();
+    await outside.room.leave();
+  }, 25000);
+
+  it("allows only one screen share per area and releases the lock on stop or leave", async () => {
+    const a = await join("SharerA");
+    const b = await join("SharerB");
+    try {
+      let aGranted: ShareGrantedPayload | undefined;
+      let bDenied: ShareDeniedPayload | undefined;
+      let bGranted: ShareGrantedPayload | undefined;
+      a.room.onMessage(MSG.shareGranted, (p: ShareGrantedPayload) => {
+        aGranted = p;
+      });
+      b.room.onMessage(MSG.shareDenied, (p: ShareDeniedPayload) => {
+        bDenied = p;
+      });
+      b.room.onMessage(MSG.shareGranted, (p: ShareGrantedPayload) => {
+        bGranted = p;
+      });
+
+      a.room.send(MSG.shareRequest, {});
+      await waitFor(() => aGranted !== undefined);
+      expect(aGranted?.areaId).toBe("open");
+      await waitFor(() => String(a.room.state.shares.get("open")) === a.room.sessionId);
+      expect(fakeMedia.shareUpdates[0]).toEqual({
+        officeId: MAIN_OFFICE_ID,
+        areaId: "open",
+        identity: a.room.sessionId,
+        allowed: true,
+      });
+
+      // B in the same area is denied.
+      b.room.send(MSG.shareRequest, {});
+      await waitFor(() => bDenied !== undefined);
+      expect(bDenied?.reason).toBe("area_busy");
+      expect(bDenied?.holderName).toBe("SharerA");
+
+      // Once A stops, B can claim the share.
+      a.room.send(MSG.shareStop, {});
+      await waitFor(() => !a.room.state.shares.has("open"));
+      expect(
+        fakeMedia.shareUpdates.some((u) => u.identity === a.room.sessionId && !u.allowed),
+      ).toBe(true);
+
+      b.room.send(MSG.shareRequest, {});
+      await waitFor(() => bGranted !== undefined);
+      await waitFor(() => String(a.room.state.shares.get("open")) === b.room.sessionId);
+
+      // Leaving releases the share automatically.
+      await b.room.leave();
+      await waitFor(() => !a.room.state.shares.has("open"));
+    } finally {
+      await b.room.leave().catch(() => {});
+      await a.room.leave().catch(() => {});
+    }
+  });
+
+  it("releases the share lock if LiveKit rejects permission update", async () => {
+    fakeMedia.failShare = true;
+    const a = await join("FailShare");
+    let denied: ShareDeniedPayload | undefined;
+    a.room.onMessage(MSG.shareDenied, (p: ShareDeniedPayload) => {
+      denied = p;
+    });
+    a.room.send(MSG.shareRequest, {});
+    await waitFor(() => denied !== undefined);
+    expect(denied?.reason).toBe("media_unavailable");
+    expect(a.room.state.shares.has("open")).toBe(false);
+    await a.room.leave();
+  });
 });

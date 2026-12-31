@@ -9,6 +9,7 @@ import {
   RateLimiter,
   areaAt,
   createMoveBudget,
+  emptyMessageSchema,
   isBoxBlocked,
   joinOptionsSchema,
   mediaTokenRequestSchema,
@@ -19,6 +20,8 @@ import {
   type MoveBudget,
   type MoveCorrection,
   type ServerErrorPayload,
+  type ShareDeniedPayload,
+  type ShareGrantedPayload,
 } from "@nearspace/shared";
 import { LiveKitMediaService, MediaServiceError, type MediaService } from "./media";
 
@@ -92,8 +95,87 @@ export function createOfficeRoom(media: MediaService = new LiveKitMediaService(n
         player.areaId = nextArea;
 
         if (nextArea !== prevArea) {
+          this.releaseShare(client.sessionId, player.userId, prevArea, false);
           this.evictMedia(client.sessionId, player.userId, prevArea);
         }
+      });
+
+      this.onMessage(MSG.shareRequest, async (client, raw: unknown) => {
+        const parsed = emptyMessageSchema.safeParse(raw);
+        if (!parsed.success) return;
+        const player = this.state.players.get(client.sessionId);
+        if (!player) return;
+
+        const areaId = player.areaId;
+        const holder = this.state.shares.get(areaId);
+        if (holder && String(holder) !== client.sessionId) {
+          const holderSessionId = String(holder);
+          const holderPlayer = this.state.players.get(holderSessionId);
+          const denied: ShareDeniedPayload = {
+            areaId,
+            reason: "area_busy",
+            holderSessionId,
+            holderName: holderPlayer?.name,
+          };
+          client.send(MSG.shareDenied, denied);
+          return;
+        }
+        if (holder && String(holder) === client.sessionId) {
+          const granted: ShareGrantedPayload = { areaId };
+          client.send(MSG.shareGranted, granted);
+          return;
+        }
+        if (!media.isConfigured()) {
+          const denied: ShareDeniedPayload = { areaId, reason: "media_unavailable" };
+          client.send(MSG.shareDenied, denied);
+          return;
+        }
+
+        // Claim synchronously before awaiting so simultaneous requests cannot both win.
+        this.state.shares.set(areaId, client.sessionId);
+        const identity = player.userId;
+        try {
+          await media.setScreenShareAllowed({
+            officeId: this.roomId,
+            areaId,
+            identity,
+            allowed: true,
+          });
+        } catch {
+          if (String(this.state.shares.get(areaId) ?? "") === client.sessionId) {
+            this.state.shares.delete(areaId);
+          }
+          const denied: ShareDeniedPayload = { areaId, reason: "media_unavailable" };
+          client.send(MSG.shareDenied, denied);
+          console.log(
+            `share denied office=${this.roomId} area=${areaId} session=${client.sessionId} reason=media_unavailable`,
+          );
+          return;
+        }
+
+        // Re-check after async permission grant in case the player left or moved areas.
+        const current = this.state.players.get(client.sessionId);
+        if (
+          !current ||
+          current.areaId !== areaId ||
+          String(this.state.shares.get(areaId) ?? "") !== client.sessionId
+        ) {
+          this.releaseShare(client.sessionId, identity, areaId, current?.areaId === areaId);
+          return;
+        }
+        const granted: ShareGrantedPayload = { areaId };
+        client.send(MSG.shareGranted, granted);
+        console.log(
+          `share started office=${this.roomId} area=${areaId} session=${client.sessionId}`,
+        );
+      });
+
+      this.onMessage(MSG.shareStop, (client, raw: unknown) => {
+        const parsed = emptyMessageSchema.safeParse(raw);
+        if (!parsed.success) return;
+        const player = this.state.players.get(client.sessionId);
+        if (!player) return;
+        this.releaseShare(client.sessionId, player.userId, player.areaId, true);
       });
 
       this.onMessage(MSG.mediaToken, async (client, raw: unknown) => {
@@ -126,6 +208,8 @@ export function createOfficeRoom(media: MediaService = new LiveKitMediaService(n
             areaId: requestedArea,
             identity,
             name: player.name,
+            allowScreenShare:
+              String(this.state.shares.get(requestedArea) ?? "") === client.sessionId,
           });
           // Re-check after async signing: if the player left or moved to another area, drop the token.
           const current = this.state.players.get(client.sessionId);
@@ -167,6 +251,22 @@ export function createOfficeRoom(media: MediaService = new LiveKitMediaService(n
       console.log(`media evict office=${this.roomId} area=${areaId} session=${sessionId}`);
     }
 
+    private releaseShare(
+      sessionId: string,
+      identity: string,
+      areaId: string,
+      revokeRemote: boolean,
+    ) {
+      if (String(this.state.shares.get(areaId) ?? "") !== sessionId) return;
+      this.state.shares.delete(areaId);
+      if (revokeRemote) {
+        void media
+          .setScreenShareAllowed({ officeId: this.roomId, areaId, identity, allowed: false })
+          .catch(() => {});
+      }
+      console.log(`share stopped office=${this.roomId} area=${areaId} session=${sessionId}`);
+    }
+
     /** Validates the join options before a seat is used. */
     override onAuth(_client: Client, options: unknown): JoinOptions {
       const parsed = joinOptionsSchema.safeParse(options);
@@ -191,6 +291,11 @@ export function createOfficeRoom(media: MediaService = new LiveKitMediaService(n
 
     override onLeave(client: Client, code?: number) {
       const player = this.state.players.get(client.sessionId);
+      for (const [areaId, holder] of [...this.state.shares.entries()]) {
+        if (String(holder) === client.sessionId) {
+          this.releaseShare(client.sessionId, player?.userId ?? client.sessionId, areaId, false);
+        }
+      }
       const activeArea = this.activeMediaArea.get(client.sessionId);
       if (player && activeArea) {
         this.evictMedia(client.sessionId, player.userId, activeArea);

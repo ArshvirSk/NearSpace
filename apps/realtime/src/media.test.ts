@@ -79,8 +79,25 @@ describe("LiveKitMediaService", () => {
     expect(claims.video?.canPublish).toBe(true);
     expect(claims.video?.canSubscribe).toBe(true);
     expect(claims.video?.canPublishData).toBe(false);
+    // Default tokens forbid screen share until the server grants the area lock.
+    expect(claims.video?.canPublishSources).toEqual(["camera", "microphone"]);
     const lifetime = (claims.exp ?? 0) - (claims.nbf ?? claims.iat ?? 0);
     expect(lifetime).toBeGreaterThan(0);
     expect(lifetime).toBeLessThanOrEqual(MEDIA_TOKEN_TTL_S + 5);
+
+    const sharePayload = await svc.issueToken({
+      officeId: "main",
+      areaId: "room-a",
+      identity: "user_42",
+      name: "Asha",
+      allowScreenShare: true,
+    });
+    const shareClaims = await new TokenVerifier(apiKey, apiSecret).verify(sharePayload.token);
+    expect(shareClaims.video?.canPublishSources).toEqual([
+      "camera",
+      "microphone",
+      "screen_share",
+      "screen_share_audio",
+    ]);
   });
 });
