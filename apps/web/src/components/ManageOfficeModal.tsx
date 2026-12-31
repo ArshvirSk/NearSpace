@@ -282,9 +282,6 @@ export function ManageOfficeModal({
                               }}
                               className="w-40 rounded border border-white/15 bg-black/30 px-2 py-1 font-medium text-white"
                             />
-                            <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-white/60">
-                              slug: {t.slug}
-                            </span>
                           </div>
                           <div className="flex items-center gap-1.5">
                             {inviteCode && t.accessMode === "everyone" && (
@@ -381,7 +378,7 @@ export function ManageOfficeModal({
                     <input
                       defaultValue={s.name}
                       maxLength={48}
-                      aria-label={`Slot name for ${s.id}`}
+                      aria-label={`Area name for ${s.name}`}
                       onBlur={(e) => {
                         const v = e.target.value.trim();
                         if (v && v !== s.name) onUpdateSlot({ slotId: s.id, name: v });
@@ -390,7 +387,7 @@ export function ManageOfficeModal({
                     />
                     <select
                       value={s.spaceType}
-                      aria-label={`Space type for ${s.id}`}
+                      aria-label={`Space type for ${s.name}`}
                       onChange={(e) =>
                         onUpdateSlot({ slotId: s.id, spaceType: e.target.value as SpaceType })
                       }
@@ -409,7 +406,7 @@ export function ManageOfficeModal({
                   <div className="flex items-center gap-2">
                     <select
                       value={s.teamId ?? ""}
-                      aria-label={`Assigned team for ${s.id}`}
+                      aria-label={`Assigned team for ${s.name}`}
                       onChange={(e) =>
                         onUpdateSlot({ slotId: s.id, teamId: e.target.value || null })
                       }

@@ -15,6 +15,28 @@ interface DeviceCheckProps {
   onChange: (next: InitialMediaPrefs) => void;
 }
 
+const PROBE_TIMEOUT_MS = 3500;
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = setTimeout(
+      () =>
+        reject(Object.assign(new Error("Device check timed out"), { name: "NotReadableError" })),
+      ms,
+    );
+    promise.then(
+      (v) => {
+        clearTimeout(t);
+        resolve(v);
+      },
+      (err) => {
+        clearTimeout(t);
+        reject(err);
+      },
+    );
+  });
+}
+
 export function DeviceCheck({ value, onChange }: DeviceCheckProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -98,24 +120,35 @@ export function DeviceCheck({ value, onChange }: DeviceCheckProps) {
       let camStream: MediaStream | null = null;
       const messages: string[] = [];
 
-      try {
-        micStream = await navigator.mediaDevices.getUserMedia({
-          audio: valueRef.current.audioDeviceId
-            ? { deviceId: { ideal: valueRef.current.audioDeviceId } }
-            : true,
-        });
-      } catch (err) {
-        messages.push(describeMediaError(classifyMediaError(err), "microphone"));
+      const [micRes, camRes] = await Promise.allSettled([
+        withTimeout(
+          navigator.mediaDevices.getUserMedia({
+            audio: valueRef.current.audioDeviceId
+              ? { deviceId: { ideal: valueRef.current.audioDeviceId } }
+              : true,
+          }),
+          PROBE_TIMEOUT_MS,
+        ),
+        withTimeout(
+          navigator.mediaDevices.getUserMedia({
+            video: valueRef.current.videoDeviceId
+              ? { deviceId: { ideal: valueRef.current.videoDeviceId } }
+              : true,
+          }),
+          PROBE_TIMEOUT_MS,
+        ),
+      ]);
+
+      if (micRes.status === "fulfilled") {
+        micStream = micRes.value;
+      } else {
+        messages.push(describeMediaError(classifyMediaError(micRes.reason), "microphone"));
       }
 
-      try {
-        camStream = await navigator.mediaDevices.getUserMedia({
-          video: valueRef.current.videoDeviceId
-            ? { deviceId: { ideal: valueRef.current.videoDeviceId } }
-            : true,
-        });
-      } catch (err) {
-        messages.push(describeMediaError(classifyMediaError(err), "camera"));
+      if (camRes.status === "fulfilled") {
+        camStream = camRes.value;
+      } else {
+        messages.push(describeMediaError(classifyMediaError(camRes.reason), "camera"));
       }
 
       if (cancelled) {
@@ -227,6 +260,13 @@ export function DeviceCheck({ value, onChange }: DeviceCheckProps) {
           type="button"
           onClick={() => onChange({ ...value, micEnabled: !value.micEnabled })}
           disabled={!micReady}
+          title={
+            micReady
+              ? undefined
+              : checking
+                ? "Checking microphone availability…"
+                : "Microphone is unavailable or blocked — you can still enter muted."
+          }
           className={`rounded border px-3 py-1.5 text-xs font-medium disabled:opacity-50 ${
             micReady && value.micEnabled
               ? "border-emerald-600 bg-emerald-600 text-white"
@@ -239,6 +279,13 @@ export function DeviceCheck({ value, onChange }: DeviceCheckProps) {
           type="button"
           onClick={() => onChange({ ...value, camEnabled: !value.camEnabled })}
           disabled={!camReady}
+          title={
+            camReady
+              ? undefined
+              : checking
+                ? "Checking camera availability…"
+                : "Camera is unavailable or blocked — you can still enter with camera off."
+          }
           className={`rounded border px-3 py-1.5 text-xs font-medium disabled:opacity-50 ${
             showVideo ? "border-emerald-600 bg-emerald-600 text-white" : "border-current/30"
           }`}

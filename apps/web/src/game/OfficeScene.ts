@@ -113,6 +113,7 @@ export class OfficeScene extends Phaser.Scene {
   private teams: PublicTeamInfo[] = [];
   private layoutConfig: LayoutConfig = { slots: {} };
   private resolvedSlots: ResolvedSlot[] = [];
+  private admittedSlots = new Set<string>();
 
   private floorTiles: { img: Phaser.GameObjects.Image; tx: number; ty: number }[] = [];
   private doors: DoorVisual[] = [];
@@ -405,7 +406,18 @@ export class OfficeScene extends Phaser.Scene {
     if (!kb) throw new Error("keyboard input unavailable");
     kb.disableGlobalCapture();
     this.cursors = kb.createCursorKeys();
-    this.keys = kb.addKeys("W,A,S,D") as typeof this.keys;
+    this.keys = kb.addKeys("W,A,S,D", false) as typeof this.keys;
+    kb.removeCapture([
+      Phaser.Input.Keyboard.KeyCodes.W,
+      Phaser.Input.Keyboard.KeyCodes.A,
+      Phaser.Input.Keyboard.KeyCodes.S,
+      Phaser.Input.Keyboard.KeyCodes.D,
+      Phaser.Input.Keyboard.KeyCodes.UP,
+      Phaser.Input.Keyboard.KeyCodes.DOWN,
+      Phaser.Input.Keyboard.KeyCodes.LEFT,
+      Phaser.Input.Keyboard.KeyCodes.RIGHT,
+      Phaser.Input.Keyboard.KeyCodes.SPACE,
+    ]);
 
     // Left-click hold + drag pans/explores the map with smooth inertia, then glides back to avatar.
     // Quick left-click without dragging still triggers click-to-move.
@@ -483,12 +495,15 @@ export class OfficeScene extends Phaser.Scene {
         const selfPlayer = this.room.state.players.get(this.room.sessionId);
         const destSlot = slotAt(this.resolvedSlots, pointer.worldX, pointer.worldY);
         if (
+          destSlot &&
           selfPlayer &&
+          !this.admittedSlots.has(destSlot.id) &&
           !canEnterSlot(destSlot, {
             isOwner: selfPlayer.isOwner,
             teamId: selfPlayer.teamId || null,
           })
         ) {
+          this.bus.emit("restrictedSlotClicked", { slotId: destSlot.id, slotName: destSlot.name });
           return;
         }
         this.resumeFollow();
@@ -585,6 +600,10 @@ export class OfficeScene extends Phaser.Scene {
       this.renderSlotSigns();
     });
 
+    const offAdmit = this.bus.on("admitSlot", (slotId) => {
+      this.admittedSlots.add(slotId);
+    });
+
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.recenterTimer?.remove(false);
       this.recenterTimer = undefined;
@@ -593,6 +612,7 @@ export class OfficeScene extends Phaser.Scene {
       offZoom();
       offWalkTo();
       offConfig();
+      offAdmit();
     });
   }
 
@@ -839,6 +859,7 @@ export class OfficeScene extends Phaser.Scene {
       const destSlot = slotAt(this.resolvedSlots, candidate.x, candidate.y);
       const allowed =
         !selfPlayer ||
+        (destSlot !== null && this.admittedSlots.has(destSlot.id)) ||
         canEnterSlot(destSlot, {
           isOwner: selfPlayer.isOwner,
           teamId: selfPlayer.teamId || null,

@@ -12,11 +12,14 @@ import {
   MSG,
   OfficeState,
   RECONNECT_WINDOW_S,
+  resolveOfficeSlots,
   type ChatHistoryPayload,
   type ChatRecord,
   type FloorTheme,
   type IdlePayload,
   type JoinOptions,
+  type KnockIncomingPayload,
+  type KnockResultPayload,
   type LayoutConfig,
   type MemberProfile,
   type OfficeConfigPayload,
@@ -436,9 +439,46 @@ export function OfficeClient({ inviteCode }: OfficeClientProps) {
     );
   }
 
+  if (phase.kind === "left") {
+    return (
+      <>
+        <SmallScreenGuard />
+        <main className="mx-auto flex min-h-screen max-w-md flex-col items-start justify-center gap-4 p-6">
+          <h1 className="text-2xl font-semibold">You left {resolved.name}</h1>
+          <p role="status" className="text-sm text-muted">
+            You left the office. Your profile is saved if you want to jump back in.
+          </p>
+          <div className="flex flex-wrap gap-3">
+            <button
+              type="button"
+              onClick={() => void performJoin()}
+              className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:opacity-90"
+            >
+              Rejoin
+            </button>
+            <Link
+              href="/dashboard"
+              className="rounded-lg border border-current/25 px-4 py-2 text-sm font-medium hover:bg-current/5"
+            >
+              Dashboard
+            </Link>
+            <Link
+              href="/"
+              className="rounded-lg border border-current/25 px-4 py-2 text-sm font-medium hover:bg-current/5"
+            >
+              Back home
+            </Link>
+          </div>
+        </main>
+      </>
+    );
+  }
+
   const teams = resolved.teams ?? [];
   const showQuickJoin =
-    Boolean(resolved.rememberedMember) && !editingRemembered && phase.kind === "form";
+    Boolean(resolved.rememberedMember) &&
+    !editingRemembered &&
+    (phase.kind === "form" || phase.kind === "connecting");
   const rememberedTeam = teams.find((t) => t.id === (teamId || resolved.rememberedMember?.teamId));
 
   return (
@@ -446,7 +486,10 @@ export function OfficeClient({ inviteCode }: OfficeClientProps) {
       <SmallScreenGuard />
       <main className="mx-auto flex min-h-screen max-w-3xl flex-col justify-center gap-6 p-6">
         <div>
-          <div className="flex items-center gap-2">
+          <Link href="/" className="text-xs text-muted hover:underline">
+            ← Back home
+          </Link>
+          <div className="mt-2 flex items-center gap-2">
             <h1 className="text-2xl font-semibold">{resolved.name}</h1>
             {resolved.isDemo && (
               <span className="rounded bg-accent/15 px-2 py-0.5 text-xs font-medium text-accent">
@@ -477,11 +520,6 @@ export function OfficeClient({ inviteCode }: OfficeClientProps) {
             {restrictedTeamNotice}
           </p>
         )}
-        {phase.kind === "left" && (
-          <p role="status" className="rounded-lg border border-current/30 p-3 text-sm">
-            You left the office.
-          </p>
-        )}
 
         {showQuickJoin ? (
           <div data-testid="quick-join-card" className="grid gap-6 md:grid-cols-[1fr_1.1fr]">
@@ -507,15 +545,17 @@ export function OfficeClient({ inviteCode }: OfficeClientProps) {
                 <button
                   type="button"
                   data-testid="quick-join-button"
+                  disabled={phase.kind === "connecting"}
                   onClick={() => void performJoin()}
-                  className="flex-1 rounded-lg bg-accent px-4 py-2.5 text-sm font-medium text-white hover:opacity-90"
+                  className="flex-1 rounded-lg bg-accent px-4 py-2.5 text-sm font-medium text-white hover:opacity-90 disabled:opacity-60"
                 >
-                  Join as {name}
+                  {phase.kind === "connecting" ? "Connecting…" : `Join as ${name}`}
                 </button>
                 <button
                   type="button"
+                  disabled={phase.kind === "connecting"}
                   onClick={() => setEditingRemembered(true)}
-                  className="rounded-lg border border-current/25 px-4 py-2.5 text-sm hover:bg-current/5"
+                  className="rounded-lg border border-current/25 px-4 py-2.5 text-sm hover:bg-current/5 disabled:opacity-50"
                 >
                   Edit
                 </button>
@@ -526,6 +566,15 @@ export function OfficeClient({ inviteCode }: OfficeClientProps) {
         ) : (
           <form onSubmit={join} className="grid gap-6 md:grid-cols-2">
             <div className="flex flex-col gap-4">
+              {editingRemembered && resolved.rememberedMember && (
+                <button
+                  type="button"
+                  onClick={() => setEditingRemembered(false)}
+                  className="self-start text-xs text-muted hover:underline"
+                >
+                  ← Back to Join as {resolved.rememberedMember.displayName}
+                </button>
+              )}
               <label className="flex flex-col gap-1 text-sm">
                 Your name
                 <input
@@ -649,6 +698,17 @@ function Office({
   const [manageOpen, setManageOpen] = useState(false);
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [confirmLeave, setConfirmLeave] = useState(false);
+  const [incomingKnock, setIncomingKnock] = useState<KnockIncomingPayload | null>(null);
+  const [restrictedPrompt, setRestrictedPrompt] = useState<{
+    slotId: string;
+    slotName: string;
+  } | null>(null);
+  const [demoTutorialDismissed, setDemoTutorialDismissed] = useState(false);
+  const [demoMoved, setDemoMoved] = useState(false);
+  const [demoMetBot, setDemoMetBot] = useState(false);
+  const [demoOpenedRoom, setDemoOpenedRoom] = useState(false);
+  const initialPosRef = useRef<{ x: number; y: number } | null>(null);
   const [audioInputs, setAudioInputs] = useState<MediaDeviceInfo[]>([]);
   const [videoInputs, setVideoInputs] = useState<MediaDeviceInfo[]>([]);
   const [selectedMicId, setSelectedMicId] = useState<string>(prefs.audioDeviceId ?? "");
@@ -677,6 +737,12 @@ function Office({
     volume: 0,
     muted: false,
   });
+
+  const showToast = useCallback((message: string) => {
+    setToast(message);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(null), 2600);
+  }, []);
 
   // Send throttled activity heartbeats on user input so reading/clicking keeps the session alive.
   useEffect(() => {
@@ -730,6 +796,16 @@ function Office({
     const offHud = bus.on("hud", (next) => {
       setHud(next);
       if (isDemo) {
+        if (!initialPosRef.current) {
+          initialPosRef.current = { x: next.x, y: next.y };
+        } else if (
+          Math.hypot(next.x - initialPosRef.current.x, next.y - initialPosRef.current.y) > 40
+        ) {
+          setDemoMoved(true);
+        }
+        if (next.areaId === "room-a" || next.areaId === "room-b") {
+          setDemoOpenedRoom(true);
+        }
         const dist = Math.hypot(next.x - DEMO_BOT.x, next.y - DEMO_BOT.y);
         const res = computeDemoBotVolume(
           dist,
@@ -737,6 +813,7 @@ function Office({
           next.areaId,
           statusRef.current,
         );
+        if (res.connected) setDemoMetBot(true);
         botConnectedRef.current = res.connected;
         botAudioRef.current?.setVolume(res.volume);
         setBotState((prev) =>
@@ -745,6 +822,9 @@ function Office({
             : { ...prev, connected: res.connected, volume: res.volume },
         );
       }
+    });
+    const offRestricted = bus.on("restrictedSlotClicked", (info) => {
+      setRestrictedPrompt(info);
     });
 
     const handleDrop = () => {
@@ -797,6 +877,16 @@ function Office({
       setTeams(cfg.teams);
       setLayoutConfig(cfg.layoutConfig);
       bus.emit("officeConfig", cfg);
+    });
+    const offKnockIn = room.onMessage(MSG.knockIncoming, (payload: KnockIncomingPayload) => {
+      setIncomingKnock(payload);
+    });
+    const offKnockRes = room.onMessage(MSG.knockResult, (payload: KnockResultPayload) => {
+      setRestrictedPrompt(null);
+      if (payload.status === "admitted") {
+        bus.emit("admitSlot", payload.slotId);
+      }
+      showToast(payload.message);
     });
     const offRemoved = room.onMessage(MSG.removed, (p: RemovedPayload) => {
       kickedRef.current = true;
@@ -851,11 +941,14 @@ function Office({
       room.onReconnect.remove(handleReconnect);
       room.onLeave.remove(handleLeave);
       offHud();
+      offRestricted();
       offHistory();
       offChatNew();
       offError();
       offProfile();
       offConfig();
+      offKnockIn();
+      offKnockRes();
       offRemoved();
       offIdle();
       game?.destroy(true);
@@ -872,6 +965,7 @@ function Office({
     onLeft,
     onRemoved,
     onIdle,
+    showToast,
   ]);
 
   useEffect(() => {
@@ -883,11 +977,13 @@ function Office({
     };
   }, [room, prefs]);
 
-  const showToast = useCallback((message: string) => {
-    setToast(message);
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setToast(null), 2600);
-  }, []);
+  useEffect(() => {
+    const prevTitle = document.title;
+    document.title = `${officeName} · Nearspace`;
+    return () => {
+      document.title = prevTitle;
+    };
+  }, [officeName]);
 
   useEffect(() => {
     return () => {
@@ -944,6 +1040,8 @@ function Office({
         setShortcutsOpen(false);
         setProfileOpen(false);
         setManageOpen(false);
+        setConfirmLeave(false);
+        setRestrictedPrompt(null);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -980,6 +1078,32 @@ function Office({
     setRemovedSomeone(true);
   }
 
+  const areaLabelMap = (() => {
+    const map: Record<string, string> = { open: "Open floor" };
+    for (const s of resolveOfficeSlots(templateId, layoutConfig, teams)) {
+      map[s.id] = s.name;
+      if (s.areaId !== "open") map[s.areaId] = s.name;
+    }
+    return map;
+  })();
+
+  const mediaDisabledReason =
+    media.connection === "quiet"
+      ? "Audio and video are paused inside a Focus Zone."
+      : media.connection === "connecting"
+        ? "Connecting to audio and video…"
+        : media.connection !== "connected"
+          ? "Audio and video are currently unavailable."
+          : !media.canPublish
+            ? "Town Hall is speakers-only — ask the owner to designate you as a speaker."
+            : null;
+
+  const shareDisabledReason =
+    mediaDisabledReason ??
+    (media.activeShare !== null && !media.activeShare.isSelf
+      ? `${media.activeShare.name} is already sharing in this area.`
+      : null);
+
   const hearText = (() => {
     if (media.connection === "quiet") return "Focus Zone · Quiet (audio paused)";
     if (media.connection === "connected" && !media.canPublish) {
@@ -989,13 +1113,18 @@ function Office({
     const inPrivate = (hud?.areaId ?? "open") !== "open";
     if (media.hearYou.length === 0) {
       if (isDemo && botState.connected) {
-        return `Hearing ${DEMO_BOT.name} (${Math.round(botState.volume * 100)}%)`;
+        return botState.muted
+          ? `${DEMO_BOT.name} · Muted`
+          : `Hearing ${DEMO_BOT.name} (${Math.round(botState.volume * 100)}%)`;
       }
       return inPrivate ? "Alone in this room" : "No one nearby";
     }
     const names = media.hearYou.map((h) => h.name).join(", ");
     return inPrivate ? `Room hears you: ${names}` : `Can hear you: ${names}`;
   })();
+
+  const demoStep = !demoMoved ? 1 : !demoMetBot ? 2 : !demoOpenedRoom ? 3 : 4;
+  const showDemoTutorial = isDemo && !demoTutorialDismissed && demoStep <= 3 && !reconnecting;
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-zinc-950 text-white">
@@ -1156,13 +1285,104 @@ function Office({
             </div>
           )}
 
-          {isDemo && !botState.connected && (hud?.people ?? 1) === 1 && !reconnecting && (
+          {showDemoTutorial && (
             <div
               data-testid="demo-tip"
-              className="pointer-events-auto rounded-lg border border-emerald-400/40 bg-zinc-900/90 px-3 py-1.5 text-xs text-emerald-100 shadow"
+              className="pointer-events-auto flex items-center gap-3 rounded-xl border border-emerald-400/40 bg-zinc-900/95 px-3.5 py-2 text-xs text-emerald-100 shadow-lg"
             >
-              Solo demo: walk up with <strong>W</strong> / <strong>↑</strong> toward{" "}
-              <strong>Alex (Demo Bot)</strong> to hear local proximity audio fade in.
+              <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                Step {demoStep}/3
+              </span>
+              <span>
+                {demoStep === 1 && (
+                  <>
+                    Move around using <strong>WASD</strong>, <strong>Arrows</strong>, or{" "}
+                    <strong>Click</strong>.
+                  </>
+                )}
+                {demoStep === 2 && (
+                  <>
+                    Walk up toward <strong>Alex (Demo Bot)</strong> to hear proximity audio fade in.
+                  </>
+                )}
+                {demoStep === 3 && (
+                  <>
+                    Click <strong>Room A</strong> on the minimap or walk through a glass meeting
+                    room door.
+                  </>
+                )}
+              </span>
+              <button
+                type="button"
+                aria-label="Dismiss demo tutorial"
+                onClick={() => setDemoTutorialDismissed(true)}
+                className="rounded px-1.5 py-0.5 text-white/60 hover:bg-white/10 hover:text-white"
+              >
+                ×
+              </button>
+            </div>
+          )}
+
+          {incomingKnock && (
+            <div
+              role="alert"
+              data-testid="knock-incoming"
+              className="pointer-events-auto flex items-center gap-3 rounded-xl border border-blue-400/50 bg-zinc-900/95 px-4 py-2.5 text-xs text-white shadow-2xl"
+            >
+              <span>
+                <strong>{incomingKnock.fromName}</strong> is knocking on{" "}
+                <strong>{incomingKnock.slotName}</strong>
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  room.send(MSG.knockRespond, { knockId: incomingKnock.knockId, admit: true });
+                  setIncomingKnock(null);
+                }}
+                className="rounded-lg bg-emerald-600 px-2.5 py-1 font-medium text-white hover:bg-emerald-500"
+              >
+                Admit
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  room.send(MSG.knockRespond, { knockId: incomingKnock.knockId, admit: false });
+                  setIncomingKnock(null);
+                }}
+                className="rounded-lg border border-white/25 px-2.5 py-1 text-white/80 hover:bg-white/10"
+              >
+                Decline
+              </button>
+            </div>
+          )}
+
+          {restrictedPrompt && (
+            <div
+              role="status"
+              data-testid="knock-prompt"
+              className="pointer-events-auto flex items-center gap-3 rounded-xl border border-white/20 bg-zinc-900/95 px-4 py-2 text-xs text-white shadow-2xl"
+            >
+              <span>
+                <strong>{restrictedPrompt.slotName}</strong> is closed.
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  room.send(MSG.knockRequest, { slotId: restrictedPrompt.slotId });
+                  setRestrictedPrompt(null);
+                }}
+                className="rounded-lg bg-accent px-3 py-1 font-medium text-white hover:opacity-90"
+              >
+                Knock
+              </button>
+              <button
+                type="button"
+                aria-label="Close knock prompt"
+                onClick={() => setRestrictedPrompt(null)}
+                className="rounded px-1.5 py-0.5 text-white/60 hover:bg-white/10"
+              >
+                ×
+              </button>
             </div>
           )}
 
@@ -1274,6 +1494,7 @@ function Office({
           onSendChat={sendChat}
           people={people}
           teams={teams}
+          areaLabelMap={areaLabelMap}
           selfIsOwner={selfIsOwner}
           removedSomeone={removedSomeone}
           onRemovePerson={removePerson}
@@ -1455,7 +1676,7 @@ function Office({
         <div className="pointer-events-auto absolute bottom-3 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1.5 rounded-2xl border border-white/15 bg-zinc-900/92 px-2.5 py-2 text-xs text-white shadow-2xl backdrop-blur">
           <button
             type="button"
-            title="Toggle microphone (M)"
+            title={mediaDisabledReason ?? "Toggle microphone (M)"}
             onClick={() => void mediaRef.current?.setMicEnabled(!media.micEnabled)}
             disabled={media.connection !== "connected" || !media.canPublish}
             aria-pressed={media.micEnabled}
@@ -1473,7 +1694,7 @@ function Office({
 
           <button
             type="button"
-            title="Toggle camera (V)"
+            title={mediaDisabledReason ?? "Toggle camera (V)"}
             onClick={() => void mediaRef.current?.setCamEnabled(!media.camEnabled)}
             disabled={media.connection !== "connected" || !media.canPublish}
             aria-pressed={media.camEnabled}
@@ -1511,6 +1732,7 @@ function Office({
           <button
             type="button"
             data-testid="share-button"
+            title={shareDisabledReason ?? "Share your screen"}
             onClick={() => {
               if (media.isSharing) void mediaRef.current?.stopShare();
               else mediaRef.current?.requestShare();
@@ -1604,12 +1826,55 @@ function Office({
 
           <button
             type="button"
-            onClick={() => void room.leave(true)}
+            data-testid="leave-button"
+            onClick={() => setConfirmLeave(true)}
             className="flex items-center gap-1.5 rounded-xl bg-red-600/90 px-3 py-2 font-medium text-white hover:bg-red-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
           >
             <span>Leave</span>
           </button>
         </div>
+
+        {/* Leave confirmation dialog */}
+        {confirmLeave && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Confirm leaving office"
+            data-testid="leave-confirm-dialog"
+            className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
+            onClick={() => setConfirmLeave(false)}
+          >
+            <div
+              className="flex w-full max-w-sm flex-col gap-4 rounded-2xl border border-white/15 bg-zinc-900 p-5 text-white shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <h2 className="text-base font-semibold">Leave {officeName}?</h2>
+              <p className="text-xs text-white/70">
+                Your mic and camera will disconnect. You can rejoin anytime with one click.
+              </p>
+              <div className="flex justify-end gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setConfirmLeave(false)}
+                  className="rounded-lg border border-white/25 px-3 py-1.5 hover:bg-white/10"
+                >
+                  Stay
+                </button>
+                <button
+                  type="button"
+                  data-testid="leave-confirm-button"
+                  onClick={() => {
+                    setConfirmLeave(false);
+                    void room.leave(true);
+                  }}
+                  className="rounded-lg bg-red-600 px-3.5 py-1.5 font-medium text-white hover:bg-red-500"
+                >
+                  Leave office
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

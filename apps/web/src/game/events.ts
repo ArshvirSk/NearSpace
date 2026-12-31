@@ -49,6 +49,10 @@ export interface GameEvents {
   walkTo: Vec2;
   /** Live update of teams and template slot overrides from server. */
   officeConfig: OfficeConfigPayload;
+  /** Temporary door pass granted by an insider admitting a knock. */
+  admitSlot: string;
+  /** Fired when user clicks a closed restricted area so HUD can offer Knock. */
+  restrictedSlotClicked: { slotId: string; slotName: string };
 }
 
 export type GameBus = Bus<GameEvents>;

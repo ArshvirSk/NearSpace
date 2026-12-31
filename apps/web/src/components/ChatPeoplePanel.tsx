@@ -29,6 +29,7 @@ interface ChatPeoplePanelProps {
   onSendChat: (scope: "office" | "area", body: string) => void;
   people: PersonItem[];
   teams: PublicTeamInfo[];
+  areaLabelMap?: Record<string, string>;
   selfIsOwner: boolean;
   removedSomeone: boolean;
   onRemovePerson: (sessionId: string) => void;
@@ -60,6 +61,7 @@ export function ChatPeoplePanel({
   onSendChat,
   people,
   teams,
+  areaLabelMap,
   selfIsOwner,
   removedSomeone,
   onRemovePerson,
@@ -304,7 +306,8 @@ export function ChatPeoplePanel({
                           )}
                         </div>
                         <p className="mt-0.5 text-[10px] text-white/60">
-                          {AREA_LABEL[p.areaId] ?? p.areaId} · {p.status}
+                          {areaLabelMap?.[p.areaId] ?? AREA_LABEL[p.areaId] ?? "Open floor"} ·{" "}
+                          {p.status}
                         </p>
                       </div>
                       <div className="flex shrink-0 items-center gap-1">

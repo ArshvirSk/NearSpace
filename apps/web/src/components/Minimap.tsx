@@ -21,6 +21,14 @@ interface MinimapProps {
   onJumpToSlot: (slot: ResolvedSlot) => void;
 }
 
+function shortMinimapLabel(name: string): string {
+  const lower = name.toLowerCase();
+  if (lower.startsWith("meeting room ")) return `Room ${name.slice(13).trim()}`;
+  if (lower === "focus zone") return "Focus";
+  if (lower === "cafeteria") return "Cafe";
+  return name.length > 10 ? `${name.slice(0, 9)}…` : name;
+}
+
 export function Minimap({
   open,
   onToggle,
@@ -109,7 +117,7 @@ export function Minimap({
               fillOpacity="0.92"
               style={{ pointerEvents: "none" }}
             >
-              {slot.name.slice(0, 11)}
+              {shortMinimapLabel(slot.name)}
             </text>
           </g>
         ))}
