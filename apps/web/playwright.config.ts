@@ -1,17 +1,29 @@
 import { defineConfig, devices } from "@playwright/test";
 
+const ci = !!process.env.CI;
+
 export default defineConfig({
   testDir: "./e2e",
-  fullyParallel: true,
-  forbidOnly: !!process.env.CI,
-  retries: process.env.CI ? 1 : 0,
-  reporter: process.env.CI ? "github" : "list",
+  fullyParallel: false,
+  forbidOnly: ci,
+  retries: ci ? 1 : 0,
+  reporter: ci ? "github" : "list",
   use: { baseURL: "http://localhost:3000", trace: "on-first-retry" },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
-  webServer: {
-    command: process.env.CI ? "pnpm start" : "pnpm dev",
-    url: "http://localhost:3000",
-    reuseExistingServer: !process.env.CI,
-    timeout: 120_000,
-  },
+  webServer: [
+    {
+      command: ci ? "pnpm start" : "pnpm dev",
+      url: "http://localhost:3000",
+      reuseExistingServer: !ci,
+      timeout: 120_000,
+    },
+    {
+      command: ci
+        ? "pnpm --filter @nearspace/realtime start"
+        : "pnpm --filter @nearspace/realtime dev",
+      url: "http://localhost:2567/health",
+      reuseExistingServer: !ci,
+      timeout: 120_000,
+    },
+  ],
 });
