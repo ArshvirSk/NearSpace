@@ -2,10 +2,12 @@ import Phaser from "phaser";
 import type { Room } from "@colyseus/sdk";
 import {
   AVATAR_COUNT,
+  CONNECT_RADIUS,
   MOVE_SEND_HZ,
   MSG,
   PLAYER_SPEED,
   TILE_SIZE,
+  areaAt,
   findPath,
   moveWithSlide,
   officeMap,
@@ -44,6 +46,7 @@ export class OfficeScene extends Phaser.Scene {
   private bus!: GameBus;
 
   private me!: Figure;
+  private proximityRing!: Phaser.GameObjects.Arc;
   private pos: Vec2 = { x: 0, y: 0 };
   private dir: Direction = "down";
   private epoch = 0;
@@ -96,6 +99,10 @@ export class OfficeScene extends Phaser.Scene {
 
     const self = this.room.state.players.get(this.room.sessionId);
     this.pos = { x: self?.x ?? officeMap.spawn.x, y: self?.y ?? officeMap.spawn.y };
+    this.proximityRing = this.add
+      .circle(this.pos.x, this.pos.y, CONNECT_RADIUS, 0x2f6fed, 0.04)
+      .setStrokeStyle(1.5, 0x2f6fed, 0.25)
+      .setDepth(5);
     this.me = this.makeFigure(self?.name ?? "You", self?.avatarId ?? 0);
 
     this.cameras.main.setBounds(0, 0, officeMap.widthPx, officeMap.heightPx);
@@ -198,6 +205,8 @@ export class OfficeScene extends Phaser.Scene {
     }
 
     this.placeFigure(this.me, this.pos.x, this.pos.y);
+    this.proximityRing.setPosition(this.pos.x, this.pos.y);
+    this.proximityRing.setVisible(areaAt(officeMap, this.pos.x, this.pos.y) === "open");
     this.show(this.me, this.dir, moved);
     this.sendMove(time, moved);
   }

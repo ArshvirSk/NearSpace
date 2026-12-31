@@ -76,10 +76,12 @@ export class MediaController {
   private remoteTiles: RemoteTile[] = [];
   private hearYou: Array<{ sessionId: string; name: string }> = [];
   private lastTokenRequestAt = 0;
+  private startTimer: ReturnType<typeof setTimeout> | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   private destroyed = false;
   private generation = 0;
   private lastEmitKey = "";
+  private offHandlers: Array<() => void> = [];
 
   constructor(
     private readonly colyseusRoom: ColyseusRoom<OfficeState>,
@@ -98,23 +100,30 @@ export class MediaController {
 
     this.currentAreaId = this.selfAreaId();
 
-    this.colyseusRoom.onMessage(MSG.mediaToken, (payload: MediaTokenPayload) => {
-      void this.handleToken(payload);
-    });
-    this.colyseusRoom.onMessage(MSG.error, (payload: ServerErrorPayload) => {
-      if (payload.scope !== "media") return;
-      if (this.destroyed) return;
-      this.connectingAreaId = null;
-      this.connection =
-        payload.code === "media_unavailable" || payload.code === "quota_exceeded"
-          ? "unavailable"
-          : "error";
-      this.errorMessage = payload.message;
-      this.emit();
-    });
+    this.offHandlers.push(
+      this.colyseusRoom.onMessage(MSG.mediaToken, (payload: MediaTokenPayload) => {
+        void this.handleToken(payload);
+      }),
+      this.colyseusRoom.onMessage(MSG.error, (payload: ServerErrorPayload) => {
+        if (payload.scope !== "media") return;
+        if (this.destroyed) return;
+        this.connectingAreaId = null;
+        this.connection =
+          payload.code === "media_unavailable" || payload.code === "quota_exceeded"
+            ? "unavailable"
+            : "error";
+        this.errorMessage = payload.message;
+        this.emit();
+      }),
+    );
 
     this.emit();
-    this.requestTokenForArea(this.currentAreaId, true);
+    // Defer the initial token request one tick so React StrictMode's immediate dev unmount
+    // cancels cleanly without opening and aborting a real LiveKit connection.
+    this.startTimer = setTimeout(() => {
+      this.startTimer = null;
+      this.requestTokenForArea(this.currentAreaId, true);
+    }, 0);
     this.timer = setInterval(() => this.tick(), PROXIMITY_TICK_MS);
   }
 
@@ -517,12 +526,23 @@ export class MediaController {
     }
   }
 
+  dismissDeviceNotice(): void {
+    this.deviceNotice = null;
+    this.emit();
+  }
+
   retry(): void {
     this.requestTokenForArea(this.selfAreaId(), true);
   }
 
   destroy(): void {
     this.destroyed = true;
+    if (this.startTimer) {
+      clearTimeout(this.startTimer);
+      this.startTimer = null;
+    }
+    for (const off of this.offHandlers) off();
+    this.offHandlers = [];
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = null;
