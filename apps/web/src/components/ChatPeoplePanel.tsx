@@ -21,6 +21,8 @@ export interface PersonItem {
 interface ChatPeoplePanelProps {
   open: boolean;
   onClose: () => void;
+  activeTab?: "chat" | "people";
+  onTabChange?: (tab: "chat" | "people") => void;
   zoneName: string;
   areaId: string;
   officeMessages: ChatRecord[];
@@ -53,6 +55,8 @@ const AREA_LABEL: Record<string, string> = {
 export function ChatPeoplePanel({
   open,
   onClose,
+  activeTab,
+  onTabChange,
   zoneName,
   areaId,
   officeMessages,
@@ -69,7 +73,12 @@ export function ChatPeoplePanel({
   onAssignTeam,
   onSetSpeaker,
 }: ChatPeoplePanelProps) {
-  const [tab, setTab] = useState<"chat" | "people">("chat");
+  const [internalTab, setInternalTab] = useState<"chat" | "people">("chat");
+  const tab = activeTab ?? internalTab;
+  const setTab = (next: "chat" | "people") => {
+    setInternalTab(next);
+    onTabChange?.(next);
+  };
   const [scope, setScope] = useState<"office" | "area">("office");
   const [draft, setDraft] = useState("");
   const [search, setSearch] = useState("");
@@ -134,7 +143,7 @@ export function ChatPeoplePanel({
     <aside
       data-testid="side-panel"
       aria-label="Chat and people"
-      className="pointer-events-auto absolute bottom-20 right-3 top-24 z-30 flex w-80 max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-xl border border-white/15 bg-zinc-900/92 text-white shadow-2xl backdrop-blur"
+      className="pointer-events-auto fixed bottom-20 right-4 top-4 z-30 flex w-80 max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl border border-white/15 bg-zinc-900/95 text-white shadow-2xl backdrop-blur-md"
     >
       <div className="flex items-center justify-between border-b border-white/10 px-3 py-2">
         <div className="flex gap-1 text-xs">

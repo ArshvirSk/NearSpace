@@ -53,6 +53,10 @@ export interface GameEvents {
   admitSlot: string;
   /** Fired when user clicks a closed restricted area so HUD can offer Knock. */
   restrictedSlotClicked: { slotId: string; slotName: string };
+  /** Toggle Manage Office click-to-select mode on the live map. */
+  setManageMode: boolean;
+  /** Fired when owner clicks an area on the live map while Manage Office is open. */
+  slotClicked: { slotId: string };
 }
 
 export type GameBus = Bus<GameEvents>;

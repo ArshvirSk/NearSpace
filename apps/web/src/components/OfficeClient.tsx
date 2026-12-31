@@ -37,7 +37,8 @@ import { Minimap } from "@/components/Minimap";
 import { ProfileModal } from "@/components/ProfileModal";
 import { ScreenShareView } from "@/components/ScreenShareView";
 import { SmallScreenGuard } from "@/components/SmallScreenGuard";
-import { VideoTiles } from "@/components/VideoTiles";
+import { SelfViewTile, VideoTiles } from "@/components/VideoTiles";
+import { ThemeToggle } from "@/components/ui/ThemeProvider";
 import { createBus, type GameBus, type HudInfo } from "@/game/events";
 import { getPublicEnv, realtimeHttpBaseUrl } from "@/lib/env";
 import { createBrowserSupabase } from "@/lib/supabase/client";
@@ -484,24 +485,27 @@ export function OfficeClient({ inviteCode }: OfficeClientProps) {
   return (
     <>
       <SmallScreenGuard />
-      <main className="mx-auto flex min-h-screen max-w-3xl flex-col justify-center gap-6 p-6">
-        <div>
-          <Link href="/" className="text-xs text-muted hover:underline">
-            ← Back home
-          </Link>
-          <div className="mt-2 flex items-center gap-2">
-            <h1 className="text-2xl font-semibold">{resolved.name}</h1>
-            {resolved.isDemo && (
-              <span className="rounded bg-accent/15 px-2 py-0.5 text-xs font-medium text-accent">
-                Demo
-              </span>
-            )}
+      <main className="mx-auto flex min-h-screen max-w-4xl flex-col justify-center gap-6 p-6">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <Link href="/" className="text-xs font-medium text-muted hover:text-fg hover:underline">
+              ← Back home
+            </Link>
+            <div className="mt-2 flex items-center gap-2">
+              <h1 className="text-2xl font-semibold tracking-tight">{resolved.name}</h1>
+              {resolved.isDemo && (
+                <span className="rounded-full bg-accent-soft px-2.5 py-0.5 text-xs font-medium text-accent">
+                  Demo
+                </span>
+              )}
+            </div>
+            <p className="mt-1 text-sm text-muted">
+              {showQuickJoin
+                ? "Welcome back — your profile is saved for this office."
+                : "Pick your name and avatar, check your mic and camera, then walk in."}
+            </p>
           </div>
-          <p className="mt-1 text-sm text-muted">
-            {showQuickJoin
-              ? "Welcome back — your profile is saved for this office."
-              : "Pick your name and avatar, check your mic and camera, then walk in."}
-          </p>
+          <ThemeToggle compact />
         </div>
         {phase.kind === "error" && (
           <div
@@ -693,10 +697,15 @@ function Office({
   const [hud, setHud] = useState<HudInfo | null>(null);
   const [media, setMedia] = useState<MediaSnapshot>(EMPTY_MEDIA);
   const [panelOpen, setPanelOpen] = useState(false);
+  const [panelTab, setPanelTab] = useState<"chat" | "people">("chat");
   const [minimapOpen, setMinimapOpen] = useState(true);
   const [profileOpen, setProfileOpen] = useState(false);
   const [manageOpen, setManageOpen] = useState(false);
-  const [devicesOpen, setDevicesOpen] = useState(false);
+  const [manageSlotId, setManageSlotId] = useState<string | null>(null);
+  const [micPickerOpen, setMicPickerOpen] = useState(false);
+  const [camPickerOpen, setCamPickerOpen] = useState(false);
+  const [reactOpen, setReactOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [incomingKnock, setIncomingKnock] = useState<KnockIncomingPayload | null>(null);
@@ -743,6 +752,20 @@ function Office({
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     toastTimerRef.current = setTimeout(() => setToast(null), 2600);
   }, []);
+
+  // Keep live map click-to-select synced with Manage Office side panel.
+  useEffect(() => {
+    bus.emit("setManageMode", manageOpen);
+  }, [bus, manageOpen]);
+
+  useEffect(() => {
+    const offSlot = bus.on("slotClicked", ({ slotId }) => {
+      setManageSlotId(slotId);
+      setManageOpen(true);
+      setPanelOpen(false);
+    });
+    return () => offSlot();
+  }, [bus]);
 
   // Send throttled activity heartbeats on user input so reading/clicking keeps the session alive.
   useEffect(() => {
@@ -1036,7 +1059,10 @@ function Office({
       } else if (e.key === "?") {
         setShortcutsOpen((o) => !o);
       } else if (e.key === "Escape") {
-        setDevicesOpen(false);
+        setMicPickerOpen(false);
+        setCamPickerOpen(false);
+        setReactOpen(false);
+        setSettingsOpen(false);
         setShortcutsOpen(false);
         setProfileOpen(false);
         setManageOpen(false);
@@ -1127,10 +1153,13 @@ function Office({
   const showDemoTutorial = isDemo && !demoTutorialDismissed && demoStep <= 3 && !reconnecting;
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-zinc-950 text-white">
-      {/* Single sleek top HUD bar */}
-      <header className="z-30 flex h-11 shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-zinc-900/95 px-3 text-xs shadow">
-        <div className="flex min-w-0 items-center gap-2.5">
+    <div className="relative h-screen w-screen overflow-hidden bg-zinc-950 text-white">
+      {/* Full-bleed map canvas */}
+      <div className="fixed inset-0">
+        <div ref={host} className="absolute inset-0" data-testid="game" />
+
+        {/* Top-left floating office & area pill (no permanent banner strip) */}
+        <div className="pointer-events-none fixed left-4 top-4 z-20 flex max-w-[min(56vw,460px)] flex-wrap items-center gap-2">
           <div
             data-testid="hud"
             data-x={hud?.x ?? ""}
@@ -1138,140 +1167,78 @@ function Office({
             data-area={hud?.areaId ?? ""}
             data-people={hud?.people ?? ""}
             data-others={JSON.stringify(hud?.others ?? [])}
-            className="flex min-w-0 items-center gap-2 font-medium"
+            className="pointer-events-auto flex min-w-0 items-center gap-2 rounded-2xl border border-white/15 bg-zinc-900/90 px-3.5 py-2 text-xs shadow-xl backdrop-blur-md"
           >
             <span className="truncate font-semibold text-white">{officeName}</span>
             <span className="text-white/30" aria-hidden>
               ·
             </span>
-            <span className="truncate rounded-md bg-white/10 px-2 py-0.5 text-[11px] text-white/90">
+            <span className="truncate rounded-md bg-white/10 px-2 py-0.5 text-[11px] font-medium text-white/95">
               {hud ? hud.zone : "Loading…"}
             </span>
             <span className="hidden rounded-md bg-white/10 px-2 py-0.5 text-[11px] text-white/80 sm:inline">
               {hud ? `${hud.people} here` : "…"}
             </span>
+            <span
+              data-testid="media-status"
+              title={`Media: ${media.connection}`}
+              className={`h-2 w-2 shrink-0 rounded-full ${
+                media.connection === "connected"
+                  ? "bg-emerald-400"
+                  : media.connection === "quiet"
+                    ? "bg-teal-300"
+                    : media.connection === "connecting"
+                      ? "bg-amber-300"
+                      : "bg-red-400"
+              }`}
+            />
           </div>
 
           <div
             data-testid="audience"
-            className={`hidden max-w-xs truncate rounded-full px-2.5 py-0.5 text-[11px] font-medium md:inline-block ${
+            className={`pointer-events-auto hidden max-w-xs truncate rounded-full border border-white/10 px-3 py-1.5 text-[11px] font-medium shadow-lg backdrop-blur-md md:inline-block ${
               media.connection === "quiet"
-                ? "bg-teal-700/80 text-teal-50"
+                ? "bg-teal-900/85 text-teal-50"
                 : status === "busy"
-                  ? "bg-red-800/85 text-white"
+                  ? "bg-red-900/85 text-white"
                   : media.hearYou.length > 0 && media.micEnabled
-                    ? "bg-emerald-700/90 text-white"
-                    : "bg-white/10 text-white/85"
+                    ? "bg-emerald-800/90 text-white"
+                    : "bg-zinc-900/85 text-white/85"
             }`}
           >
             {hearText}
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
-          <div className="hidden items-center gap-0.5 rounded-lg bg-white/10 p-0.5 text-[10px] lg:flex">
-            {(["warm", "slate", "studio"] as const).map((t) => (
-              <button
-                key={t}
-                type="button"
-                data-testid={`theme-${t}`}
-                onClick={() => {
-                  setFloorTheme(t);
-                  bus.emit("setFloorTheme", t);
-                }}
-                className={`rounded px-2 py-0.5 capitalize focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                  floorTheme === t ? "bg-accent text-white" : "text-white/75 hover:bg-white/15"
-                }`}
-              >
-                {t}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex items-center gap-0.5 rounded-lg bg-white/10 p-0.5 text-[10px]">
-            <button
-              type="button"
-              aria-label="Zoom out"
-              onClick={() => bus.emit("setZoom", -0.2)}
-              className="rounded px-1.5 py-0.5 hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-            >
-              −
-            </button>
-            <button
-              type="button"
-              aria-label="Fit map"
-              onClick={() => bus.emit("setZoom", "fit")}
-              className="rounded px-1.5 py-0.5 text-white/85 hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-            >
-              {hud?.zoom ? `${hud.zoom.toFixed(1)}×` : "Fit"}
-            </button>
-            <button
-              type="button"
-              aria-label="Zoom in"
-              onClick={() => bus.emit("setZoom", 0.2)}
-              className="rounded px-1.5 py-0.5 hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-            >
-              +
-            </button>
-          </div>
-
-          <div className="rounded-lg bg-white/10 px-2 py-1 text-[11px] text-white/90">
-            <span
-              data-testid="media-status"
-              className={
-                media.connection === "connected"
-                  ? "text-emerald-400"
-                  : media.connection === "quiet"
-                    ? "text-teal-300"
-                    : media.connection === "connecting"
-                      ? "text-amber-300"
-                      : "text-red-300"
-              }
-            >
-              {media.connection}
-            </span>
-          </div>
-
-          <button
-            type="button"
-            aria-label="Keyboard shortcuts"
-            title="Keyboard shortcuts (?)"
-            onClick={() => setShortcutsOpen((o) => !o)}
-            className="rounded-lg bg-white/10 px-2 py-1 text-[11px] font-semibold text-white/80 hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          >
-            ?
-          </button>
+        {/* Floating remote video tiles — ONLY rendered when someone else or Demo Bot is connected */}
+        <div className="pointer-events-none fixed left-1/2 top-4 z-20 -translate-x-1/2">
+          <VideoTiles
+            remoteTiles={media.remoteTiles}
+            demoBotTile={
+              isDemo && botState.connected
+                ? {
+                    name: DEMO_BOT.name,
+                    avatarId: DEMO_BOT.avatarId,
+                    volume: botState.volume,
+                    muted: botState.muted,
+                    onToggleMute: toggleBotMute,
+                  }
+                : null
+            }
+          />
         </div>
-      </header>
 
-      {/* Dedicated non-overlapping video tile strip */}
-      <div className="z-20 flex shrink-0 items-center justify-center border-b border-white/10 bg-zinc-950/95 py-1">
-        <VideoTiles
+        {/* Movable self-view tile (bottom-right, shifts left when side panel is open) */}
+        <SelfViewTile
           selfName={selfName}
           selfAvatarId={selfAvatarId}
           micEnabled={media.micEnabled}
           localVideoTrack={media.localVideoTrack}
-          remoteTiles={media.remoteTiles}
-          demoBotTile={
-            isDemo && botState.connected
-              ? {
-                  name: DEMO_BOT.name,
-                  avatarId: DEMO_BOT.avatarId,
-                  volume: botState.volume,
-                  muted: botState.muted,
-                  onToggleMute: toggleBotMute,
-                }
-              : null
-          }
+          panelOpen={panelOpen || manageOpen}
         />
-      </div>
-
-      {/* Main office map area */}
-      <div className="relative min-h-0 flex-1 overflow-hidden">
-        <div ref={host} className="absolute inset-0" data-testid="game" />
 
         {/* Floating status banners & toasts */}
-        <div className="pointer-events-none absolute inset-x-0 top-3 z-20 flex flex-col items-center gap-2 px-3">
+        <div className="pointer-events-none fixed inset-x-0 top-20 z-20 flex flex-col items-center gap-2 px-3">
           {reconnecting && (
             <div
               role="status"
@@ -1459,8 +1426,8 @@ function Office({
           )}
         </div>
 
-        {/* Minimap (bottom-left) */}
-        <div className="pointer-events-none absolute bottom-20 left-3 z-20">
+        {/* Minimap + compact floating Zoom controls (bottom-left) */}
+        <div className="pointer-events-none fixed bottom-20 left-4 z-20 flex flex-col items-start gap-2">
           <Minimap
             open={minimapOpen}
             onToggle={() => setMinimapOpen((o) => !o)}
@@ -1474,6 +1441,36 @@ function Office({
               showToast(`Walking to ${slot.name}`);
             }}
           />
+          <div
+            aria-label="Map zoom controls"
+            data-testid="map-zoom-controls"
+            className="pointer-events-auto flex items-center gap-0.5 rounded-xl border border-white/15 bg-zinc-900/90 p-1 text-[11px] text-white shadow-xl backdrop-blur-md"
+          >
+            <button
+              type="button"
+              aria-label="Zoom out"
+              onClick={() => bus.emit("setZoom", -0.2)}
+              className="rounded-lg px-2 py-0.5 hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              −
+            </button>
+            <button
+              type="button"
+              aria-label="Fit map"
+              onClick={() => bus.emit("setZoom", "fit")}
+              className="rounded-lg px-2 py-0.5 text-white/85 hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              {hud?.zoom ? `${hud.zoom.toFixed(1)}×` : "Fit"}
+            </button>
+            <button
+              type="button"
+              aria-label="Zoom in"
+              onClick={() => bus.emit("setZoom", 0.2)}
+              className="rounded-lg px-2 py-0.5 hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              +
+            </button>
+          </div>
         </div>
 
         {media.activeShare && (
@@ -1486,6 +1483,8 @@ function Office({
         <ChatPeoplePanel
           open={panelOpen}
           onClose={() => setPanelOpen(false)}
+          activeTab={panelTab}
+          onTabChange={setPanelTab}
           zoneName={hud?.zone ?? "Open floor"}
           areaId={hud?.areaId ?? "open"}
           officeMessages={officeMessages}
@@ -1512,11 +1511,17 @@ function Office({
 
         <ManageOfficeModal
           open={manageOpen}
-          onClose={() => setManageOpen(false)}
+          onClose={() => {
+            setManageOpen(false);
+            setManageSlotId(null);
+          }}
           inviteCode={inviteCode}
           templateId={templateId}
+          floorTheme={floorTheme}
           teams={teams}
           layoutConfig={layoutConfig}
+          selectedSlotId={manageSlotId}
+          onSelectSlot={setManageSlotId}
           onCreateTeam={(input) => {
             room.send(MSG.ownerTeamCreate, input);
             showToast(`Created team ${input.name}`);
@@ -1611,227 +1616,456 @@ function Office({
           </div>
         )}
 
-        {/* In-office device picker popover */}
-        {devicesOpen && (
+        {/* Inline Mic device picker popover */}
+        {micPickerOpen && (
           <div
             role="dialog"
-            aria-label="Audio and video devices"
-            className="pointer-events-auto absolute bottom-20 left-1/2 z-40 flex w-80 -translate-x-1/2 flex-col gap-3 rounded-2xl border border-white/15 bg-zinc-900/95 p-4 text-xs text-white shadow-2xl backdrop-blur"
+            aria-label="Select microphone"
+            className="pointer-events-auto fixed bottom-20 left-1/2 z-40 flex w-72 -translate-x-1/2 flex-col gap-2 rounded-2xl border border-white/15 bg-zinc-900/95 p-3.5 text-xs text-white shadow-2xl backdrop-blur-md"
           >
             <div className="flex items-center justify-between">
-              <span className="font-semibold">Audio &amp; Video Devices</span>
+              <span className="font-semibold">Microphone</span>
               <button
                 type="button"
-                onClick={() => setDevicesOpen(false)}
-                aria-label="Close devices"
+                aria-label="Close microphone picker"
+                onClick={() => setMicPickerOpen(false)}
                 className="rounded px-1.5 py-0.5 text-white/70 hover:bg-white/10"
               >
                 ×
               </button>
             </div>
-            <label className="flex flex-col gap-1">
-              <span className="text-[11px] text-white/70">Microphone</span>
-              <select
-                value={selectedMicId}
-                onChange={(e) => {
-                  const id = e.target.value;
-                  setSelectedMicId(id);
-                  void mediaRef.current?.setAudioDevice(id);
-                  showToast("Microphone switched");
-                }}
-                className="rounded-lg border border-white/20 bg-zinc-800 px-2 py-1.5 text-xs text-white"
-              >
-                <option value="">Default microphone</option>
-                {audioInputs.map((d, i) => (
-                  <option key={d.deviceId || i} value={d.deviceId}>
-                    {d.label || `Microphone ${i + 1}`}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="flex flex-col gap-1">
-              <span className="text-[11px] text-white/70">Camera</span>
-              <select
-                value={selectedCamId}
-                onChange={(e) => {
-                  const id = e.target.value;
-                  setSelectedCamId(id);
-                  void mediaRef.current?.setVideoDevice(id);
-                  showToast("Camera switched");
-                }}
-                className="rounded-lg border border-white/20 bg-zinc-800 px-2 py-1.5 text-xs text-white"
-              >
-                <option value="">Default camera</option>
-                {videoInputs.map((d, i) => (
-                  <option key={d.deviceId || i} value={d.deviceId}>
-                    {d.label || `Camera ${i + 1}`}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <select
+              aria-label="Microphone device"
+              value={selectedMicId}
+              onChange={(e) => {
+                const id = e.target.value;
+                setSelectedMicId(id);
+                void mediaRef.current?.setAudioDevice(id);
+                showToast("Microphone switched");
+                setMicPickerOpen(false);
+              }}
+              className="rounded-lg border border-white/20 bg-zinc-800 px-2.5 py-1.5 text-xs text-white"
+            >
+              <option value="">Default microphone</option>
+              {audioInputs.map((d, i) => (
+                <option key={d.deviceId || i} value={d.deviceId}>
+                  {d.label || `Microphone ${i + 1}`}
+                </option>
+              ))}
+            </select>
           </div>
         )}
 
-        {/* Bottom control bar with icons + labels */}
-        <div className="pointer-events-auto absolute bottom-3 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1.5 rounded-2xl border border-white/15 bg-zinc-900/92 px-2.5 py-2 text-xs text-white shadow-2xl backdrop-blur">
-          <button
-            type="button"
-            title={mediaDisabledReason ?? "Toggle microphone (M)"}
-            onClick={() => void mediaRef.current?.setMicEnabled(!media.micEnabled)}
-            disabled={media.connection !== "connected" || !media.canPublish}
-            aria-pressed={media.micEnabled}
-            className={`flex items-center gap-1.5 rounded-xl px-3 py-2 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-40 ${
-              media.micEnabled
-                ? "bg-emerald-600 text-white hover:bg-emerald-500"
-                : "bg-white/12 text-white hover:bg-white/20"
-            }`}
+        {/* Inline Camera device picker popover */}
+        {camPickerOpen && (
+          <div
+            role="dialog"
+            aria-label="Select camera"
+            className="pointer-events-auto fixed bottom-20 left-1/2 z-40 flex w-72 -translate-x-1/2 flex-col gap-2 rounded-2xl border border-white/15 bg-zinc-900/95 p-3.5 text-xs text-white shadow-2xl backdrop-blur-md"
           >
-            <svg viewBox="0 0 20 20" className="h-4 w-4 fill-current" aria-hidden>
-              <path d="M10 2a3 3 0 0 0-3 3v5a3 3 0 1 0 6 0V5a3 3 0 0 0-3-3Zm-5 8a5 5 0 0 0 4.25 4.94V17H7v1.5h6V17h-2.25v-2.06A5 5 0 0 0 15 10h-1.5a3.5 3.5 0 1 1-7 0H5Z" />
-            </svg>
-            <span>{media.micEnabled ? "Mic LIVE" : "Mic OFF"}</span>
-          </button>
-
-          <button
-            type="button"
-            title={mediaDisabledReason ?? "Toggle camera (V)"}
-            onClick={() => void mediaRef.current?.setCamEnabled(!media.camEnabled)}
-            disabled={media.connection !== "connected" || !media.canPublish}
-            aria-pressed={media.camEnabled}
-            className={`flex items-center gap-1.5 rounded-xl px-3 py-2 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-40 ${
-              media.camEnabled
-                ? "bg-emerald-600 text-white hover:bg-emerald-500"
-                : "bg-white/12 text-white hover:bg-white/20"
-            }`}
-          >
-            <svg viewBox="0 0 20 20" className="h-4 w-4 fill-current" aria-hidden>
-              <path d="M3 5.5A1.5 1.5 0 0 1 4.5 4h7A1.5 1.5 0 0 1 13 5.5v9a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 3 14.5v-9Zm11.5 2.4 3.2-2.1A.75.75 0 0 1 19 6.4v7.2a.75.75 0 0 1-1.3.6l-3.2-2.1V7.9Z" />
-            </svg>
-            <span>{media.camEnabled ? "Cam LIVE" : "Cam OFF"}</span>
-          </button>
-
-          <button
-            type="button"
-            title="Select mic & camera devices"
-            onClick={() => {
-              const next = !devicesOpen;
-              setDevicesOpen(next);
-              if (next) void refreshDevices();
-            }}
-            aria-expanded={devicesOpen}
-            className={`flex items-center gap-1 rounded-xl px-2.5 py-2 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-              devicesOpen ? "bg-accent text-white" : "bg-white/12 text-white hover:bg-white/20"
-            }`}
-          >
-            <svg viewBox="0 0 20 20" className="h-4 w-4 fill-current" aria-hidden>
-              <path d="M10 6.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Zm7.4 2.4-1.5-.3a5.8 5.8 0 0 0-.6-1.4l.9-1.2a.8.8 0 0 0-.1-1l-1.1-1.1a.8.8 0 0 0-1-.1l-1.2.9a5.8 5.8 0 0 0-1.4-.6l-.3-1.5A.8.8 0 0 0 10.3 2H9.7a.8.8 0 0 0-.8.6l-.3 1.5a5.8 5.8 0 0 0-1.4.6L6 3.8a.8.8 0 0 0-1 .1L3.9 5a.8.8 0 0 0-.1 1l.9 1.2c-.3.4-.5.9-.6 1.4l-1.5.3a.8.8 0 0 0-.6.8v.6c0 .4.3.7.6.8l1.5.3c.1.5.3 1 .6 1.4l-.9 1.2a.8.8 0 0 0 .1 1L5 16.1a.8.8 0 0 0 1 .1l1.2-.9c.4.3.9.5 1.4.6l.3 1.5c.1.3.4.6.8.6h.6c.4 0 .7-.3.8-.6l.3-1.5c.5-.1 1-.3 1.4-.6l1.2.9a.8.8 0 0 0 1-.1l1.1-1.1a.8.8 0 0 0 .1-1l-.9-1.2c.3-.4.5-.9.6-1.4l1.5-.3a.8.8 0 0 0 .6-.8v-.6a.8.8 0 0 0-.6-.8Z" />
-            </svg>
-            <span className="hidden sm:inline">Devices</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="share-button"
-            title={shareDisabledReason ?? "Share your screen"}
-            onClick={() => {
-              if (media.isSharing) void mediaRef.current?.stopShare();
-              else mediaRef.current?.requestShare();
-            }}
-            disabled={
-              media.connection !== "connected" ||
-              !media.canPublish ||
-              (media.activeShare !== null && !media.activeShare.isSelf)
-            }
-            aria-pressed={media.isSharing}
-            className={`flex items-center gap-1.5 rounded-xl px-3 py-2 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-40 ${
-              media.isSharing
-                ? "bg-accent text-white hover:opacity-90"
-                : "bg-white/12 text-white hover:bg-white/20"
-            }`}
-          >
-            <svg viewBox="0 0 20 20" className="h-4 w-4 fill-current" aria-hidden>
-              <path d="M2.5 4A1.5 1.5 0 0 1 4 2.5h12A1.5 1.5 0 0 1 17.5 4v8.5A1.5 1.5 0 0 1 16 14h-4.5v2h2.5v1.5h-8V16h2.5v-2H4a1.5 1.5 0 0 1-1.5-1.5V4Zm7.5 2.2-2.7 2.8h1.9v2.8h1.6V9h1.9L10 6.2Z" />
-            </svg>
-            <span>
-              {media.isSharing
-                ? "Stop sharing"
-                : media.activeShare
-                  ? `${media.activeShare.name} sharing`
-                  : "Share"}
-            </span>
-          </button>
-
-          <div className="flex items-center gap-1.5 rounded-xl border border-white/15 bg-zinc-800 px-2.5 py-1.5">
-            <span
-              className={`h-2 w-2 rounded-full ${
-                status === "free"
-                  ? "bg-emerald-400"
-                  : status === "busy"
-                    ? "bg-red-500"
-                    : "bg-amber-400"
-              }`}
-              aria-hidden
-            />
+            <div className="flex items-center justify-between">
+              <span className="font-semibold">Camera</span>
+              <button
+                type="button"
+                aria-label="Close camera picker"
+                onClick={() => setCamPickerOpen(false)}
+                className="rounded px-1.5 py-0.5 text-white/70 hover:bg-white/10"
+              >
+                ×
+              </button>
+            </div>
             <select
-              aria-label="Your status"
-              data-testid="status-select"
-              value={status}
-              onChange={(e) => changeStatus(e.target.value as Status)}
-              className="bg-zinc-800 text-xs font-medium text-white focus:outline-none"
+              aria-label="Camera device"
+              value={selectedCamId}
+              onChange={(e) => {
+                const id = e.target.value;
+                setSelectedCamId(id);
+                void mediaRef.current?.setVideoDevice(id);
+                showToast("Camera switched");
+                setCamPickerOpen(false);
+              }}
+              className="rounded-lg border border-white/20 bg-zinc-800 px-2.5 py-1.5 text-xs text-white"
             >
-              <option value="free">Free</option>
-              <option value="busy">Busy</option>
-              <option value="away">Away</option>
+              <option value="">Default camera</option>
+              {videoInputs.map((d, i) => (
+                <option key={d.deviceId || i} value={d.deviceId}>
+                  {d.label || `Camera ${i + 1}`}
+                </option>
+              ))}
             </select>
           </div>
+        )}
 
-          <button
-            type="button"
-            data-testid="chat-toggle"
-            title="Chat & People (C)"
-            onClick={() => setPanelOpen((o) => !o)}
-            aria-pressed={panelOpen}
-            className={`flex items-center gap-1.5 rounded-xl px-3 py-2 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-              panelOpen ? "bg-accent text-white" : "bg-white/12 text-white hover:bg-white/20"
-            }`}
+        {/* Quick Reaction popover */}
+        {reactOpen && (
+          <div
+            role="dialog"
+            aria-label="Reactions"
+            className="pointer-events-auto fixed bottom-20 left-1/2 z-40 flex -translate-x-1/2 items-center gap-1 rounded-2xl border border-white/15 bg-zinc-900/95 p-2 text-base shadow-2xl backdrop-blur-md"
           >
-            <svg viewBox="0 0 20 20" className="h-4 w-4 fill-current" aria-hidden>
-              <path d="M3 4.5A1.5 1.5 0 0 1 4.5 3h11A1.5 1.5 0 0 1 17 4.5v8A1.5 1.5 0 0 1 15.5 14H8l-3.5 3v-3H4.5A1.5 1.5 0 0 1 3 12.5v-8Z" />
-            </svg>
-            <span>Chat</span>
-          </button>
+            {[
+              { emoji: "👋", label: "Wave" },
+              { emoji: "👏", label: "Clap" },
+              { emoji: "👍", label: "Thumbs up" },
+              { emoji: "❤️", label: "Heart" },
+              { emoji: "✋", label: "Raise hand" },
+              { emoji: "💃", label: "Dance" },
+            ].map((r) => (
+              <button
+                key={r.label}
+                type="button"
+                title={r.label}
+                aria-label={r.label}
+                onClick={() => {
+                  showToast(`${r.emoji} ${r.label}`);
+                  setReactOpen(false);
+                }}
+                className="rounded-xl px-2.5 py-1.5 transition hover:scale-110 hover:bg-white/15"
+              >
+                {r.emoji}
+              </button>
+            ))}
+          </div>
+        )}
 
-          <button
-            type="button"
-            data-testid="profile-toggle"
-            onClick={() => setProfileOpen(true)}
-            className="flex items-center gap-1.5 rounded-xl bg-white/12 px-3 py-2 font-medium text-white hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        {/* Settings popover (UI Theme + Floor Theme + Shortcuts) */}
+        {settingsOpen && (
+          <div
+            role="dialog"
+            aria-label="Office settings"
+            data-testid="settings-popover"
+            className="pointer-events-auto fixed bottom-20 right-4 z-40 flex w-72 flex-col gap-3 rounded-2xl border border-white/15 bg-zinc-900/95 p-4 text-xs text-white shadow-2xl backdrop-blur-md"
           >
-            <svg viewBox="0 0 20 20" className="h-4 w-4 fill-current" aria-hidden>
-              <path d="M10 3a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Zm-6 13.2c0-2.6 2.7-4.2 6-4.2s6 1.6 6 4.2V17H4v-.8Z" />
-            </svg>
-            <span className="hidden md:inline">Profile</span>
-          </button>
-
-          {selfIsOwner && (
+            <div className="flex items-center justify-between">
+              <span className="font-semibold">Settings</span>
+              <button
+                type="button"
+                aria-label="Close settings"
+                onClick={() => setSettingsOpen(false)}
+                className="rounded px-1.5 py-0.5 text-white/70 hover:bg-white/10"
+              >
+                ×
+              </button>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <span className="text-[11px] text-white/70">Interface theme</span>
+              <ThemeToggle compact />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <span className="text-[11px] text-white/70">Floor finish</span>
+              <div className="grid grid-cols-3 gap-1 rounded-lg bg-white/10 p-1">
+                {(["warm", "slate", "studio"] as const).map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    data-testid={`theme-${t}`}
+                    onClick={() => {
+                      setFloorTheme(t);
+                      bus.emit("setFloorTheme", t);
+                    }}
+                    className={`rounded-md py-1 capitalize ${
+                      floorTheme === t ? "bg-accent text-white" : "text-white/75 hover:bg-white/15"
+                    }`}
+                  >
+                    {t}
+                  </button>
+                ))}
+              </div>
+            </div>
             <button
               type="button"
-              data-testid="manage-toggle"
-              onClick={() => setManageOpen(true)}
-              className="flex items-center gap-1.5 rounded-xl bg-white/12 px-3 py-2 font-medium text-white hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              onClick={() => {
+                setSettingsOpen(false);
+                setShortcutsOpen(true);
+              }}
+              className="rounded-lg border border-white/15 px-3 py-1.5 text-left text-white/85 hover:bg-white/10"
             >
-              <span>Manage</span>
+              Keyboard &amp; mouse shortcuts (?)
             </button>
-          )}
+          </div>
+        )}
 
-          <button
-            type="button"
-            data-testid="leave-button"
-            onClick={() => setConfirmLeave(true)}
-            className="flex items-center gap-1.5 rounded-xl bg-red-600/90 px-3 py-2 font-medium text-white hover:bg-red-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
-          >
-            <span>Leave</span>
-          </button>
+        {/* 3-zone Bottom control bar: Left (Status + Profile) · Centre (Mic, Cam, Share, React) · Right (People, Chat, Map, Settings, Manage, Leave) */}
+        <div
+          data-testid="bottom-bar"
+          className="pointer-events-auto fixed bottom-3 left-1/2 z-30 flex max-w-[calc(100vw-1.5rem)] -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-2xl border border-white/15 bg-zinc-900/92 px-2.5 py-1.5 text-xs text-white shadow-2xl backdrop-blur-md"
+        >
+          {/* Left zone: Status & Profile */}
+          <div className="flex items-center gap-1.5 border-r border-white/10 pr-2">
+            <div className="flex items-center gap-1.5 rounded-xl border border-white/15 bg-zinc-800 px-2 py-1.5">
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  status === "free"
+                    ? "bg-emerald-400"
+                    : status === "busy"
+                      ? "bg-red-500"
+                      : "bg-amber-400"
+                }`}
+                aria-hidden
+              />
+              <select
+                aria-label="Your status"
+                data-testid="status-select"
+                value={status}
+                onChange={(e) => changeStatus(e.target.value as Status)}
+                className="bg-zinc-800 text-xs font-medium text-white focus:outline-none"
+              >
+                <option value="free">Free</option>
+                <option value="busy">Busy</option>
+                <option value="away">Away</option>
+              </select>
+            </div>
+
+            <button
+              type="button"
+              data-testid="profile-toggle"
+              title="Edit name, avatar & team"
+              onClick={() => setProfileOpen(true)}
+              className="flex items-center gap-1.5 rounded-xl bg-white/10 px-2.5 py-1.5 font-medium text-white hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              <svg viewBox="0 0 20 20" className="h-4 w-4 fill-current" aria-hidden>
+                <path d="M10 3a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Zm-6 13.2c0-2.6 2.7-4.2 6-4.2s6 1.6 6 4.2V17H4v-.8Z" />
+              </svg>
+              <span className="hidden xl:inline">Profile</span>
+            </button>
+          </div>
+
+          {/* Centre zone: Mic (+picker), Cam (+picker), Share, React */}
+          <div className="flex items-center gap-1.5 border-r border-white/10 pr-2">
+            <div className="flex items-center overflow-hidden rounded-xl bg-white/10">
+              <button
+                type="button"
+                title={mediaDisabledReason ?? "Toggle microphone (M)"}
+                onClick={() => void mediaRef.current?.setMicEnabled(!media.micEnabled)}
+                disabled={media.connection !== "connected" || !media.canPublish}
+                aria-pressed={media.micEnabled}
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-40 ${
+                  media.micEnabled
+                    ? "bg-emerald-600 text-white hover:bg-emerald-500"
+                    : "hover:bg-white/15"
+                }`}
+              >
+                <svg viewBox="0 0 20 20" className="h-4 w-4 fill-current" aria-hidden>
+                  <path d="M10 2a3 3 0 0 0-3 3v5a3 3 0 1 0 6 0V5a3 3 0 0 0-3-3Zm-5 8a5 5 0 0 0 4.25 4.94V17H7v1.5h6V17h-2.25v-2.06A5 5 0 0 0 15 10h-1.5a3.5 3.5 0 1 1-7 0H5Z" />
+                </svg>
+                <span>{media.micEnabled ? "Mic" : "Mic OFF"}</span>
+              </button>
+              <button
+                type="button"
+                aria-label="Choose microphone"
+                title="Choose microphone"
+                onClick={() => {
+                  const next = !micPickerOpen;
+                  setMicPickerOpen(next);
+                  setCamPickerOpen(false);
+                  setReactOpen(false);
+                  setSettingsOpen(false);
+                  if (next) void refreshDevices();
+                }}
+                className="border-l border-white/10 px-1.5 py-1.5 text-[10px] text-white/75 hover:bg-white/15"
+              >
+                ▾
+              </button>
+            </div>
+
+            <div className="flex items-center overflow-hidden rounded-xl bg-white/10">
+              <button
+                type="button"
+                title={mediaDisabledReason ?? "Toggle camera (V)"}
+                onClick={() => void mediaRef.current?.setCamEnabled(!media.camEnabled)}
+                disabled={media.connection !== "connected" || !media.canPublish}
+                aria-pressed={media.camEnabled}
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-40 ${
+                  media.camEnabled
+                    ? "bg-emerald-600 text-white hover:bg-emerald-500"
+                    : "hover:bg-white/15"
+                }`}
+              >
+                <svg viewBox="0 0 20 20" className="h-4 w-4 fill-current" aria-hidden>
+                  <path d="M3 5.5A1.5 1.5 0 0 1 4.5 4h7A1.5 1.5 0 0 1 13 5.5v9a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 3 14.5v-9Zm11.5 2.4 3.2-2.1A.75.75 0 0 1 19 6.4v7.2a.75.75 0 0 1-1.3.6l-3.2-2.1V7.9Z" />
+                </svg>
+                <span>{media.camEnabled ? "Cam" : "Cam OFF"}</span>
+              </button>
+              <button
+                type="button"
+                aria-label="Choose camera"
+                title="Choose camera"
+                onClick={() => {
+                  const next = !camPickerOpen;
+                  setCamPickerOpen(next);
+                  setMicPickerOpen(false);
+                  setReactOpen(false);
+                  setSettingsOpen(false);
+                  if (next) void refreshDevices();
+                }}
+                className="border-l border-white/10 px-1.5 py-1.5 text-[10px] text-white/75 hover:bg-white/15"
+              >
+                ▾
+              </button>
+            </div>
+
+            <button
+              type="button"
+              data-testid="share-button"
+              title={shareDisabledReason ?? "Share your screen"}
+              onClick={() => {
+                if (media.isSharing) void mediaRef.current?.stopShare();
+                else mediaRef.current?.requestShare();
+              }}
+              disabled={
+                media.connection !== "connected" ||
+                !media.canPublish ||
+                (media.activeShare !== null && !media.activeShare.isSelf)
+              }
+              aria-pressed={media.isSharing}
+              className={`flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-40 ${
+                media.isSharing
+                  ? "bg-accent text-white hover:opacity-90"
+                  : "bg-white/10 text-white hover:bg-white/20"
+              }`}
+            >
+              <svg viewBox="0 0 20 20" className="h-4 w-4 fill-current" aria-hidden>
+                <path d="M2.5 4A1.5 1.5 0 0 1 4 2.5h12A1.5 1.5 0 0 1 17.5 4v8.5A1.5 1.5 0 0 1 16 14h-4.5v2h2.5v1.5h-8V16h2.5v-2H4a1.5 1.5 0 0 1-1.5-1.5V4Zm7.5 2.2-2.7 2.8h1.9v2.8h1.6V9h1.9L10 6.2Z" />
+              </svg>
+              <span>
+                {media.isSharing
+                  ? "Stop"
+                  : media.activeShare
+                    ? `${media.activeShare.name} sharing`
+                    : "Share"}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="react-toggle"
+              title="Send a reaction"
+              aria-expanded={reactOpen}
+              onClick={() => {
+                setReactOpen((o) => !o);
+                setMicPickerOpen(false);
+                setCamPickerOpen(false);
+                setSettingsOpen(false);
+              }}
+              className={`flex items-center gap-1 rounded-xl px-2.5 py-1.5 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                reactOpen ? "bg-accent text-white" : "bg-white/10 text-white hover:bg-white/20"
+              }`}
+            >
+              <span aria-hidden>👋</span>
+              <span className="hidden lg:inline">React</span>
+            </button>
+          </div>
+
+          {/* Right zone: People, Chat, Map, Settings, Manage (owner), Leave */}
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="people-toggle"
+              title="People list"
+              onClick={() => {
+                if (panelOpen && panelTab === "people") {
+                  setPanelOpen(false);
+                } else {
+                  setManageOpen(false);
+                  setPanelTab("people");
+                  setPanelOpen(true);
+                }
+              }}
+              aria-pressed={panelOpen && panelTab === "people"}
+              className={`flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                panelOpen && panelTab === "people"
+                  ? "bg-accent text-white"
+                  : "bg-white/10 text-white hover:bg-white/20"
+              }`}
+            >
+              <span>People</span>
+              <span className="rounded bg-white/15 px-1 text-[10px]">{people.length}</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="chat-toggle"
+              title="Chat (C)"
+              onClick={() => {
+                if (panelOpen && panelTab === "chat") {
+                  setPanelOpen(false);
+                } else {
+                  setManageOpen(false);
+                  setPanelTab("chat");
+                  setPanelOpen(true);
+                }
+              }}
+              aria-pressed={panelOpen && panelTab === "chat"}
+              className={`flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                panelOpen && panelTab === "chat"
+                  ? "bg-accent text-white"
+                  : "bg-white/10 text-white hover:bg-white/20"
+              }`}
+            >
+              <span>Chat</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="map-toggle"
+              title="Toggle minimap (G)"
+              aria-pressed={minimapOpen}
+              onClick={() => setMinimapOpen((o) => !o)}
+              className={`flex items-center gap-1 rounded-xl px-2.5 py-1.5 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                minimapOpen
+                  ? "bg-white/20 text-white"
+                  : "bg-white/10 text-white/75 hover:bg-white/15"
+              }`}
+            >
+              <span>Map</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="settings-toggle"
+              title="Theme, floor & shortcuts"
+              aria-expanded={settingsOpen}
+              onClick={() => {
+                setSettingsOpen((o) => !o);
+                setMicPickerOpen(false);
+                setCamPickerOpen(false);
+                setReactOpen(false);
+              }}
+              className={`flex items-center gap-1 rounded-xl px-2.5 py-1.5 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                settingsOpen ? "bg-accent text-white" : "bg-white/10 text-white hover:bg-white/20"
+              }`}
+            >
+              <span aria-hidden>⚙</span>
+              <span className="hidden xl:inline">Settings</span>
+            </button>
+
+            {selfIsOwner && (
+              <button
+                type="button"
+                data-testid="manage-toggle"
+                aria-pressed={manageOpen}
+                onClick={() => {
+                  const next = !manageOpen;
+                  setManageOpen(next);
+                  if (next) setPanelOpen(false);
+                }}
+                className={`flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                  manageOpen ? "bg-accent text-white" : "bg-white/10 text-white hover:bg-white/20"
+                }`}
+              >
+                <span>Manage</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              data-testid="leave-button"
+              onClick={() => setConfirmLeave(true)}
+              className="flex items-center gap-1.5 rounded-xl bg-red-600/90 px-3 py-1.5 font-medium text-white hover:bg-red-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
+            >
+              <span>Leave</span>
+            </button>
+          </div>
         </div>
 
         {/* Leave confirmation dialog */}

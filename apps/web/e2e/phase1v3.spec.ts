@@ -82,7 +82,7 @@ test.describe("v3 Phase 1: broken controls & flows regression suite", () => {
     });
 
     // Switch to People tab and verify search input accepts W, A, S, D, Space cleanly.
-    await page.getByRole("button", { name: /^People/i }).click();
+    await page.getByTestId("people-tab").click();
     const searchInput = page.getByPlaceholder(/Search people/i);
     await searchInput.click();
     await searchInput.pressSequentially("wasd search");

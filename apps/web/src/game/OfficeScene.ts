@@ -114,6 +114,7 @@ export class OfficeScene extends Phaser.Scene {
   private layoutConfig: LayoutConfig = { slots: {} };
   private resolvedSlots: ResolvedSlot[] = [];
   private admittedSlots = new Set<string>();
+  private manageMode = false;
 
   private floorTiles: { img: Phaser.GameObjects.Image; tx: number; ty: number }[] = [];
   private doors: DoorVisual[] = [];
@@ -492,8 +493,14 @@ export class OfficeScene extends Phaser.Scene {
         return;
       }
       if (allowMove && !this.isTypingInInput()) {
-        const selfPlayer = this.room.state.players.get(this.room.sessionId);
         const destSlot = slotAt(this.resolvedSlots, pointer.worldX, pointer.worldY);
+        if (this.manageMode) {
+          if (destSlot) {
+            this.bus.emit("slotClicked", { slotId: destSlot.id });
+          }
+          return;
+        }
+        const selfPlayer = this.room.state.players.get(this.room.sessionId);
         if (
           destSlot &&
           selfPlayer &&
@@ -604,6 +611,10 @@ export class OfficeScene extends Phaser.Scene {
       this.admittedSlots.add(slotId);
     });
 
+    const offManage = this.bus.on("setManageMode", (enabled) => {
+      this.manageMode = enabled;
+    });
+
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.recenterTimer?.remove(false);
       this.recenterTimer = undefined;
@@ -613,6 +624,7 @@ export class OfficeScene extends Phaser.Scene {
       offWalkTo();
       offConfig();
       offAdmit();
+      offManage();
     });
   }
 
