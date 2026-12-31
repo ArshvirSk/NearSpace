@@ -99,5 +99,20 @@ describe("LiveKitMediaService", () => {
       "screen_share",
       "screen_share_audio",
     ]);
+
+    // Town Hall non-speaker listener token must forbid publishing any tracks.
+    const listenerPayload = await svc.issueToken({
+      officeId: "main",
+      areaId: "town-hall",
+      identity: "user_listener",
+      name: "Listener",
+      canPublish: false,
+      allowScreenShare: true,
+    });
+    expect(listenerPayload.canPublish).toBe(false);
+    const listenerClaims = await new TokenVerifier(apiKey, apiSecret).verify(listenerPayload.token);
+    expect(listenerClaims.video?.canPublish).toBe(false);
+    expect(listenerClaims.video?.canSubscribe).toBe(true);
+    expect(listenerClaims.video?.canPublishSources).toEqual([]);
   });
 });

@@ -19,6 +19,7 @@ export interface IssueTokenInput {
   areaId: string;
   identity: string;
   name: string;
+  canPublish?: boolean;
   allowScreenShare?: boolean;
 }
 
@@ -35,11 +36,20 @@ export interface SetScreenShareInput {
   allowed: boolean;
 }
 
+export interface SetPublishPermissionsInput {
+  officeId: string;
+  areaId: string;
+  identity: string;
+  canPublish: boolean;
+  allowScreenShare?: boolean;
+}
+
 export interface MediaService {
   isConfigured(): boolean;
   issueToken(input: IssueTokenInput): Promise<MediaTokenPayload>;
   removeParticipant(input: RemoveParticipantInput): Promise<void>;
   setScreenShareAllowed(input: SetScreenShareInput): Promise<void>;
+  setPublishPermissions?(input: SetPublishPermissionsInput): Promise<void>;
 }
 
 export class MediaServiceError extends Error {
@@ -101,11 +111,17 @@ export class LiveKitMediaService implements MediaService {
         name: input.name,
         ttl: MEDIA_TOKEN_TTL_S,
       });
+      const canPublish = input.canPublish !== false;
+      const sources = !canPublish
+        ? []
+        : input.allowScreenShare
+          ? SHARE_PUBLISH_SOURCES
+          : BASE_PUBLISH_SOURCES;
       at.addGrant({
         roomJoin: true,
         room: roomName,
-        canPublish: true,
-        canPublishSources: input.allowScreenShare ? SHARE_PUBLISH_SOURCES : BASE_PUBLISH_SOURCES,
+        canPublish,
+        canPublishSources: sources,
         canSubscribe: true,
         // Text chat flows over Colyseus (validated + persisted), not LiveKit data channels.
         canPublishData: false,
@@ -118,6 +134,7 @@ export class LiveKitMediaService implements MediaService {
         areaId: input.areaId,
         identity: input.identity,
         expiresAt,
+        canPublish,
       };
     } catch (err) {
       const code = isQuotaError(err) ? "quota_exceeded" : "media_unavailable";
@@ -161,6 +178,31 @@ export class LiveKitMediaService implements MediaService {
       throw new MediaServiceError(
         "media_unavailable",
         "Could not update screen share permission right now.",
+      );
+    }
+  }
+
+  async setPublishPermissions(input: SetPublishPermissionsInput): Promise<void> {
+    if (!this.roomService) return;
+    const roomName = livekitRoomName(input.officeId, input.areaId);
+    const sources = !input.canPublish
+      ? []
+      : input.allowScreenShare
+        ? SHARE_PUBLISH_SOURCES
+        : BASE_PUBLISH_SOURCES;
+    try {
+      await this.roomService.updateParticipant(roomName, input.identity, {
+        permission: {
+          canPublish: input.canPublish,
+          canSubscribe: true,
+          canPublishData: false,
+          canPublishSources: sources,
+        },
+      });
+    } catch (err) {
+      if (isNotFoundError(err)) return;
+      console.log(
+        `media publish permission update failed office=${input.officeId} area=${input.areaId}`,
       );
     }
   }

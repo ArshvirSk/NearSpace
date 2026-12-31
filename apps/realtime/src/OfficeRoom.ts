@@ -15,9 +15,10 @@ import {
   RECONNECT_WINDOW_S,
   RateLimiter,
   TEMPLATE_DEFINITIONS,
-  areaAt,
+  canEnterSlot,
   chatMessageSchema,
   createMoveBudget,
+  effectiveAreaAt,
   emptyMessageSchema,
   findTeamSpawnPoint,
   isBoxBlocked,
@@ -28,12 +29,14 @@ import {
   ownerAssignTeamSchema,
   ownerRemoveSchema,
   ownerSlotUpdateSchema,
+  ownerSpeakerSetSchema,
   ownerTeamCreateSchema,
   ownerTeamDeleteSchema,
   ownerTeamUpdateSchema,
   parseLayoutConfig,
   profileUpdateSchema,
   resolveOfficeSlots,
+  slotAt,
   statusMessageSchema,
   validateMove,
   type ChatHistoryPayload,
@@ -178,60 +181,68 @@ export function createOfficeRoom(
       }
     }
 
-    /** Moves any player left in a blocked tile or newly restricted team-only slot back to reception. */
-    private relocateStrandedPlayers() {
-      const slots = resolveOfficeSlots(
+    private currentSlots() {
+      return resolveOfficeSlots(
         this.templateId,
         this.layoutConfig,
         this.teamsCache.map(toPublicTeam),
       );
+    }
+
+    private areaInfoAt(x: number, y: number) {
+      return effectiveAreaAt(officeMap, this.currentSlots(), x, y);
+    }
+
+    /** Moves any player left in a blocked tile or newly restricted team-only slot back to reception,
+     *  and updates areaId if a slot changed between open/closed/focus/town_hall. */
+    private relocateStrandedPlayers() {
+      const slots = this.currentSlots();
       for (const client of this.clients) {
         const player = this.state.players.get(client.sessionId);
         const motion = this.motion.get(client.sessionId);
         if (!player || !motion) continue;
 
-        let invalid = isBoxBlocked(officeMap, player.x, player.y);
-        if (!invalid && !player.isOwner) {
-          for (const slot of slots) {
-            if (
-              slot.isClosed &&
-              slot.accessMode === "team_only" &&
-              player.x >= slot.x &&
-              player.x < slot.x + slot.width &&
-              player.y >= slot.y &&
-              player.y < slot.y + slot.height
-            ) {
-              if (!slot.teamId || player.teamId !== slot.teamId) {
-                invalid = true;
-                break;
-              }
-            }
+        const standingSlot = slotAt(slots, player.x, player.y);
+        const invalid =
+          isBoxBlocked(officeMap, player.x, player.y) ||
+          !canEnterSlot(standingSlot, {
+            isOwner: player.isOwner,
+            teamId: player.teamId || null,
+          });
+
+        if (invalid) {
+          const taken = [...this.state.players.entries()]
+            .filter(([id]) => id !== client.sessionId)
+            .map(([, p]) => ({ x: p.x, y: p.y }));
+          const spot = pickSpawnNear(officeMap.spawn, taken);
+          const prevArea = player.areaId;
+          const nextArea = effectiveAreaAt(officeMap, slots, spot.x, spot.y).areaId;
+          player.x = spot.x;
+          player.y = spot.y;
+          player.moving = false;
+          player.areaId = nextArea;
+          motion.epoch += 1;
+          motion.budget = createMoveBudget(Date.now());
+          const fix: MoveCorrection = { epoch: motion.epoch, x: spot.x, y: spot.y };
+          client.send(MSG.moveCorrect, fix);
+          if (nextArea !== prevArea) {
+            this.releaseShare(client.sessionId, player.userId, prevArea, false);
+            this.evictMedia(client.sessionId, player.userId, prevArea);
+            void this.sendChatHistory(client, "area", nextArea);
+          }
+          console.log(
+            `relocated stranded player office=${this.officeId} session=${client.sessionId}`,
+          );
+        } else {
+          const prevArea = player.areaId;
+          const nextArea = effectiveAreaAt(officeMap, slots, player.x, player.y).areaId;
+          if (nextArea !== prevArea) {
+            player.areaId = nextArea;
+            this.releaseShare(client.sessionId, player.userId, prevArea, false);
+            this.evictMedia(client.sessionId, player.userId, prevArea);
+            void this.sendChatHistory(client, "area", nextArea);
           }
         }
-        if (!invalid) continue;
-
-        const taken = [...this.state.players.entries()]
-          .filter(([id]) => id !== client.sessionId)
-          .map(([, p]) => ({ x: p.x, y: p.y }));
-        const spot = pickSpawnNear(officeMap.spawn, taken);
-        const prevArea = player.areaId;
-        const nextArea = areaAt(officeMap, spot.x, spot.y);
-        player.x = spot.x;
-        player.y = spot.y;
-        player.moving = false;
-        player.areaId = nextArea;
-        motion.epoch += 1;
-        motion.budget = createMoveBudget(Date.now());
-        const fix: MoveCorrection = { epoch: motion.epoch, x: spot.x, y: spot.y };
-        client.send(MSG.moveCorrect, fix);
-        if (nextArea !== prevArea) {
-          this.releaseShare(client.sessionId, player.userId, prevArea, false);
-          this.evictMedia(client.sessionId, player.userId, prevArea);
-          void this.sendChatHistory(client, "area", nextArea);
-        }
-        console.log(
-          `relocated stranded player office=${this.officeId} session=${client.sessionId}`,
-        );
       }
     }
 
@@ -507,6 +518,46 @@ export function createOfficeRoom(
         this.relocateStrandedPlayers();
       });
 
+      this.onMessage(MSG.ownerSpeakerSet, async (client, raw: unknown) => {
+        const parsed = ownerSpeakerSetSchema.safeParse(raw);
+        if (!parsed.success) return;
+        if (!(await this.isAuthorizedOwner(client))) {
+          const err: ServerErrorPayload = {
+            code: "forbidden",
+            scope: "room",
+            message: "Only the office owner can designate Town Hall speakers.",
+          };
+          client.send(MSG.error, err);
+          return;
+        }
+        this.touch(client.sessionId);
+        const target = this.state.players.get(parsed.data.sessionId);
+        if (!target) return;
+
+        target.isSpeaker = parsed.data.isSpeaker;
+        const info = this.areaInfoAt(target.x, target.y);
+        if (info.spaceType === "town_hall") {
+          const canPublish = target.isOwner || target.isSpeaker;
+          if (!canPublish) {
+            this.releaseShare(parsed.data.sessionId, target.userId, info.areaId, false);
+          }
+          if (media.isConfigured() && media.setPublishPermissions) {
+            await media.setPublishPermissions({
+              officeId: this.roomId,
+              areaId: info.areaId,
+              identity: target.userId,
+              canPublish,
+              allowScreenShare:
+                canPublish &&
+                String(this.state.shares.get(info.areaId) ?? "") === parsed.data.sessionId,
+            });
+          }
+        }
+        console.log(
+          `speaker updated office=${this.officeId} target=${parsed.data.sessionId} speaker=${parsed.data.isSpeaker}`,
+        );
+      });
+
       this.onMessage(MSG.profileUpdate, async (client, raw: unknown) => {
         const parsed = profileUpdateSchema.safeParse(raw);
         if (!parsed.success) return;
@@ -636,8 +687,22 @@ export function createOfficeRoom(
           console.log(`move rejected session=${client.sessionId} reason=${result.reason}`);
           return;
         }
+        const slots = this.currentSlots();
+        const destSlot = slotAt(slots, msg.x, msg.y);
+        if (
+          !canEnterSlot(destSlot, {
+            isOwner: player.isOwner,
+            teamId: player.teamId || null,
+          })
+        ) {
+          motion.epoch += 1;
+          const fix: MoveCorrection = { epoch: motion.epoch, x: player.x, y: player.y };
+          client.send(MSG.moveCorrect, fix);
+          console.log(`move rejected session=${client.sessionId} reason=restricted`);
+          return;
+        }
         const prevArea = player.areaId;
-        const nextArea = areaAt(officeMap, msg.x, msg.y);
+        const nextArea = effectiveAreaAt(officeMap, slots, msg.x, msg.y).areaId;
         player.x = msg.x;
         player.y = msg.y;
         player.direction = msg.direction;
@@ -769,6 +834,20 @@ export function createOfficeRoom(
         if (!player) return;
 
         const areaId = player.areaId;
+        const areaInfo = this.areaInfoAt(player.x, player.y);
+        if (areaInfo.spaceType === "focus") {
+          const denied: ShareDeniedPayload = { areaId, reason: "focus_zone" };
+          client.send(MSG.shareDenied, denied);
+          return;
+        }
+        if (areaInfo.spaceType === "town_hall" && !player.isOwner && !player.isSpeaker) {
+          const denied: ShareDeniedPayload = { areaId, reason: "not_speaker" };
+          client.send(MSG.shareDenied, denied);
+          console.log(
+            `share denied office=${this.roomId} area=${areaId} session=${client.sessionId} reason=not_speaker`,
+          );
+          return;
+        }
         const holder = this.state.shares.get(areaId);
         if (holder && String(holder) !== client.sessionId) {
           const holderSessionId = String(holder);
@@ -859,10 +938,42 @@ export function createOfficeRoom(
 
         const requestedArea = player.areaId;
         const identity = player.userId;
+        const areaInfo = this.areaInfoAt(player.x, player.y);
         const prevMediaArea = this.activeMediaArea.get(client.sessionId);
         if (prevMediaArea && prevMediaArea !== requestedArea) {
           this.evictMedia(client.sessionId, identity, prevMediaArea);
         }
+
+        // Focus Zones have no proximity audio/video — refuse media tokens server-side.
+        if (areaInfo.spaceType === "focus") {
+          if (prevMediaArea) this.evictMedia(client.sessionId, identity, prevMediaArea);
+          const err: ServerErrorPayload = {
+            code: "focus_zone",
+            scope: "media",
+            message: "Focus Zone — audio and video are paused here.",
+          };
+          client.send(MSG.error, err);
+          return;
+        }
+
+        // Defense in depth: never issue a token for a restricted team_only slot to an outsider.
+        if (
+          !canEnterSlot(areaInfo.slot, {
+            isOwner: player.isOwner,
+            teamId: player.teamId || null,
+          })
+        ) {
+          const err: ServerErrorPayload = {
+            code: "forbidden",
+            scope: "media",
+            message: "You do not have access to media in this area.",
+          };
+          client.send(MSG.error, err);
+          return;
+        }
+
+        const canPublish =
+          areaInfo.spaceType === "town_hall" ? player.isOwner || player.isSpeaker : true;
 
         try {
           const payload = await media.issueToken({
@@ -870,8 +981,9 @@ export function createOfficeRoom(
             areaId: requestedArea,
             identity,
             name: player.name,
+            canPublish,
             allowScreenShare:
-              String(this.state.shares.get(requestedArea) ?? "") === client.sessionId,
+              canPublish && String(this.state.shares.get(requestedArea) ?? "") === client.sessionId,
           });
           // Re-check after async signing: if the player left or moved to another area, drop the token.
           const current = this.state.players.get(client.sessionId);
@@ -1092,7 +1204,7 @@ export function createOfficeRoom(
       player.status = "free";
       player.x = spot.x;
       player.y = spot.y;
-      player.areaId = areaAt(officeMap, spot.x, spot.y);
+      player.areaId = effectiveAreaAt(officeMap, slots, spot.x, spot.y).areaId;
       this.state.players.set(client.sessionId, player);
       this.authBySession.set(client.sessionId, auth);
       this.motion.set(client.sessionId, { budget: createMoveBudget(Date.now()), epoch: 0 });
