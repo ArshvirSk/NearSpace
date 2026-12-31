@@ -17,3 +17,12 @@ Format: **Bug** → **Cause** → **Fix**.
   **Fix:** the room is owned and left by the parent component; the game component only destroys Phaser.
 - **Bug:** a PowerShell `-replace` wrote literal `\n` into source files, which broke the build.
   **Fix:** edit files with the editor tool, not shell string replaces.
+
+## Phase 2
+
+- **Bug:** React StrictMode dev double-mount opened and immediately aborted a real LiveKit connection, logging `missing track resolver` and showing "1 Issue" in Next.js DevTools.
+  **Cause:** `MediaController` fired `media:token` synchronously in its constructor before React's dev cleanup ran.
+  **Fix:** defer the initial token request by `setTimeout(0)` and cancel it in `destroy()`.
+- **Bug:** `office.spec.ts` timed out once on its first run with Asha returned to `"You left the office."` during the 8-second wall walk; the next isolated run passed cleanly.
+  **Cause:** unconfirmed (could be dev server reload right after running `pnpm build` alongside `next dev`, or a transient disconnect).
+  **Fix:** noted for Phase 5 reconnect handling; do not leave `pnpm build` overwriting `.next` while `next dev` serves tests.

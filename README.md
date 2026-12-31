@@ -20,8 +20,10 @@ pnpm e2e        # Playwright (run `pnpm --filter @nearspace/web exec playwright 
 
 Copy `apps/*/.env.example` to `.env` (web: `.env.local`) and fill in values. Never commit them.
 
-## Phase 1: try it
+## Phase 1–2: try it
 
-`pnpm dev`, then open http://localhost:3000/play in two browser windows, enter a name in each, and walk with WASD, arrow keys or by clicking. Regenerate the map and sprites with `pnpm --filter @nearspace/shared assets`.
+`pnpm dev`, then open http://localhost:3000/play in two browser windows, enter a name, pick an avatar, check your mic/camera, and walk with WASD, arrow keys or by clicking. Walk close to hear/see each other (the faint blue ring shows the 160 px connect radius) and walk away beyond 200 px to disconnect. Regenerate the map and sprites with `pnpm --filter @nearspace/shared assets`.
+
+If `apps/realtime/.env` has LiveKit keys (`LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`), the top-right badge shows `Media: connected`. Without them, movement still works and a banner explains media is unavailable.
 
 See `docs/` for the product, technical and protocol docs.
