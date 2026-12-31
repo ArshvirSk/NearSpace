@@ -71,3 +71,18 @@ Format: **Bug** → **Cause** → **Fix**.
 - **Bug:** `createEndpoint("/offices/:inviteCode", { method: "OPTIONS" })` failed TypeScript compilation.
   **Cause:** Colyseus's router type only allows standard methods and already handles CORS `OPTIONS` preflight internally.
   **Fix:** removed the explicit `OPTIONS` route.
+
+## v2 Phase B (Sample Room)
+
+- **Bug:** First `/preview` screenshots showed the top toolbar overlapping upper bookshelves/wall art, and the top wall row clipped above the viewport.
+  **Cause:** Toolbar used an absolute overlay and `baseZoom = 1.6` on a 24×15 map exceeded the 760 px canvas height (`480 × 1.667 = 800 px`).
+  **Fix:** switched layout to `flex-col` (toolbar above canvas), widened sample room to 26×15 so `minFillZoom()` fits height cleanly, and centered on `(MAP_W / 2, MAP_H / 2)` so top windows, world map, art, whiteboard, and entrance mat are all visible.
+- **Bug:** Stacked Kenney horizontal table tiles (`0,9..2,9` and `0,10..2,10`) rendered as two separate tables with a double runner seam.
+  **Cause:** Each Kenney row is its own bordered 3×1 table rather than halves of a 3×2 conference table.
+  **Fix:** replaced `MEET_*` with a seamless custom 3×2 oak `meetingTableTile(row, col)` using Kenney's palette plus centerpiece strip, mic puck, laptop, and notepad.
+- **Bug:** Boardroom room label collided with Maya's name tag, and the speaking ring tucked behind furniture.
+  **Cause:** Label sat inside the room near Maya's position, and ring depth was `y - 1`.
+  **Fix:** anchored `"Boardroom · Glass Private Room"` onto the glass partition below the door and raised speaking ring depth to `y + 1`.
+- **Bug:** Engineering rug was missing its bottom dark border edge.
+  **Cause:** Bottom row reused `RUG_GREEN_M` instead of bottom-edge tiles.
+  **Fix:** added `RUG_GREEN_BL/BM/BR` tiles and rendered them on row `y = 7`.
