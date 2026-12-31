@@ -63,9 +63,9 @@ const THEME_FLOOR: Record<FloorTheme, [string, string]> = {
 };
 
 const THEME_BG: Record<FloorTheme, string> = {
-  warm: "#b98f68",
-  slate: "#a3aab1",
-  studio: "#d2cec5",
+  warm: "#e3d4bc",
+  slate: "#c8ced6",
+  studio: "#eae6de",
 };
 
 const STATUS_COLORS: Record<Status, number> = {
@@ -251,6 +251,7 @@ export class OfficeScene extends Phaser.Scene {
         const frame = isThemeable ? tileId((tx + ty) % 2 === 0 ? fa : fb) : gid - 1;
         const img = this.add
           .image(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, "tilesV2", frame)
+          .setDisplaySize(TILE_SIZE + 0.6, TILE_SIZE + 0.6)
           .setDepth(0);
         if (isThemeable) this.floorTiles.push({ img, tx, ty });
       }
@@ -264,6 +265,7 @@ export class OfficeScene extends Phaser.Scene {
         if (gid === 0) continue;
         this.add
           .image(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, "tilesV2", gid - 1)
+          .setDisplaySize(TILE_SIZE + 0.6, TILE_SIZE + 0.6)
           .setDepth(gid - 1 === tileId("SHADOW_WALL") ? 3 : 1);
       }
     }
@@ -399,7 +401,9 @@ export class OfficeScene extends Phaser.Scene {
     this.cameras.main.centerOn(this.pos.x, this.pos.y);
     this.cameras.main.startFollow(this.me.sprite, true, 0.14, 0.14);
     this.cameras.main.setBackgroundColor(THEME_BG[this.currentTheme]);
-    this.baseZoom = 1.45;
+    this.cameras.main.roundPixels = true;
+    this.baseZoom =
+      this.templateId === "studio" ? 1.65 : this.templateId === "campus" ? 1.35 : 1.45;
     this.applyZoom(true);
     this.scale.on("resize", () => this.applyZoom(true));
 

@@ -152,9 +152,9 @@ function buildMapV2() {
   rug(2, 3, 12, 9, "RUG_GREEN");
   for (const dy of [4, 7]) {
     for (const dx of [3, 8]) {
-      set(furniture, dx, dy, "DESK_L_MON");
-      set(furniture, dx + 1, dy, "DESK_M_LAPTOP");
-      set(furniture, dx + 2, dy, "DESK_R_NOTE");
+      set(furniture, dx, dy, "DESK_DUAL_MON");
+      set(furniture, dx + 1, dy, "DESK_L_MON");
+      set(furniture, dx + 2, dy, "DESK_M_LAPTOP");
       for (let i = 0; i < 3; i++) set(chairs, dx + i, dy + 1, "CHAIR_MOD_U");
     }
   }
@@ -162,8 +162,9 @@ function buildMapV2() {
     if (x >= 6 && x <= 8) continue;
     set(furniture, x, 11, "DIVIDER_BLUE");
   }
-  set(furniture, 1, 1, "SHELF_L");
-  set(furniture, 2, 1, "SHELF_L");
+  set(furniture, 1, 1, "PROP_SERVER_RACK");
+  set(furniture, 2, 1, "PROP_SERVER_RACK");
+  set(furniture, 3, 1, "SHELF_L");
   set(furniture, 12, 1, "PLANT_A");
   set(furniture, 1, 10, "PLANT_B");
   set(furniture, 12, 10, "LAMP_STAND");
@@ -172,9 +173,9 @@ function buildMapV2() {
   rug(16, 3, 26, 9, "RUG_RUST");
   for (const dy of [4, 7]) {
     for (const dx of [17, 22]) {
-      set(furniture, dx, dy, "DESK_L_MON");
-      set(furniture, dx + 1, dy, "DESK_M_LAPTOP");
-      set(furniture, dx + 2, dy, "DESK_R_NOTE");
+      set(furniture, dx, dy, "DESK_TABLET");
+      set(furniture, dx + 1, dy, "DESK_R_NOTE");
+      set(furniture, dx + 2, dy, "DESK_TABLET");
       for (let i = 0; i < 3; i++) set(chairs, dx + i, dy + 1, "CHAIR_MOD_U");
     }
   }
@@ -182,7 +183,8 @@ function buildMapV2() {
     if (x >= 20 && x <= 22) continue;
     set(furniture, x, 11, "DIVIDER_RUST");
   }
-  set(furniture, 15, 1, "SHELF_M");
+  set(furniture, 15, 1, "PROP_EASEL");
+  set(furniture, 25, 1, "PROP_EASEL");
   set(furniture, 26, 1, "SHELF_L");
   set(furniture, 15, 10, "LAMP_STAND");
   set(furniture, 27, 10, "PLANT_A");
@@ -193,9 +195,9 @@ function buildMapV2() {
   rug(2, 18, 12, 24, "RUG_BLUE");
   for (const dy of [19, 22]) {
     for (const dx of [3, 8]) {
-      set(furniture, dx, dy, "DESK_L_MON");
-      set(furniture, dx + 1, dy, "DESK_M_LAPTOP");
-      set(furniture, dx + 2, dy, "DESK_R_NOTE");
+      set(furniture, dx, dy, "DESK_M_LAPTOP");
+      set(furniture, dx + 1, dy, "DESK_R_NOTE");
+      set(furniture, dx + 2, dy, "DESK_L_MON");
       for (let i = 0; i < 3; i++) set(chairs, dx + i, dy + 1, "CHAIR_MOD_U");
     }
   }
@@ -204,11 +206,27 @@ function buildMapV2() {
     set(furniture, x, 16, "DIVIDER_GOLD");
   }
   set(furniture, 1, 17, "PLANT_A");
+  set(furniture, 2, 17, "PROP_KANBAN");
+  set(furniture, 12, 17, "PROP_KANBAN");
   set(furniture, 13, 17, "PLANT_B");
   set(furniture, 1, 24, "SHELF_L");
   set(furniture, 13, 24, "LAMP_STAND");
   set(furniture, 2, 29, "PLANT_B");
   set(furniture, 9, 29, "PLANT_A");
+
+  // ---------- 6b. Central Social Hub (Mid-Center, connects all neighbourhoods) ----------
+  // Keeps x=21..25 clear for vertical reception-to-corridor flow and y=13..15 main corridor open.
+  rug(16, 16, 20, 20, "RUG_GOLD");
+  set(furniture, 18, 18, "ROUND_TABLE");
+  set(chairs, 17, 18, "CHAIR_WOOD_R");
+  set(chairs, 19, 18, "CHAIR_WOOD_L");
+  set(furniture, 16, 16, "PROP_WATER_COOLER");
+  set(furniture, 20, 16, "LAMP_STAND");
+
+  rug(26, 16, 28, 20, "RUG_GREEN");
+  set(furniture, 27, 17, "ROUND_TABLE");
+  set(chairs, 27, 18, "CHAIR_WOOD_U");
+  set(furniture, 27, 20, "PLANT_A");
 
   // ---------- 7. Reception & Entrance (Bottom-Center, open) ----------
   // Spawn is (23.5, 27.5); Demo Bot Alex is (23.5, 22) -> keep x=21..25 clear vertically!
