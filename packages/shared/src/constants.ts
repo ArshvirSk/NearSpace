@@ -4,7 +4,16 @@ export const TILE_SIZE = 32;
 /** Open-floor proximity: connect inside CONNECT_RADIUS, drop beyond DISCONNECT_RADIUS (hysteresis). */
 export const CONNECT_RADIUS = 160;
 export const DISCONNECT_RADIUS = 200;
+/** Full audio volume inside this distance; fades linearly down to 0 at DISCONNECT_RADIUS. */
+export const FULL_VOLUME_RADIUS = 40;
 export const MAX_VIDEO_TILES = 6;
+
+/** Short-lived LiveKit access tokens. */
+export const MEDIA_TOKEN_TTL_S = 120;
+/** Rate limit for media:token requests per session. */
+export const MEDIA_TOKEN_RATE_MAX = 5;
+export const MEDIA_TOKEN_RATE_WINDOW_MS = 10_000;
+export const LIVEKIT_ROOM_PREFIX = "ns";
 
 /** Clients send movement at most this many times per second. */
 export const MOVE_SEND_HZ = 15;

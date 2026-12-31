@@ -33,6 +33,8 @@ export const chatMessageSchema = z.object({
 export const MSG = {
   move: "move",
   moveCorrect: "move:correct",
+  mediaToken: "media:token",
+  error: "error",
 } as const;
 
 export interface MoveCorrection {
@@ -41,6 +43,25 @@ export interface MoveCorrection {
   x: number;
   y: number;
 }
+
+export interface MediaTokenPayload {
+  url: string;
+  token: string;
+  roomName: string;
+  areaId: string;
+  identity: string;
+  expiresAt: number;
+}
+
+export type ServerErrorCode = "media_unavailable" | "quota_exceeded" | "rate_limited";
+
+export interface ServerErrorPayload {
+  code: ServerErrorCode;
+  scope: "media" | "room";
+  message: string;
+}
+
+export const mediaTokenRequestSchema = z.object({}).optional();
 
 export type JoinOptions = z.infer<typeof joinOptionsSchema>;
 export type MoveMessage = z.infer<typeof moveMessageSchema>;
