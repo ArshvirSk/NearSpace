@@ -27,6 +27,7 @@ import {
   type OfficeConfigPayload,
   type OfficeState,
   type PublicTeamInfo,
+  type ResolvedSlot,
   type Status,
   type TemplateId,
   type Vec2,
@@ -111,6 +112,7 @@ export class OfficeScene extends Phaser.Scene {
   private templateId: TemplateId = "company";
   private teams: PublicTeamInfo[] = [];
   private layoutConfig: LayoutConfig = { slots: {} };
+  private resolvedSlots: ResolvedSlot[] = [];
 
   private floorTiles: { img: Phaser.GameObjects.Image; tx: number; ty: number }[] = [];
   private doors: DoorVisual[] = [];
@@ -163,6 +165,7 @@ export class OfficeScene extends Phaser.Scene {
     this.templateId = data.templateId ?? "company";
     this.teams = data.teams ?? [];
     this.layoutConfig = data.layoutConfig ?? { slots: {} };
+    this.resolvedSlots = resolveOfficeSlots(this.templateId, this.layoutConfig, this.teams);
   }
 
   preload() {
@@ -478,8 +481,7 @@ export class OfficeScene extends Phaser.Scene {
       }
       if (allowMove && !this.isTypingInInput()) {
         const selfPlayer = this.room.state.players.get(this.room.sessionId);
-        const slots = resolveOfficeSlots(this.templateId, this.layoutConfig, this.teams);
-        const destSlot = slotAt(slots, pointer.worldX, pointer.worldY);
+        const destSlot = slotAt(this.resolvedSlots, pointer.worldX, pointer.worldY);
         if (
           selfPlayer &&
           !canEnterSlot(destSlot, {
@@ -555,9 +557,8 @@ export class OfficeScene extends Phaser.Scene {
     const offWalkTo = this.bus.on("walkTo", (target) => {
       // Never walk into a closed team_only slot that belongs to another team.
       const selfPlayer = this.room.state.players.get(this.room.sessionId);
-      const slots = resolveOfficeSlots(this.templateId, this.layoutConfig, this.teams);
       if (selfPlayer && !selfPlayer.isOwner) {
-        const restricted = slots.find(
+        const restricted = this.resolvedSlots.find(
           (s) =>
             s.isClosed &&
             s.accessMode === "team_only" &&
@@ -580,6 +581,7 @@ export class OfficeScene extends Phaser.Scene {
       this.templateId = cfg.templateId;
       this.teams = cfg.teams;
       this.layoutConfig = cfg.layoutConfig;
+      this.resolvedSlots = resolveOfficeSlots(this.templateId, this.layoutConfig, this.teams);
       this.renderSlotSigns();
     });
 
@@ -601,8 +603,7 @@ export class OfficeScene extends Phaser.Scene {
     for (const r of this.slotOutlines) r.destroy();
     this.slotOutlines = [];
 
-    const slots = resolveOfficeSlots(this.templateId, this.layoutConfig, this.teams);
-    for (const s of slots) {
+    for (const s of this.resolvedSlots) {
       // Visual boundary for closed team areas / town halls on the open floor
       if (s.areaId === "open" && (s.isClosed || s.spaceType === "town_hall")) {
         const colorNum = parseInt((s.color || "#2f6fed").replace("#", ""), 16);
@@ -835,8 +836,7 @@ export class OfficeScene extends Phaser.Scene {
         (vy / len) * PLAYER_SPEED * dt,
       );
       const selfPlayer = this.room.state.players.get(this.room.sessionId);
-      const slots = resolveOfficeSlots(this.templateId, this.layoutConfig, this.teams);
-      const destSlot = slotAt(slots, candidate.x, candidate.y);
+      const destSlot = slotAt(this.resolvedSlots, candidate.x, candidate.y);
       const allowed =
         !selfPlayer ||
         canEnterSlot(destSlot, {
@@ -983,8 +983,7 @@ export class OfficeScene extends Phaser.Scene {
   private updateHud(time: number) {
     if (time - this.lastHudAt < 200) return;
     this.lastHudAt = time;
-    const slots = resolveOfficeSlots(this.templateId, this.layoutConfig, this.teams);
-    for (const s of slots) {
+    for (const s of this.resolvedSlots) {
       if (s.areaId === "open") continue;
       const label = this.privateLabels.get(s.areaId);
       if (!label) continue;
@@ -995,7 +994,7 @@ export class OfficeScene extends Phaser.Scene {
       label.setText(`${s.name} · Closed (${count})`);
     }
     const self = this.room.state.players.get(this.room.sessionId);
-    const matchedSlot = slots.find(
+    const matchedSlot = this.resolvedSlots.find(
       (s) =>
         this.pos.x >= s.x &&
         this.pos.x < s.x + s.width &&
