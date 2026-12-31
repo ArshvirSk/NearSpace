@@ -136,3 +136,32 @@ test("private room isolates audience from open floor", async ({ browser }, testI
     await b.context().close();
   }
 });
+
+test("chat sends messages without moving avatar and busy blocks proximity", async ({ browser }) => {
+  const a = await enter(browser, "ChatA", 1);
+  const b = await enter(browser, "ChatB", 4);
+  try {
+    await expect(a.getByTestId("audience")).toContainText("ChatB", { timeout: 5000 });
+
+    // Open chat and type "wasd" — avatar must not move while focused in the input.
+    await a.getByTestId("chat-toggle").click();
+    const before = await hud(a);
+    const input = a.getByTestId("chat-input");
+    await input.fill("wasd hello team");
+    await input.press("Enter");
+    const after = await hud(a);
+    expect(after.x).toBe(before.x);
+    expect(after.y).toBe(before.y);
+
+    await b.getByTestId("chat-toggle").click();
+    await expect(b.getByTestId("chat-messages")).toContainText("wasd hello team");
+
+    // Switching to busy blocks proximity connections in either direction.
+    await a.getByTestId("status-select").selectOption("busy");
+    await expect(a.getByTestId("audience")).toContainText("Busy");
+    await expect(b.getByTestId("audience")).toContainText("No one nearby", { timeout: 3000 });
+  } finally {
+    await a.context().close();
+    await b.context().close();
+  }
+});
