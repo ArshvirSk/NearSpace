@@ -138,6 +138,8 @@ export function createOfficeRoom(
     private lastActivity = new Map<string, number>();
     /** Sessions explicitly kicked (removed or idle) must not be allowed to auto-reconnect. */
     private forcedDisconnects = new Set<string>();
+    /** Tracks in-flight `allowReconnection` handles so a reload/rejoin evicts the stale seat immediately. */
+    private pendingReconnections = new Map<string, ReturnType<Room["allowReconnection"]>>();
     private tokenLimiter = new RateLimiter(MEDIA_TOKEN_RATE_MAX, MEDIA_TOKEN_RATE_WINDOW_MS);
     private chatLimiter = new RateLimiter(CHAT_RATE_MAX, CHAT_RATE_WINDOW_MS);
     /** Tracks which LiveKit area each session currently holds a token for, so we can evict on leave. */
@@ -1037,14 +1039,50 @@ export function createOfficeRoom(
     }
 
     override onJoin(client: Client, _options: unknown, auth: VerifiedAuth) {
+      // Evict any stale or dropped duplicate session for the same authenticated userId immediately
+      // (e.g. after a sudden browser refresh before the 30s reconnect window expires).
+      let restoredSpot: { x: number; y: number } | null = null;
+      if (store.isConfigured()) {
+        for (const [oldSid, existing] of [...this.state.players.entries()]) {
+          if (oldSid === client.sessionId || existing.userId !== auth.userId) continue;
+          if (!isBoxBlocked(officeMap, existing.x, existing.y)) {
+            restoredSpot = { x: existing.x, y: existing.y };
+          }
+          this.forcedDisconnects.add(oldSid);
+          const pending = this.pendingReconnections.get(oldSid);
+          if (pending) {
+            this.pendingReconnections.delete(oldSid);
+            pending.reject();
+          }
+          const oldClient = this.clients.find((c) => c.sessionId === oldSid);
+          if (oldClient) oldClient.leave(4005);
+          for (const [areaId, holder] of [...this.state.shares.entries()]) {
+            if (String(holder) === oldSid) {
+              this.releaseShare(oldSid, existing.userId, areaId, false);
+            }
+          }
+          const activeArea = this.activeMediaArea.get(oldSid);
+          if (activeArea) this.evictMedia(oldSid, existing.userId, activeArea);
+          this.tokenLimiter.delete(oldSid);
+          this.chatLimiter.delete(oldSid);
+          this.authBySession.delete(oldSid);
+          this.lastActivity.delete(oldSid);
+          this.state.players.delete(oldSid);
+          this.motion.delete(oldSid);
+          console.log(
+            `evicted duplicate session office=${this.officeId} old=${oldSid} new=${client.sessionId}`,
+          );
+        }
+      }
+
       const taken = [...this.state.players.values()].map((p) => ({ x: p.x, y: p.y }));
       const slots = resolveOfficeSlots(
         this.templateId,
         this.layoutConfig,
         this.teamsCache.map(toPublicTeam),
       );
-      const targetSpawn = findTeamSpawnPoint(slots, auth.teamId, officeMap.spawn);
-      const spot = pickSpawnNear(targetSpawn, taken);
+      const targetSpawn = restoredSpot ?? findTeamSpawnPoint(slots, auth.teamId, officeMap.spawn);
+      const spot = restoredSpot ?? pickSpawnNear(targetSpawn, taken);
       const player = new PlayerState();
       player.userId = auth.userId;
       player.name = auth.name;
@@ -1070,13 +1108,22 @@ export function createOfficeRoom(
     override onDrop(client: Client, code?: number) {
       if (this.forcedDisconnects.has(client.sessionId)) return;
       if (!this.state.players.has(client.sessionId)) return;
-      void this.allowReconnection(client, reconnectWindowS).catch(() => {});
+      const deferred = this.allowReconnection(client, reconnectWindowS);
+      this.pendingReconnections.set(client.sessionId, deferred);
+      void deferred
+        .catch(() => {})
+        .finally(() => {
+          if (this.pendingReconnections.get(client.sessionId) === deferred) {
+            this.pendingReconnections.delete(client.sessionId);
+          }
+        });
       console.log(
         `drop office=${this.officeId} session=${client.sessionId} code=${code ?? "n/a"} window=${reconnectWindowS}s`,
       );
     }
 
     override onReconnect(client: Client) {
+      this.pendingReconnections.delete(client.sessionId);
       const player = this.state.players.get(client.sessionId);
       if (!player) return;
       this.touch(client.sessionId);
@@ -1089,6 +1136,7 @@ export function createOfficeRoom(
     }
 
     override onLeave(client: Client, code?: number) {
+      this.pendingReconnections.delete(client.sessionId);
       const player = this.state.players.get(client.sessionId);
       for (const [areaId, holder] of [...this.state.shares.entries()]) {
         if (String(holder) === client.sessionId) {

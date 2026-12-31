@@ -163,4 +163,30 @@ describe("Phase C: templates, live team CRUD, team spawn & stranded relocation",
     await guest.leave();
     await joiner.leave();
   });
+
+  it("evicts a stale/dropped session for the same userId immediately on reload/rejoin (no duplicate avatar)", async () => {
+    const res = await fetch(`${baseHttp}/offices/${INVITE}`);
+    expect(res.status).toBe(200);
+    const meta = (await res.json()) as { roomId: string };
+
+    const first = await new Client(wsUrl).joinById<OfficeState>(
+      meta.roomId,
+      { name: "ReloadUser", avatarId: 3, accessToken: "tok-guest", inviteCode: INVITE },
+      OfficeState,
+    );
+    await waitFor(() => first.state.players.size === 1);
+
+    // Simulate a sudden browser reload: unclean drop (no consented leave), then immediate rejoin with same userId.
+    first.leave(false);
+    await sleep(60);
+
+    const second = await new Client(wsUrl).joinById<OfficeState>(
+      meta.roomId,
+      { name: "ReloadUser", avatarId: 3, accessToken: "tok-guest", inviteCode: INVITE },
+      OfficeState,
+    );
+    await waitFor(() => second.state.players.has(second.sessionId));
+    expect(second.state.players.size).toBe(1);
+    await second.leave(true);
+  });
 });

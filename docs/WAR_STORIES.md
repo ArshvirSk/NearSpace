@@ -99,3 +99,9 @@ Format: **Bug** → **Cause** → **Fix**.
   **Cause:** bumping `AVATAR_COUNT` to 14 added `Avatar 10`..`Avatar 14`, which all substring-match `Avatar 1`.
   **Fix:** passed `{ exact: true }` to `getByLabel(...)`.
 - **Note:** walking straight out of `room-a` logs LiveKit `User-Initiated Abort` data-channel console errors on the old room while switching rooms (no JS crash; clean disconnect handling queued for Phase D/E).
+
+## v2 Phase C
+
+- **Bug:** suddenly reloading or disconnecting in a browser tab showed a duplicate avatar for ~30 seconds before it disappeared.
+  **Cause:** an unclean tab reload triggered `onDrop` + `allowReconnection(client, 30)`, keeping the old session in `state.players` while the reloaded page joined as a new session with the same `userId`.
+  **Fix:** added `pagehide`/`beforeunload` consented `room.leave(true)` on the client AND server-side `userId` deduplication in `OfficeRoom.onJoin` that immediately rejects any pending reconnection deferred and evicts the stale session (restoring its last valid position cleanly).

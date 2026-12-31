@@ -313,8 +313,15 @@ export function OfficeClient({ inviteCode }: OfficeClientProps) {
   const room = phase.kind === "in" ? phase.room : null;
   useEffect(() => {
     if (!room) return;
+    const handleUnload = () => {
+      void room.leave(true);
+    };
+    window.addEventListener("pagehide", handleUnload);
+    window.addEventListener("beforeunload", handleUnload);
     return () => {
-      void room.leave();
+      window.removeEventListener("pagehide", handleUnload);
+      window.removeEventListener("beforeunload", handleUnload);
+      void room.leave(true);
     };
   }, [room]);
 
