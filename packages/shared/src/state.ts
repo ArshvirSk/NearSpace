@@ -15,6 +15,10 @@ export const PlayerState = schema(
     teamId: t.string().default(""),
     isOwner: t.boolean().default(false),
     isSpeaker: t.boolean().default(false),
+    posture: t.string().default("stand"),
+    emote: t.string().default(""),
+    emoteSeq: t.number().default(0),
+    voiceLevel: t.number().default(0),
   },
   "PlayerState",
 );

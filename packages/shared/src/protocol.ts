@@ -165,6 +165,34 @@ export const knockRespondSchema = z.object({
   admit: z.boolean(),
 });
 
+export const postureSchema = z.enum(["stand", "sit", "type", "coffee"]);
+export type Posture = z.infer<typeof postureSchema>;
+
+export const emoteSchema = z.enum([
+  "",
+  "wave",
+  "clap",
+  "thumbs_up",
+  "heart",
+  "raise_hand",
+  "dance",
+]);
+export type Emote = z.infer<typeof emoteSchema>;
+
+export const postureMessageSchema = z.object({
+  posture: postureSchema,
+  direction: directionSchema.optional(),
+});
+
+export const emoteMessageSchema = z.object({
+  emote: emoteSchema,
+  targetSessionId: z.string().min(1).max(64).optional(),
+});
+
+export const speakingMessageSchema = z.object({
+  level: z.number().int().min(0).max(100),
+});
+
 /** Message names, so client and server cannot drift apart. */
 export const MSG = {
   move: "move",
@@ -190,6 +218,10 @@ export const MSG = {
   knockIncoming: "knock:incoming",
   knockRespond: "knock:respond",
   knockResult: "knock:result",
+  posture: "posture",
+  emote: "emote",
+  speaking: "speaking",
+  waveReceived: "wave:received",
   profileUpdate: "profile:update",
   profileUpdated: "profile:updated",
   removed: "removed",
@@ -221,6 +253,11 @@ export interface KnockResultPayload {
   slotName: string;
   status: KnockStatus;
   message: string;
+}
+
+export interface WaveReceivedPayload {
+  fromSessionId: string;
+  fromName: string;
 }
 
 export interface ProfileUpdatedPayload {

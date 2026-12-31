@@ -19,6 +19,7 @@ import {
   chatMessageSchema,
   createMoveBudget,
   effectiveAreaAt,
+  emoteMessageSchema,
   emptyMessageSchema,
   findTeamSpawnPoint,
   isBoxBlocked,
@@ -36,13 +37,16 @@ import {
   ownerTeamDeleteSchema,
   ownerTeamUpdateSchema,
   parseLayoutConfig,
+  postureMessageSchema,
   profileUpdateSchema,
   resolveOfficeSlots,
   slotAt,
+  speakingMessageSchema,
   statusMessageSchema,
   validateMove,
   type ChatHistoryPayload,
   type ChatRecord,
+  type WaveReceivedPayload,
   type FloorTheme,
   type IdlePayload,
   type KnockIncomingPayload,
@@ -160,6 +164,7 @@ export function createOfficeRoom(
       }
     >();
     private knockSeq = 1;
+    private emoteTimers = new Map<string, ReturnType<typeof setTimeout>>();
     private tokenLimiter = new RateLimiter(MEDIA_TOKEN_RATE_MAX, MEDIA_TOKEN_RATE_WINDOW_MS);
     private chatLimiter = new RateLimiter(CHAT_RATE_MAX, CHAT_RATE_WINDOW_MS);
     /** Tracks which LiveKit area each session currently holds a token for, so we can evict on leave. */
@@ -893,6 +898,9 @@ export function createOfficeRoom(
         player.y = msg.y;
         player.direction = msg.direction;
         player.moving = msg.moving;
+        if (msg.moving && player.posture !== "stand") {
+          player.posture = "stand";
+        }
         player.areaId = nextArea;
 
         if (nextArea !== prevArea) {
@@ -909,6 +917,72 @@ export function createOfficeRoom(
         if (!player) return;
         this.touch(client.sessionId);
         player.status = parsed.data.status;
+      });
+
+      this.onMessage(MSG.posture, (client, raw: unknown) => {
+        const parsed = postureMessageSchema.safeParse(raw);
+        if (!parsed.success) return;
+        const player = this.state.players.get(client.sessionId);
+        if (!player) return;
+        this.touch(client.sessionId);
+        player.posture = parsed.data.posture;
+        if (parsed.data.direction) player.direction = parsed.data.direction;
+        if (parsed.data.posture !== "stand") player.moving = false;
+      });
+
+      this.onMessage(MSG.emote, (client, raw: unknown) => {
+        const parsed = emoteMessageSchema.safeParse(raw);
+        if (!parsed.success) return;
+        const player = this.state.players.get(client.sessionId);
+        if (!player) return;
+        this.touch(client.sessionId);
+
+        const prevTimer = this.emoteTimers.get(client.sessionId);
+        if (prevTimer) {
+          clearTimeout(prevTimer);
+          this.emoteTimers.delete(client.sessionId);
+        }
+
+        const next = parsed.data.emote;
+        // Toggle raise_hand if already raised.
+        if (next === "raise_hand" && player.emote === "raise_hand") {
+          player.emote = "";
+          player.emoteSeq += 1;
+          return;
+        }
+
+        player.emote = next;
+        player.emoteSeq += 1;
+
+        if (next === "wave" && parsed.data.targetSessionId) {
+          const target = this.clients.find((c) => c.sessionId === parsed.data.targetSessionId);
+          if (target && target.sessionId !== client.sessionId) {
+            const payload: WaveReceivedPayload = {
+              fromSessionId: client.sessionId,
+              fromName: player.name,
+            };
+            target.send(MSG.waveReceived, payload);
+          }
+        }
+
+        if (next && next !== "raise_hand") {
+          const t = setTimeout(() => {
+            const p = this.state.players.get(client.sessionId);
+            if (p && p.emote === next) {
+              p.emote = "";
+            }
+            this.emoteTimers.delete(client.sessionId);
+          }, 3400);
+          this.emoteTimers.set(client.sessionId, t);
+        }
+      });
+
+      this.onMessage(MSG.speaking, (client, raw: unknown) => {
+        const parsed = speakingMessageSchema.safeParse(raw);
+        if (!parsed.success) return;
+        const player = this.state.players.get(client.sessionId);
+        if (!player) return;
+        player.voiceLevel = parsed.data.level;
       });
 
       this.onMessage(MSG.chat, async (client, raw: unknown) => {
@@ -1431,6 +1505,11 @@ export function createOfficeRoom(
     override onLeave(client: Client, code?: number) {
       this.pendingReconnections.delete(client.sessionId);
       this.admittedPasses.delete(client.sessionId);
+      const et = this.emoteTimers.get(client.sessionId);
+      if (et) {
+        clearTimeout(et);
+        this.emoteTimers.delete(client.sessionId);
+      }
       for (const [kid, k] of [...this.pendingKnocks.entries()]) {
         if (k.knockerSessionId === client.sessionId) {
           clearTimeout(k.timer);
