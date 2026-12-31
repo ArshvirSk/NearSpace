@@ -1,6 +1,13 @@
 import { createEndpoint, createRouter, defineRoom, defineServer, matchMaker } from "@colyseus/core";
 import { WebSocketTransport } from "@colyseus/ws-transport";
-import { inviteCodeSchema, type MemberProfile } from "@nearspace/shared";
+import {
+  EMPTY_LAYOUT_CONFIG,
+  inviteCodeSchema,
+  type FloorTheme,
+  type LayoutConfig,
+  type MemberProfile,
+  type TemplateId,
+} from "@nearspace/shared";
 import { createOfficeRoom, type OfficeRoomLimits } from "./OfficeRoom";
 import {
   allowedOriginsFromEnv,
@@ -29,6 +36,9 @@ async function ensureOfficeRoom(office: {
   ownerId: string | null;
   isDemo: boolean;
   maxPeople?: number;
+  templateId?: TemplateId;
+  floorTheme?: FloorTheme;
+  layoutConfig?: LayoutConfig;
 }): Promise<string> {
   const existing = ensuringRooms.get(office.id);
   if (existing) return existing;
@@ -42,6 +52,9 @@ async function ensureOfficeRoom(office: {
       ownerId: office.ownerId,
       isDemo: office.isDemo,
       maxPeople: office.maxPeople,
+      templateId: office.templateId,
+      floorTheme: office.floorTheme,
+      layoutConfig: office.layoutConfig,
     });
     return office.id;
   })().finally(() => {
@@ -114,6 +127,7 @@ export function buildServer(options: BuildServerOptions = {}) {
           templateId: "company",
           floorTheme: "warm",
           maxPeople: 30,
+          layoutConfig: EMPTY_LAYOUT_CONFIG,
           authRequired: false,
           teams: [],
           rememberedMember: null,
@@ -157,6 +171,7 @@ export function buildServer(options: BuildServerOptions = {}) {
         templateId: office.templateId,
         floorTheme: office.floorTheme,
         maxPeople: office.maxPeople,
+        layoutConfig: office.layoutConfig ?? EMPTY_LAYOUT_CONFIG,
         authRequired: true,
         teams,
         rememberedMember,

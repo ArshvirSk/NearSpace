@@ -1,8 +1,12 @@
 import {
   TEMPLATE_MAX_PEOPLE,
+  generateInviteCode,
+  parseLayoutConfig,
+  slugifyTeamName,
   type AccessMode,
   type ChatRecord,
   type FloorTheme,
+  type LayoutConfig,
   type MemberProfile,
   type PublicTeamInfo,
   type TemplateId,
@@ -23,6 +27,22 @@ export interface OfficeRecord {
   templateId: TemplateId;
   floorTheme: FloorTheme;
   maxPeople: number;
+  layoutConfig?: LayoutConfig;
+}
+
+export interface CreateTeamInput {
+  officeId: string;
+  name: string;
+  color: string;
+  isClosed?: boolean;
+  accessMode?: AccessMode;
+}
+
+export interface UpdateTeamInput {
+  name?: string;
+  color?: string;
+  isClosed?: boolean;
+  accessMode?: AccessMode;
 }
 
 export interface TeamRecord {
@@ -90,6 +110,10 @@ export interface DataStore {
   findOfficeByInviteCode(inviteCode: string): Promise<OfficeRecord | null>;
   getOfficeById(officeId: string): Promise<OfficeRecord | null>;
   listTeams(officeId: string): Promise<TeamRecord[]>;
+  createTeam(input: CreateTeamInput): Promise<TeamRecord>;
+  updateTeam(officeId: string, teamId: string, patch: UpdateTeamInput): Promise<TeamRecord | null>;
+  deleteTeam(officeId: string, teamId: string): Promise<boolean>;
+  updateOfficeLayout(officeId: string, layoutConfig: LayoutConfig): Promise<void>;
   getMember(officeId: string, userId: string): Promise<MemberProfile | null>;
   upsertMember(input: UpsertMemberInput): Promise<MemberProfile>;
   isBlocked(officeId: string, userId: string): Promise<boolean>;
@@ -112,6 +136,7 @@ interface OfficeRow {
   template_id?: string | null;
   floor_theme?: string | null;
   max_people?: number | null;
+  layout_config?: unknown;
 }
 
 interface TeamRow {
@@ -170,6 +195,7 @@ const mapOffice = (row: OfficeRow): OfficeRecord => {
     templateId,
     floorTheme,
     maxPeople,
+    layoutConfig: parseLayoutConfig(row.layout_config),
   };
 };
 
@@ -205,7 +231,7 @@ const mapMessage = (row: MessageRow): ChatRecord => ({
 });
 
 const OFFICE_SELECT =
-  "id, owner_id, name, invite_code, is_demo, template_id, floor_theme, max_people";
+  "id, owner_id, name, invite_code, is_demo, template_id, floor_theme, max_people, layout_config";
 const OFFICE_SELECT_V1 = "id, owner_id, name, invite_code, is_demo";
 
 /** Supabase-backed store using the service role key (server only, bypasses RLS intentionally). */
@@ -303,6 +329,97 @@ export class SupabaseDataStore implements DataStore {
       return [];
     }
     return (data ?? []).map(mapTeam);
+  }
+
+  async createTeam(input: CreateTeamInput): Promise<TeamRecord> {
+    if (!this.client) throw new Error("Supabase not configured");
+    const existing = await this.listTeams(input.officeId);
+    const usedSlugs = new Set(existing.map((t) => t.slug));
+    const baseSlug = slugifyTeamName(input.name);
+    let slug = baseSlug;
+    let suffix = 2;
+    while (usedSlugs.has(slug)) {
+      slug = `${baseSlug}-${suffix++}`;
+    }
+    const accessMode: AccessMode = input.accessMode ?? "everyone";
+    const inviteToken = accessMode === "team_only" ? generateInviteCode(20) : null;
+    const { data, error } = await this.client
+      .from("teams")
+      .insert({
+        office_id: input.officeId,
+        name: input.name,
+        slug,
+        color: input.color,
+        is_closed: Boolean(input.isClosed),
+        access_mode: accessMode,
+        invite_token: inviteToken,
+      })
+      .select("id, office_id, name, slug, color, is_closed, access_mode, invite_token")
+      .single<TeamRow>();
+    if (error || !data) {
+      if (error) console.log(`db error op=createTeam code=${error.code}`);
+      throw new Error("team_create_failed");
+    }
+    return mapTeam(data);
+  }
+
+  async updateTeam(
+    officeId: string,
+    teamId: string,
+    patch: UpdateTeamInput,
+  ): Promise<TeamRecord | null> {
+    if (!this.client) return null;
+    const updates: Record<string, unknown> = {};
+    if (patch.name !== undefined) updates.name = patch.name;
+    if (patch.color !== undefined) updates.color = patch.color;
+    if (patch.isClosed !== undefined) updates.is_closed = patch.isClosed;
+    if (patch.accessMode !== undefined) {
+      updates.access_mode = patch.accessMode;
+      // Ensure a secret invite token exists when switching to team_only; clear if open.
+      if (patch.accessMode === "everyone") {
+        updates.invite_token = null;
+      } else {
+        const current = (await this.listTeams(officeId)).find((t) => t.id === teamId);
+        if (!current?.inviteToken) updates.invite_token = generateInviteCode(20);
+      }
+    }
+    const { data, error } = await this.client
+      .from("teams")
+      .update(updates)
+      .eq("office_id", officeId)
+      .eq("id", teamId)
+      .select("id, office_id, name, slug, color, is_closed, access_mode, invite_token")
+      .maybeSingle<TeamRow>();
+    if (error) {
+      console.log(`db error op=updateTeam code=${error.code}`);
+      return null;
+    }
+    return data ? mapTeam(data) : null;
+  }
+
+  async deleteTeam(officeId: string, teamId: string): Promise<boolean> {
+    if (!this.client) return false;
+    const { error } = await this.client
+      .from("teams")
+      .delete()
+      .eq("office_id", officeId)
+      .eq("id", teamId);
+    if (error) {
+      console.log(`db error op=deleteTeam code=${error.code}`);
+      return false;
+    }
+    return true;
+  }
+
+  async updateOfficeLayout(officeId: string, layoutConfig: LayoutConfig): Promise<void> {
+    if (!this.client) return;
+    const { error } = await this.client
+      .from("offices")
+      .update({ layout_config: layoutConfig })
+      .eq("id", officeId);
+    if (error && error.code !== "42703") {
+      console.log(`db error op=updateOfficeLayout code=${error.code}`);
+    }
   }
 
   async getMember(officeId: string, userId: string): Promise<MemberProfile | null> {
@@ -464,6 +581,67 @@ export class InMemoryDataStore implements DataStore {
 
   async listTeams(officeId: string): Promise<TeamRecord[]> {
     return [...this.teams.values()].filter((t) => t.officeId === officeId);
+  }
+
+  async createTeam(input: CreateTeamInput): Promise<TeamRecord> {
+    const existing = await this.listTeams(input.officeId);
+    const usedSlugs = new Set(existing.map((t) => t.slug));
+    const baseSlug = slugifyTeamName(input.name);
+    let slug = baseSlug;
+    let suffix = 2;
+    while (usedSlugs.has(slug)) {
+      slug = `${baseSlug}-${suffix++}`;
+    }
+    const accessMode: AccessMode = input.accessMode ?? "everyone";
+    const rec: TeamRecord = {
+      id: `team_${this.seq++}`,
+      officeId: input.officeId,
+      name: input.name,
+      slug,
+      color: input.color,
+      isClosed: Boolean(input.isClosed),
+      accessMode,
+      inviteToken: accessMode === "team_only" ? generateInviteCode(20) : null,
+    };
+    this.teams.set(rec.id, rec);
+    return rec;
+  }
+
+  async updateTeam(
+    officeId: string,
+    teamId: string,
+    patch: UpdateTeamInput,
+  ): Promise<TeamRecord | null> {
+    const cur = this.teams.get(teamId);
+    if (!cur || cur.officeId !== officeId) return null;
+    const nextAccess = patch.accessMode ?? cur.accessMode;
+    const next: TeamRecord = {
+      ...cur,
+      name: patch.name ?? cur.name,
+      color: patch.color ?? cur.color,
+      isClosed: patch.isClosed ?? cur.isClosed,
+      accessMode: nextAccess,
+      inviteToken: nextAccess === "everyone" ? null : (cur.inviteToken ?? generateInviteCode(20)),
+    };
+    this.teams.set(teamId, next);
+    return next;
+  }
+
+  async deleteTeam(officeId: string, teamId: string): Promise<boolean> {
+    const cur = this.teams.get(teamId);
+    if (!cur || cur.officeId !== officeId) return false;
+    this.teams.delete(teamId);
+    for (const [k, m] of this.members.entries()) {
+      if (m.officeId === officeId && m.teamId === teamId) {
+        this.members.set(k, { ...m, teamId: null });
+      }
+    }
+    return true;
+  }
+
+  async updateOfficeLayout(officeId: string, layoutConfig: LayoutConfig): Promise<void> {
+    const o = this.offices.get(officeId);
+    if (o) this.offices.set(officeId, { ...o, layoutConfig });
   }
 
   async getMember(officeId: string, userId: string): Promise<MemberProfile | null> {

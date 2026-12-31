@@ -3,6 +3,7 @@ import {
   CHAT_HISTORY_ON_JOIN,
   CHAT_RATE_MAX,
   CHAT_RATE_WINDOW_MS,
+  EMPTY_LAYOUT_CONFIG,
   IDLE_TIMEOUT_MS,
   MAX_PEOPLE_HARD_CAP,
   MAX_PEOPLE_PER_OFFICE,
@@ -13,32 +14,51 @@ import {
   PlayerState,
   RECONNECT_WINDOW_S,
   RateLimiter,
+  TEMPLATE_DEFINITIONS,
   areaAt,
   chatMessageSchema,
   createMoveBudget,
   emptyMessageSchema,
+  findTeamSpawnPoint,
   isBoxBlocked,
   joinOptionsSchema,
   mediaTokenRequestSchema,
   moveMessageSchema,
   officeMap,
+  ownerAssignTeamSchema,
   ownerRemoveSchema,
+  ownerSlotUpdateSchema,
+  ownerTeamCreateSchema,
+  ownerTeamDeleteSchema,
+  ownerTeamUpdateSchema,
+  parseLayoutConfig,
   profileUpdateSchema,
+  resolveOfficeSlots,
   statusMessageSchema,
   validateMove,
   type ChatHistoryPayload,
   type ChatRecord,
+  type FloorTheme,
   type IdlePayload,
+  type LayoutConfig,
   type MoveBudget,
   type MoveCorrection,
+  type OfficeConfigPayload,
   type ProfileUpdatedPayload,
   type RemovedPayload,
   type ServerErrorPayload,
   type ShareDeniedPayload,
   type ShareGrantedPayload,
+  type TemplateId,
 } from "@nearspace/shared";
 import { LiveKitMediaService, MediaServiceError, type MediaService } from "./media";
-import { InMemoryDataStore, canJoinTeam, type DataStore } from "./store";
+import {
+  InMemoryDataStore,
+  canJoinTeam,
+  toPublicTeam,
+  type DataStore,
+  type TeamRecord,
+} from "./store";
 
 interface Motion {
   budget: MoveBudget;
@@ -61,11 +81,14 @@ export interface OfficeRoomCreateOptions {
   ownerId?: string | null;
   isDemo?: boolean;
   maxPeople?: number;
+  templateId?: TemplateId;
+  floorTheme?: FloorTheme;
+  layoutConfig?: LayoutConfig;
 }
 
-/** Picks a free spot at or near the spawn so two joiners do not stack on one pixel. */
-function pickSpawn(taken: { x: number; y: number }[]) {
-  const { x, y } = officeMap.spawn;
+/** Picks a free spot at or near `target` so two joiners do not stack on one pixel. */
+function pickSpawnNear(target: { x: number; y: number }, taken: { x: number; y: number }[]) {
+  const { x, y } = target;
   for (let ring = 0; ring < 6; ring++) {
     for (let i = 0; i < 8; i++) {
       const angle = (i / 8) * Math.PI * 2;
@@ -75,7 +98,8 @@ function pickSpawn(taken: { x: number; y: number }[]) {
       if (!crowded && !isBoxBlocked(officeMap, px, py)) return { x: px, y: py };
     }
   }
-  return { x, y };
+  if (!isBoxBlocked(officeMap, x, y)) return { x, y };
+  return { x: officeMap.spawn.x, y: officeMap.spawn.y };
 }
 
 export interface OfficeRoomLimits {
@@ -105,6 +129,10 @@ export function createOfficeRoom(
     override state = new OfficeState();
     private officeId = "main";
     private ownerId: string | null = null;
+    private templateId: TemplateId = "company";
+    private floorTheme: FloorTheme = "warm";
+    private layoutConfig: LayoutConfig = { slots: {} };
+    private teamsCache: TeamRecord[] = [];
     private authBySession = new Map<string, VerifiedAuth>();
     private motion = new Map<string, Motion>();
     private lastActivity = new Map<string, number>();
@@ -114,11 +142,95 @@ export function createOfficeRoom(
     private chatLimiter = new RateLimiter(CHAT_RATE_MAX, CHAT_RATE_WINDOW_MS);
     /** Tracks which LiveKit area each session currently holds a token for, so we can evict on leave. */
     private activeMediaArea = new Map<string, string>();
-    /** Local fallback chat history when Supabase is not configured. */
+    /** Local fallback chat/team store when Supabase is not configured. */
     private fallbackChat = new InMemoryDataStore(false);
 
     private chatStore(): DataStore {
       return store.isConfigured() ? store : this.fallbackChat;
+    }
+
+    private async isAuthorizedOwner(client: Client): Promise<boolean> {
+      const caller = this.state.players.get(client.sessionId);
+      const callerAuth = this.authBySession.get(client.sessionId);
+      if (!caller || !callerAuth) return false;
+      if (store.isConfigured()) {
+        const office = await store.getOfficeById(this.officeId);
+        return Boolean(office && !callerAuth.isAnonymous && office.ownerId === caller.userId);
+      }
+      return caller.isOwner;
+    }
+
+    private buildConfigPayload(): OfficeConfigPayload {
+      return {
+        templateId: this.templateId,
+        floorTheme: this.floorTheme,
+        teams: this.teamsCache.map(toPublicTeam),
+        layoutConfig: this.layoutConfig,
+      };
+    }
+
+    private broadcastConfig() {
+      const payload = this.buildConfigPayload();
+      for (const c of this.clients) {
+        c.send(MSG.officeConfig, payload);
+      }
+    }
+
+    /** Moves any player left in a blocked tile or newly restricted team-only slot back to reception. */
+    private relocateStrandedPlayers() {
+      const slots = resolveOfficeSlots(
+        this.templateId,
+        this.layoutConfig,
+        this.teamsCache.map(toPublicTeam),
+      );
+      for (const client of this.clients) {
+        const player = this.state.players.get(client.sessionId);
+        const motion = this.motion.get(client.sessionId);
+        if (!player || !motion) continue;
+
+        let invalid = isBoxBlocked(officeMap, player.x, player.y);
+        if (!invalid && !player.isOwner) {
+          for (const slot of slots) {
+            if (
+              slot.isClosed &&
+              slot.accessMode === "team_only" &&
+              player.x >= slot.x &&
+              player.x < slot.x + slot.width &&
+              player.y >= slot.y &&
+              player.y < slot.y + slot.height
+            ) {
+              if (!slot.teamId || player.teamId !== slot.teamId) {
+                invalid = true;
+                break;
+              }
+            }
+          }
+        }
+        if (!invalid) continue;
+
+        const taken = [...this.state.players.entries()]
+          .filter(([id]) => id !== client.sessionId)
+          .map(([, p]) => ({ x: p.x, y: p.y }));
+        const spot = pickSpawnNear(officeMap.spawn, taken);
+        const prevArea = player.areaId;
+        const nextArea = areaAt(officeMap, spot.x, spot.y);
+        player.x = spot.x;
+        player.y = spot.y;
+        player.moving = false;
+        player.areaId = nextArea;
+        motion.epoch += 1;
+        motion.budget = createMoveBudget(Date.now());
+        const fix: MoveCorrection = { epoch: motion.epoch, x: spot.x, y: spot.y };
+        client.send(MSG.moveCorrect, fix);
+        if (nextArea !== prevArea) {
+          this.releaseShare(client.sessionId, player.userId, prevArea, false);
+          this.evictMedia(client.sessionId, player.userId, prevArea);
+          void this.sendChatHistory(client, "area", nextArea);
+        }
+        console.log(
+          `relocated stranded player office=${this.officeId} session=${client.sessionId}`,
+        );
+      }
     }
 
     private touch(sessionId: string) {
@@ -129,11 +241,269 @@ export function createOfficeRoom(
       if (options?.roomId) this.roomId = options.roomId;
       this.officeId = options?.officeId ?? this.roomId;
       this.ownerId = options?.ownerId ?? null;
+      if (options?.templateId) this.templateId = options.templateId;
+      if (options?.floorTheme) this.floorTheme = options.floorTheme;
+      if (options?.layoutConfig) this.layoutConfig = parseLayoutConfig(options.layoutConfig);
+      else this.layoutConfig = { ...EMPTY_LAYOUT_CONFIG, slots: {} };
       if (typeof options?.maxPeople === "number") {
         this.maxClients = Math.max(1, Math.min(MAX_PEOPLE_HARD_CAP, options.maxPeople));
       }
+      if (store.isConfigured()) {
+        void store
+          .listTeams(this.officeId)
+          .then((list) => {
+            this.teamsCache = list;
+          })
+          .catch(() => {});
+      }
       this.patchRate = 50;
       this.maxMessagesPerSecond = 40;
+
+      this.onMessage(MSG.ownerTeamCreate, async (client, raw: unknown) => {
+        const parsed = ownerTeamCreateSchema.safeParse(raw);
+        if (!parsed.success) return;
+        if (!(await this.isAuthorizedOwner(client))) {
+          const err: ServerErrorPayload = {
+            code: "forbidden",
+            scope: "room",
+            message: "Only the office owner can manage teams.",
+          };
+          client.send(MSG.error, err);
+          return;
+        }
+        this.touch(client.sessionId);
+        try {
+          const created = await this.chatStore().createTeam({
+            officeId: this.officeId,
+            name: parsed.data.name,
+            color: parsed.data.color,
+            isClosed: parsed.data.isClosed,
+            accessMode: parsed.data.accessMode,
+          });
+          this.teamsCache = await this.chatStore().listTeams(this.officeId);
+          if (parsed.data.slotId) {
+            const tpl = TEMPLATE_DEFINITIONS[this.templateId];
+            const slotDef = tpl.slots.find((s) => s.id === parsed.data.slotId && s.editable);
+            if (slotDef) {
+              const prev = this.layoutConfig.slots[slotDef.id];
+              this.layoutConfig = {
+                slots: {
+                  ...this.layoutConfig.slots,
+                  [slotDef.id]: {
+                    ...prev,
+                    slotId: slotDef.id,
+                    teamId: created.id,
+                    name: created.name,
+                    color: created.color,
+                    isClosed: created.isClosed,
+                    accessMode: created.accessMode,
+                  },
+                },
+              };
+              await this.chatStore().updateOfficeLayout(this.officeId, this.layoutConfig);
+            }
+          }
+          this.broadcastConfig();
+          this.relocateStrandedPlayers();
+        } catch {
+          const err: ServerErrorPayload = {
+            code: "forbidden",
+            scope: "room",
+            message: "Could not create team. Please try again.",
+          };
+          client.send(MSG.error, err);
+        }
+      });
+
+      this.onMessage(MSG.ownerTeamUpdate, async (client, raw: unknown) => {
+        const parsed = ownerTeamUpdateSchema.safeParse(raw);
+        if (!parsed.success) return;
+        if (!(await this.isAuthorizedOwner(client))) {
+          const err: ServerErrorPayload = {
+            code: "forbidden",
+            scope: "room",
+            message: "Only the office owner can manage teams.",
+          };
+          client.send(MSG.error, err);
+          return;
+        }
+        this.touch(client.sessionId);
+        const updated = await this.chatStore().updateTeam(this.officeId, parsed.data.teamId, {
+          name: parsed.data.name,
+          color: parsed.data.color,
+          isClosed: parsed.data.isClosed,
+          accessMode: parsed.data.accessMode,
+        });
+        if (!updated) return;
+        this.teamsCache = await this.chatStore().listTeams(this.officeId);
+
+        const nextSlots = { ...this.layoutConfig.slots };
+        let layoutChanged = false;
+        if (parsed.data.slotId !== undefined) {
+          // Detach team from any previous slot
+          for (const [sid, ov] of Object.entries(nextSlots)) {
+            if (ov.teamId === updated.id && sid !== parsed.data.slotId) {
+              nextSlots[sid] = { ...ov, teamId: null };
+              layoutChanged = true;
+            }
+          }
+          if (parsed.data.slotId) {
+            const tpl = TEMPLATE_DEFINITIONS[this.templateId];
+            const slotDef = tpl.slots.find((s) => s.id === parsed.data.slotId && s.editable);
+            if (slotDef) {
+              nextSlots[slotDef.id] = {
+                ...nextSlots[slotDef.id],
+                slotId: slotDef.id,
+                teamId: updated.id,
+                name: updated.name,
+                color: updated.color,
+                isClosed: updated.isClosed,
+                accessMode: updated.accessMode,
+              };
+              layoutChanged = true;
+            }
+          }
+        } else {
+          // Sync updated team name/color/access into any slot currently linked to it
+          for (const [sid, ov] of Object.entries(nextSlots)) {
+            if (ov.teamId === updated.id) {
+              nextSlots[sid] = {
+                ...ov,
+                name: updated.name,
+                color: updated.color,
+                isClosed: updated.isClosed,
+                accessMode: updated.accessMode,
+              };
+              layoutChanged = true;
+            }
+          }
+        }
+        if (layoutChanged) {
+          this.layoutConfig = { slots: nextSlots };
+          await this.chatStore().updateOfficeLayout(this.officeId, this.layoutConfig);
+        }
+        this.broadcastConfig();
+        this.relocateStrandedPlayers();
+      });
+
+      this.onMessage(MSG.ownerTeamDelete, async (client, raw: unknown) => {
+        const parsed = ownerTeamDeleteSchema.safeParse(raw);
+        if (!parsed.success) return;
+        if (!(await this.isAuthorizedOwner(client))) {
+          const err: ServerErrorPayload = {
+            code: "forbidden",
+            scope: "room",
+            message: "Only the office owner can manage teams.",
+          };
+          client.send(MSG.error, err);
+          return;
+        }
+        this.touch(client.sessionId);
+        const ok = await this.chatStore().deleteTeam(this.officeId, parsed.data.teamId);
+        if (!ok) return;
+        this.teamsCache = await this.chatStore().listTeams(this.officeId);
+
+        // Clear deleted team from any live players and slot overrides
+        for (const [sid, p] of this.state.players.entries()) {
+          if (p.teamId === parsed.data.teamId) {
+            p.teamId = "";
+            const auth = this.authBySession.get(sid);
+            if (auth) auth.teamId = null;
+          }
+        }
+        const nextSlots = { ...this.layoutConfig.slots };
+        let layoutChanged = false;
+        for (const [slotId, ov] of Object.entries(nextSlots)) {
+          if (ov.teamId === parsed.data.teamId) {
+            nextSlots[slotId] = { ...ov, teamId: null };
+            layoutChanged = true;
+          }
+        }
+        if (layoutChanged) {
+          this.layoutConfig = { slots: nextSlots };
+          await this.chatStore().updateOfficeLayout(this.officeId, this.layoutConfig);
+        }
+        this.broadcastConfig();
+        this.relocateStrandedPlayers();
+      });
+
+      this.onMessage(MSG.ownerSlotUpdate, async (client, raw: unknown) => {
+        const parsed = ownerSlotUpdateSchema.safeParse(raw);
+        if (!parsed.success) return;
+        if (!(await this.isAuthorizedOwner(client))) {
+          const err: ServerErrorPayload = {
+            code: "forbidden",
+            scope: "room",
+            message: "Only the office owner can update spaces.",
+          };
+          client.send(MSG.error, err);
+          return;
+        }
+        this.touch(client.sessionId);
+        const tpl = TEMPLATE_DEFINITIONS[this.templateId];
+        const slotDef = tpl.slots.find((s) => s.id === parsed.data.slotId && s.editable);
+        if (!slotDef) return;
+
+        const prev = this.layoutConfig.slots[slotDef.id];
+        this.layoutConfig = {
+          slots: {
+            ...this.layoutConfig.slots,
+            [slotDef.id]: {
+              ...prev,
+              ...parsed.data,
+              slotId: slotDef.id,
+            },
+          },
+        };
+        await this.chatStore().updateOfficeLayout(this.officeId, this.layoutConfig);
+        this.broadcastConfig();
+        this.relocateStrandedPlayers();
+      });
+
+      this.onMessage(MSG.ownerAssignTeam, async (client, raw: unknown) => {
+        const parsed = ownerAssignTeamSchema.safeParse(raw);
+        if (!parsed.success) return;
+        if (!(await this.isAuthorizedOwner(client))) {
+          const err: ServerErrorPayload = {
+            code: "forbidden",
+            scope: "room",
+            message: "Only the office owner can assign teams.",
+          };
+          client.send(MSG.error, err);
+          return;
+        }
+        this.touch(client.sessionId);
+        const targetPlayer = this.state.players.get(parsed.data.sessionId);
+        const targetAuth = this.authBySession.get(parsed.data.sessionId);
+        if (!targetPlayer || !targetAuth) return;
+
+        if (parsed.data.teamId !== null) {
+          const exists = this.teamsCache.some((t) => t.id === parsed.data.teamId);
+          if (!exists && store.isConfigured()) return;
+        }
+        targetPlayer.teamId = parsed.data.teamId ?? "";
+        targetAuth.teamId = parsed.data.teamId;
+        if (store.isConfigured()) {
+          await store.upsertMember({
+            officeId: this.officeId,
+            userId: targetPlayer.userId,
+            displayName: targetPlayer.name,
+            avatarId: targetPlayer.avatarId,
+            teamId: parsed.data.teamId,
+            role: targetAuth.isOwner ? "owner" : "member",
+          });
+        }
+        const targetClient = this.clients.find((c) => c.sessionId === parsed.data.sessionId);
+        if (targetClient) {
+          const reply: ProfileUpdatedPayload = {
+            name: targetPlayer.name,
+            avatarId: targetPlayer.avatarId,
+            teamId: parsed.data.teamId,
+          };
+          targetClient.send(MSG.profileUpdated, reply);
+        }
+        this.relocateStrandedPlayers();
+      });
 
       this.onMessage(MSG.profileUpdate, async (client, raw: unknown) => {
         const parsed = profileUpdateSchema.safeParse(raw);
@@ -608,6 +978,7 @@ export function createOfficeRoom(
       const isOwner = !user.isAnonymous && this.ownerId !== null && user.userId === this.ownerId;
       const existingMember = await store.getMember(this.officeId, user.userId);
       const teams = await store.listTeams(this.officeId);
+      this.teamsCache = teams;
 
       // Resolve requested team id (if provided) or open team slug (never grants access to team_only).
       let resolvedTeamId: string | null = existingMember?.teamId ?? null;
@@ -667,7 +1038,13 @@ export function createOfficeRoom(
 
     override onJoin(client: Client, _options: unknown, auth: VerifiedAuth) {
       const taken = [...this.state.players.values()].map((p) => ({ x: p.x, y: p.y }));
-      const spot = pickSpawn(taken);
+      const slots = resolveOfficeSlots(
+        this.templateId,
+        this.layoutConfig,
+        this.teamsCache.map(toPublicTeam),
+      );
+      const targetSpawn = findTeamSpawnPoint(slots, auth.teamId, officeMap.spawn);
+      const spot = pickSpawnNear(targetSpawn, taken);
       const player = new PlayerState();
       player.userId = auth.userId;
       player.name = auth.name;
@@ -682,6 +1059,7 @@ export function createOfficeRoom(
       this.authBySession.set(client.sessionId, auth);
       this.motion.set(client.sessionId, { budget: createMoveBudget(Date.now()), epoch: 0 });
       this.touch(client.sessionId);
+      client.send(MSG.officeConfig, this.buildConfigPayload());
       void this.sendChatHistory(client, "office", "office");
       void this.sendChatHistory(client, "area", player.areaId);
       console.log(
