@@ -47,11 +47,27 @@ export default async function DashboardPage() {
     offices = (legacy.data ?? []) as OwnerOfficeRow[];
   }
 
+  // Fetch team counts for all owned offices (graceful fallback if teams table doesn't exist yet).
+  const officeIds = offices.map((o) => o.id);
+  const teamCounts: Record<string, number> = {};
+  if (officeIds.length > 0) {
+    const { data: teamRows } = await supabase
+      .from("teams")
+      .select("office_id")
+      .in("office_id", officeIds);
+    for (const row of (teamRows ?? []) as { office_id: string }[]) {
+      teamCounts[row.office_id] = (teamCounts[row.office_id] ?? 0) + 1;
+    }
+  }
+
   return (
     <DashboardClient
       ownerId={user.id}
       ownerEmail={user.email ?? "Owner"}
-      initialOffices={offices}
+      initialOffices={offices.map((o) => ({
+        ...o,
+        team_count: teamCounts[o.id] ?? 0,
+      }))}
     />
   );
 }
