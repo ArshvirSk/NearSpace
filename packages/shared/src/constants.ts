@@ -8,6 +8,18 @@ export const MAX_VIDEO_TILES = 6;
 
 /** Clients send movement at most this many times per second. */
 export const MOVE_SEND_HZ = 15;
+/** Walking speed in px/s. The server allows PLAYER_SPEED * SPEED_TOLERANCE. */
+export const PLAYER_SPEED = 180;
+export const SPEED_TOLERANCE = 1.25;
+/** The avatar's collision box is a square of side 2 * PLAYER_HALF_SIZE, centred on (x, y). */
+export const PLAYER_HALF_SIZE = 10;
+/** Unused travel allowance is capped to this many ms of walking (absorbs network jitter). */
+export const MOVE_BUDGET_MAX_MS = 500;
+/** The server shrinks the collision box by this many px so client sliding never gets rejected. */
+export const SERVER_COLLISION_SLACK = 2;
+
+export const AVATAR_COUNT = 8;
+export const MAX_NAME_LENGTH = 24;
 
 export const MAX_PEOPLE_PER_OFFICE = 15;
 export const IDLE_TIMEOUT_MS = 10 * 60 * 1000;

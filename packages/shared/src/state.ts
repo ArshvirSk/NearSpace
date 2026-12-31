@@ -1,0 +1,27 @@
+import { schema, t, type SchemaType } from "@colyseus/schema";
+
+/** What every client can see about a person. Only the server writes it. */
+export const PlayerState = schema(
+  {
+    userId: t.string().default(""),
+    name: t.string().default(""),
+    avatarId: t.number().default(0),
+    x: t.number().default(0),
+    y: t.number().default(0),
+    direction: t.string().default("down"),
+    moving: t.boolean().default(false),
+    status: t.string().default("free"),
+    areaId: t.string().default("open"),
+    isOwner: t.boolean().default(false),
+  },
+  "PlayerState",
+);
+export type PlayerState = SchemaType<typeof PlayerState>;
+
+export const OfficeState = schema(
+  {
+    players: t.map(PlayerState),
+  },
+  "OfficeState",
+);
+export type OfficeState = SchemaType<typeof OfficeState>;
