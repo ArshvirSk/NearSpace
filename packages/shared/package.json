@@ -12,7 +12,8 @@
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
     "build": "tsc -p tsconfig.json",
-    "assets": "node scripts/build-assets.mjs"
+    "assets": "node scripts/build-assets.mjs",
+    "assets:v2": "node scripts/build-assets-v2.mjs"
   },
   "dependencies": {
     "@colyseus/schema": "^5.0.53",

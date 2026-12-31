@@ -1,0 +1,957 @@
+// Builds cohesive v2 office art (32×32 = integer 2× scale of 16×16 pixel grid):
+//  - Base furniture/props extracted directly from Kenney's CC0 Roguelike Indoor pack (16×16, 1px margin)
+//  - Missing modern office tiles (monitors, laptops, whiteboards, glass walls, office doors, windows,
+//    coffee machine, reception sign, wood/slate/studio floors, soft shadows) drawn on the exact same
+//    16×16 grid using Kenney's palette & warm shading, then scaled 2× (nearest-neighbor).
+//  - 14 avatars (4 directions × 4 frames: idle, idle-breathe, walk-a, walk-b), 16×16 → 32×32.
+//
+// Run: node packages/shared/scripts/build-assets-v2.mjs
+
+import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { deflateSync, inflateSync } from "node:zlib";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const KENNEY_PATH = resolve(here, "../assets/kenney-indoor/roguelikeIndoor_transparent.png");
+const OUT_DIR = resolve(here, "../../../apps/web/public/assets");
+
+// ---------- Zero-dependency PNG decoder/encoder ----------
+function decodePng(buf) {
+  let off = 8;
+  let w = 0,
+    h = 0,
+    ct = 0;
+  const idat = [];
+  while (off < buf.length) {
+    const len = buf.readUInt32BE(off);
+    const type = buf.subarray(off + 4, off + 8).toString("ascii");
+    const data = buf.subarray(off + 8, off + 8 + len);
+    if (type === "IHDR") {
+      w = data.readUInt32BE(0);
+      h = data.readUInt32BE(4);
+      ct = data[9];
+    } else if (type === "IDAT") {
+      idat.push(data);
+    }
+    off += 12 + len;
+  }
+  const bpp = ct === 6 ? 4 : ct === 2 ? 3 : 0;
+  if (!bpp) throw new Error(`Unsupported PNG color type ${ct}`);
+  const raw = inflateSync(Buffer.concat(idat));
+  const stride = w * bpp;
+  const out = Buffer.alloc(w * h * 4);
+  const prev = Buffer.alloc(stride);
+  const cur = Buffer.alloc(stride);
+  const paeth = (a, b, c) => {
+    const p = a + b - c;
+    const pa = Math.abs(p - a),
+      pb = Math.abs(p - b),
+      pc = Math.abs(p - c);
+    return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+  };
+  let pos = 0;
+  for (let y = 0; y < h; y++) {
+    const f = raw[pos++];
+    for (let x = 0; x < stride; x++) {
+      const r = raw[pos++];
+      const a = x >= bpp ? cur[x - bpp] : 0;
+      const b = prev[x];
+      const c = x >= bpp ? prev[x - bpp] : 0;
+      if (f === 1) cur[x] = (r + a) & 255;
+      else if (f === 2) cur[x] = (r + b) & 255;
+      else if (f === 3) cur[x] = (r + ((a + b) >> 1)) & 255;
+      else if (f === 4) cur[x] = (r + paeth(a, b, c)) & 255;
+      else cur[x] = r;
+    }
+    for (let x = 0; x < w; x++) {
+      const di = (y * w + x) * 4;
+      const si = x * bpp;
+      out[di] = cur[si];
+      out[di + 1] = cur[si + 1];
+      out[di + 2] = cur[si + 2];
+      out[di + 3] = bpp === 4 ? cur[si + 3] : 255;
+    }
+    cur.copy(prev);
+  }
+  return { w, h, px: out };
+}
+
+const crcTable = new Uint32Array(256).map((_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+function crc32(buf) {
+  let c = 0xffffffff;
+  for (const b of buf) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+function chunk(type, data) {
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(data.length);
+  const td = Buffer.concat([Buffer.from(type), data]);
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(td));
+  return Buffer.concat([len, td, crc]);
+}
+function encodePng(w, h, px) {
+  const raw = Buffer.alloc((w * 4 + 1) * h);
+  for (let y = 0; y < h; y++) {
+    raw[y * (w * 4 + 1)] = 0;
+    px.copy(raw, y * (w * 4 + 1) + 1, y * w * 4, (y + 1) * w * 4);
+  }
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 6;
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk("IHDR", ihdr),
+    chunk("IDAT", deflateSync(raw)),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+// ---------- Pixel canvas (16×16 logical grid, alpha compositing, integer 2× output) ----------
+const hex = (s, a = 255) => [
+  parseInt(s.slice(1, 3), 16),
+  parseInt(s.slice(3, 5), 16),
+  parseInt(s.slice(5, 7), 16),
+  a,
+];
+
+class Sprite16 {
+  constructor() {
+    this.px = Buffer.alloc(16 * 16 * 4);
+  }
+  set(x, y, c) {
+    if (x < 0 || y < 0 || x >= 16 || y >= 16) return;
+    const i = (y * 16 + x) * 4;
+    const sa = c[3] ?? 255;
+    if (sa === 0) return;
+    if (sa === 255 || this.px[i + 3] === 0) {
+      this.px[i] = c[0];
+      this.px[i + 1] = c[1];
+      this.px[i + 2] = c[2];
+      this.px[i + 3] = sa;
+    } else {
+      const a = sa / 255;
+      const ia = 1 - a;
+      this.px[i] = Math.round(c[0] * a + this.px[i] * ia);
+      this.px[i + 1] = Math.round(c[1] * a + this.px[i + 1] * ia);
+      this.px[i + 2] = Math.round(c[2] * a + this.px[i + 2] * ia);
+      this.px[i + 3] = Math.min(255, Math.round(sa + this.px[i + 3] * ia));
+    }
+  }
+  rect(x, y, w, h, c) {
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) this.set(x + i, y + j, c);
+  }
+  hline(x, y, w, c) {
+    this.rect(x, y, w, 1, c);
+  }
+  vline(x, y, h, c) {
+    this.rect(x, y, 1, h, c);
+  }
+  overlay(other) {
+    for (let y = 0; y < 16; y++) {
+      for (let x = 0; x < 16; x++) {
+        const i = (y * 16 + x) * 4;
+        if (other.px[i + 3] > 0) {
+          this.set(x, y, [other.px[i], other.px[i + 1], other.px[i + 2], other.px[i + 3]]);
+        }
+      }
+    }
+  }
+  blitInto(dst, dstW, tileX, tileY, scale = 2) {
+    const ox = tileX * 16 * scale;
+    const oy = tileY * 16 * scale;
+    for (let y = 0; y < 16; y++) {
+      for (let x = 0; x < 16; x++) {
+        const si = (y * 16 + x) * 4;
+        const a = this.px[si + 3];
+        if (a === 0) continue;
+        for (let dy = 0; dy < scale; dy++) {
+          for (let dx = 0; dx < scale; dx++) {
+            const di = ((oy + y * scale + dy) * dstW + (ox + x * scale + dx)) * 4;
+            dst[di] = this.px[si];
+            dst[di + 1] = this.px[si + 1];
+            dst[di + 2] = this.px[si + 2];
+            dst[di + 3] = a;
+          }
+        }
+      }
+    }
+  }
+}
+
+const kenney = decodePng(readFileSync(KENNEY_PATH));
+function kenneyTile(col, row) {
+  const sp = new Sprite16();
+  for (let y = 0; y < 16; y++) {
+    for (let x = 0; x < 16; x++) {
+      const sx = col * 17 + x;
+      const sy = row * 17 + y;
+      if (sx >= kenney.w || sy >= kenney.h) continue;
+      const si = (sy * kenney.w + sx) * 4;
+      if (kenney.px[si + 3] > 0) {
+        sp.set(x, y, [kenney.px[si], kenney.px[si + 1], kenney.px[si + 2], kenney.px[si + 3]]);
+      }
+    }
+  }
+  return sp;
+}
+
+// Kenney-matched palette
+const P = {
+  woodLight: hex("#d2b28f"),
+  woodMid: hex("#c8a480"),
+  woodShade: hex("#b98b5e"),
+  woodDark: hex("#8f673f"),
+  wallTop: hex("#7c7260"),
+  wallFace: hex("#ece2cd"),
+  wallMid: hex("#dfd4bb"),
+  wallTrim: hex("#b4a78c"),
+  wallShadow: hex("#8f836c"),
+  glassFrame: hex("#6e7a85"),
+  glassFrameHi: hex("#8f9daa"),
+  glassTint: hex("#b8e0ee", 130),
+  glassShine: hex("#e9f8ff", 170),
+  glassEdge: hex("#77b5cc", 190),
+  dark: hex("#494949"),
+  charcoal: hex("#5c5c5c"),
+  gray: hex("#757575"),
+  silver: hex("#999999"),
+  metalLight: hex("#c2c2c2"),
+  white: hex("#f7f4ec"),
+  screenBg: hex("#2f3c4c"),
+  screenBlue: hex("#6aaee8"),
+  screenHi: hex("#9fd3f7"),
+  screenGreen: hex("#4ba86d"),
+  rust: hex("#c66527"),
+  rustDark: hex("#a35422"),
+  sage: hex("#4ba86d"),
+  sageDark: hex("#409c62"),
+  amber: hex("#e4b357"),
+  cream: hex("#fff4c9"),
+  coffee: hex("#6b4428"),
+  shadow: hex("#3a2d1f", 58),
+  shadowSoft: hex("#3a2d1f", 34),
+};
+
+// ---------- Floor generators (3 themes) ----------
+function floorPlanks(base, alt, seam, knot) {
+  const s = new Sprite16();
+  s.rect(0, 0, 16, 16, hex(base));
+  for (let y = 0; y < 16; y += 4) {
+    if ((y / 4) % 2 === 1) s.rect(0, y, 16, 4, hex(alt));
+    s.hline(0, y + 3, 16, hex(seam));
+  }
+  // Staggered plank joints
+  s.vline(7, 0, 3, hex(seam));
+  s.vline(13, 4, 3, hex(seam));
+  s.vline(4, 8, 3, hex(seam));
+  s.vline(10, 12, 3, hex(seam));
+  // Subtle wood grain dots
+  s.set(3, 1, hex(knot));
+  s.set(9, 5, hex(knot));
+  s.set(12, 9, hex(knot));
+  s.set(2, 13, hex(knot));
+  return s;
+}
+
+function floorStone(base, alt, grout, speck) {
+  const s = new Sprite16();
+  s.rect(0, 0, 16, 16, hex(base));
+  s.rect(0, 0, 8, 8, hex(alt));
+  s.rect(8, 8, 8, 8, hex(alt));
+  s.hline(0, 7, 16, hex(grout));
+  s.hline(0, 15, 16, hex(grout));
+  s.vline(7, 0, 16, hex(grout));
+  s.vline(15, 0, 16, hex(grout));
+  s.set(2, 2, hex(speck));
+  s.set(11, 4, hex(speck));
+  s.set(5, 11, hex(speck));
+  s.set(13, 13, hex(speck));
+  return s;
+}
+
+// ---------- Custom modern-office tiles matching Kenney's 16×16 grid & shading ----------
+function monitorOverlay() {
+  const s = new Sprite16();
+  // Stand + shadow
+  s.rect(6, 7, 4, 2, P.shadow);
+  s.rect(6, 5, 4, 2, P.charcoal);
+  // Screen bezel
+  s.rect(3, 0, 10, 6, P.dark);
+  s.rect(4, 1, 8, 4, P.screenBg);
+  s.hline(4, 1, 5, P.screenBlue);
+  s.hline(4, 2, 7, P.screenBlue);
+  s.hline(4, 3, 4, P.screenGreen);
+  s.set(10, 1, P.screenHi);
+  // Keyboard + mouse
+  s.rect(4, 9, 6, 2, P.metalLight);
+  s.hline(4, 10, 6, P.gray);
+  s.set(12, 9, P.white);
+  s.set(12, 10, P.silver);
+  return s;
+}
+
+function laptopAndMugOverlay() {
+  const s = new Sprite16();
+  s.rect(3, 3, 8, 5, P.charcoal);
+  s.rect(4, 4, 6, 3, P.screenBlue);
+  s.set(5, 4, P.screenHi);
+  s.rect(2, 8, 10, 2, P.metalLight);
+  s.hline(2, 9, 10, P.gray);
+  // Warm ceramic coffee mug
+  s.rect(12, 5, 2, 3, P.white);
+  s.hline(12, 5, 2, P.coffee);
+  s.set(14, 6, P.white);
+  return s;
+}
+
+function notebookAndLampOverlay() {
+  const s = new Sprite16();
+  // Open notebook
+  s.rect(4, 6, 7, 5, P.rust);
+  s.rect(5, 7, 2, 3, P.white);
+  s.rect(8, 7, 2, 3, P.white);
+  // Desk lamp
+  s.rect(12, 2, 2, 2, P.amber);
+  s.hline(12, 1, 2, P.cream);
+  s.vline(13, 4, 3, P.charcoal);
+  s.hline(12, 7, 3, P.charcoal);
+  // Sticky note
+  s.rect(2, 4, 2, 2, P.cream);
+  return s;
+}
+
+function makeDeskWith(kenneyCol, kenneyRow, overlay) {
+  const base = kenneyTile(kenneyCol, kenneyRow);
+  base.overlay(overlay);
+  return base;
+}
+
+function wallSolid(top = "#6e6556", face = "#ece2cd", trim = "#b4a78c") {
+  const s = new Sprite16();
+  s.rect(0, 0, 16, 4, hex(top));
+  s.hline(0, 3, 16, hex("#595144"));
+  s.rect(0, 4, 16, 9, hex(face));
+  s.hline(0, 4, 16, hex("#f6efe0"));
+  s.rect(0, 13, 16, 2, hex(trim));
+  s.hline(0, 15, 16, P.woodDark);
+  return s;
+}
+
+function wallCap(col = "#6e6556", rim = "#8a7f6d") {
+  const s = new Sprite16();
+  s.rect(0, 0, 16, 16, hex(col));
+  s.hline(0, 0, 16, hex(rim));
+  s.hline(0, 15, 16, hex("#524a3e"));
+  return s;
+}
+
+function windowWall() {
+  const s = wallSolid();
+  // Mullioned daylight window overlooking warm sky
+  s.rect(2, 5, 12, 7, P.woodDark);
+  s.rect(3, 6, 10, 5, hex("#9fd4ee"));
+  s.rect(3, 6, 10, 2, hex("#c8eaf9"));
+  s.hline(4, 7, 3, P.white);
+  s.vline(8, 6, 5, P.woodDark);
+  s.hline(3, 11, 10, P.woodLight);
+  return s;
+}
+
+function whiteboardWall(left) {
+  const s = wallSolid();
+  if (left) {
+    s.rect(1, 5, 15, 7, P.silver);
+    s.rect(2, 6, 14, 5, P.white);
+    s.hline(4, 7, 6, P.screenBlue);
+    s.hline(4, 9, 8, P.rust);
+    s.rect(12, 7, 3, 3, P.sage);
+    s.hline(2, 11, 14, P.metalLight);
+  } else {
+    s.rect(0, 5, 15, 7, P.silver);
+    s.rect(0, 6, 14, 5, P.white);
+    s.rect(2, 7, 4, 2, P.amber);
+    s.hline(7, 7, 5, P.screenBlue);
+    s.hline(2, 10, 9, P.charcoal);
+    s.rect(10, 11, 3, 1, P.rust);
+    s.hline(0, 11, 14, P.metalLight);
+  }
+  return s;
+}
+
+function glassWallH() {
+  const s = new Sprite16();
+  // Thin top metal rail + translucent blue glass + bottom sill
+  s.rect(0, 0, 16, 2, P.glassFrame);
+  s.hline(0, 0, 16, P.glassFrameHi);
+  s.rect(0, 2, 16, 11, P.glassTint);
+  // Diagonal soft glint
+  for (let i = 0; i < 6; i++) {
+    s.set(3 + i, 3 + i, P.glassShine);
+    s.set(4 + i, 3 + i, P.glassShine);
+  }
+  s.vline(0, 2, 11, P.glassEdge);
+  s.vline(15, 2, 11, P.glassEdge);
+  s.rect(0, 13, 16, 3, P.glassFrame);
+  s.hline(0, 13, 16, P.glassFrameHi);
+  return s;
+}
+
+function glassWallV() {
+  const s = new Sprite16();
+  s.rect(6, 0, 4, 16, P.glassTint);
+  s.vline(5, 0, 16, P.glassFrame);
+  s.vline(10, 0, 16, P.glassFrame);
+  s.vline(7, 0, 16, P.glassShine);
+  s.hline(5, 0, 6, P.glassFrameHi);
+  return s;
+}
+
+function doorTile(open, isLeft) {
+  const s = new Sprite16();
+  // Doorway frame
+  s.rect(0, 0, 16, 2, P.glassFrame);
+  s.hline(0, 14, 16, hex("#8f673f", 140));
+  if (open) {
+    // Sliding glass door tucked cleanly to the side
+    if (isLeft) {
+      s.rect(0, 2, 3, 12, P.glassTint);
+      s.vline(0, 2, 12, P.glassFrame);
+      s.vline(3, 2, 12, P.glassFrame);
+      s.set(2, 8, P.cream);
+    } else {
+      s.rect(13, 2, 3, 12, P.glassTint);
+      s.vline(12, 2, 12, P.glassFrame);
+      s.vline(15, 2, 12, P.glassFrame);
+      s.set(13, 8, P.cream);
+    }
+  } else {
+    // Closed double-leaf glass door
+    s.rect(0, 2, 16, 12, P.glassTint);
+    s.rect(0, 2, 16, 1, P.glassFrameHi);
+    s.rect(0, 13, 16, 1, P.glassFrame);
+    if (isLeft) {
+      s.vline(0, 2, 12, P.glassFrame);
+      s.vline(15, 2, 12, P.glassFrameHi);
+      s.rect(13, 7, 1, 3, P.amber);
+    } else {
+      s.vline(0, 2, 12, P.glassFrameHi);
+      s.vline(15, 2, 12, P.glassFrame);
+      s.rect(2, 7, 1, 3, P.amber);
+    }
+    for (let i = 0; i < 4; i++) s.set(5 + i, 4 + i, P.glassShine);
+  }
+  return s;
+}
+
+function lowDividerH(accentHex) {
+  const s = new Sprite16();
+  const ac = hex(accentHex);
+  s.rect(0, 11, 16, 3, P.shadowSoft);
+  s.rect(0, 6, 16, 6, P.woodDark);
+  s.rect(0, 7, 16, 4, P.woodMid);
+  s.hline(0, 7, 16, P.woodLight);
+  s.hline(0, 6, 16, ac);
+  return s;
+}
+
+function coffeeMachineOnCounter() {
+  const s = kenneyTile(3, 12);
+  // Espresso machine body
+  s.rect(4, 1, 8, 7, P.charcoal);
+  s.rect(5, 2, 6, 2, P.metalLight);
+  s.set(6, 2, P.sage);
+  s.set(9, 2, P.rust);
+  s.rect(6, 5, 4, 2, P.dark);
+  s.rect(7, 6, 2, 2, P.white); // mug
+  s.hline(7, 6, 2, P.coffee);
+  return s;
+}
+
+function sofaH(mainHex, hiHex, darkHex, part) {
+  const s = new Sprite16();
+  const main = hex(mainHex);
+  const hi = hex(hiHex);
+  const dk = hex(darkHex);
+  const outline = P.woodDark;
+  // Soft floor shadow
+  s.rect(0, 12, 16, 3, P.shadow);
+  // Backrest
+  s.rect(0, 2, 16, 5, outline);
+  s.rect(0, 3, 16, 3, dk);
+  s.hline(0, 3, 16, main);
+  // Seat cushions
+  s.rect(0, 6, 16, 7, outline);
+  s.rect(0, 7, 16, 5, main);
+  s.hline(0, 7, 16, hi);
+  // Cushion seams
+  if (part === "m") {
+    s.vline(0, 7, 5, dk);
+    s.vline(15, 7, 5, dk);
+    s.vline(0, 3, 3, outline);
+  }
+  // Armrests on L / R
+  if (part === "l") {
+    s.rect(0, 2, 3, 11, outline);
+    s.rect(1, 3, 1, 9, dk);
+    s.vline(1, 3, 8, hi);
+  } else if (part === "r") {
+    s.rect(13, 2, 3, 11, outline);
+    s.rect(14, 3, 1, 9, dk);
+    s.vline(14, 3, 8, hi);
+  }
+  // Short wood feet
+  if (part === "l") s.rect(1, 13, 2, 2, outline);
+  if (part === "r") s.rect(13, 13, 2, 2, outline);
+  return s;
+}
+
+function meetingTableTile(row, col) {
+  const s = new Sprite16();
+  const isTop = row === 0;
+  const isBottom = row === 1;
+  const isLeft = col === 0;
+  const isRight = col === 2;
+
+  // Soft shadow underneath bottom edge
+  if (isBottom) {
+    s.rect(isLeft ? 1 : 0, 13, isLeft || isRight ? 15 : 16, 3, P.shadow);
+  }
+
+  // Table legs peeking out under bottom corners
+  if (isBottom && isLeft) s.rect(2, 12, 2, 3, P.woodDark);
+  if (isBottom && isRight) s.rect(12, 12, 2, 3, P.woodDark);
+
+  const x0 = isLeft ? 1 : 0;
+  const w = isLeft || isRight ? 15 : 16;
+  const y0 = isTop ? 2 : 0;
+  const h = isTop ? 14 : 13;
+
+  // Solid outer oak frame
+  s.rect(x0, y0, w, h, P.woodDark);
+  // Inner tabletop surface
+  const ix0 = isLeft ? 2 : 0;
+  const iw = isLeft && isRight ? 12 : isLeft || isRight ? 14 : 16;
+  const iy0 = isTop ? 3 : 0;
+  const ih = isTop ? 13 : 11;
+  s.rect(ix0, iy0, iw, ih, P.woodLight);
+
+  // Subtle horizontal oak plank lines + soft highlight on north rim
+  if (isTop) {
+    s.hline(ix0, 3, iw, P.cream);
+    s.hline(ix0, 8, iw, P.woodMid);
+    s.hline(ix0, 13, iw, P.woodMid);
+  } else {
+    s.hline(ix0, 2, iw, P.woodMid);
+    s.hline(ix0, 7, iw, P.woodMid);
+    // Front thick wood apron
+    s.rect(x0, 11, w, 2, P.woodMid);
+    s.hline(x0, 12, w, P.woodDark);
+  }
+
+  // Continuous subtle centerpiece conference strip / speaker puck + laptop
+  if (isTop && col === 0) {
+    s.rect(7, 13, 9, 3, hex("#e8e4dc"));
+    s.hline(7, 13, 9, P.white);
+    // Small open laptop on top-left seat
+    s.rect(4, 5, 6, 4, P.charcoal);
+    s.rect(5, 6, 4, 2, P.screenBlue);
+  } else if (isTop && col === 1) {
+    s.rect(0, 13, 16, 3, hex("#e8e4dc"));
+    s.hline(0, 13, 16, P.white);
+    // Conference mic puck in center seam
+    s.rect(6, 14, 4, 2, P.dark);
+    s.set(7, 14, P.screenGreen);
+  } else if (isTop && col === 2) {
+    s.rect(0, 13, 9, 3, hex("#e8e4dc"));
+    s.hline(0, 13, 9, P.white);
+    // Notepad & coffee cup
+    s.rect(6, 5, 5, 4, P.white);
+    s.hline(7, 6, 3, P.screenBlue);
+    s.rect(3, 6, 2, 2, P.rust);
+  } else if (isBottom && col === 0) {
+    s.rect(7, 0, 9, 2, hex("#e8e4dc"));
+    s.hline(7, 1, 9, P.silver);
+  } else if (isBottom && col === 1) {
+    s.rect(0, 0, 16, 2, hex("#e8e4dc"));
+    s.hline(0, 1, 16, P.silver);
+    s.rect(6, 0, 4, 2, P.dark);
+    s.set(8, 0, P.screenGreen);
+    // Open notebook near bottom-center seat
+    s.rect(3, 4, 5, 4, P.amber);
+    s.rect(4, 5, 3, 2, P.white);
+  } else if (isBottom && col === 2) {
+    s.rect(0, 0, 9, 2, hex("#e8e4dc"));
+    s.hline(0, 1, 9, P.silver);
+  }
+
+  return s;
+}
+
+function flatRug(baseHex, borderHex, patternHex, corner) {
+  const s = new Sprite16();
+  const base = hex(baseHex);
+  const border = hex(borderHex);
+  const pat = hex(patternHex);
+  const fringe = P.wallFace;
+  s.rect(0, 0, 16, 16, base);
+  if (corner.includes("t")) s.hline(0, 0, 16, border);
+  if (corner.includes("b")) s.hline(0, 15, 16, border);
+  if (corner.includes("l")) {
+    s.vline(0, 0, 16, fringe);
+    s.vline(1, 0, 16, border);
+  }
+  if (corner.includes("r")) {
+    s.vline(15, 0, 16, fringe);
+    s.vline(14, 0, 16, border);
+  }
+  // Inner subtle diamond motif
+  s.rect(4, 4, 2, 2, pat);
+  s.rect(10, 4, 2, 2, pat);
+  s.rect(4, 10, 2, 2, pat);
+  s.rect(10, 10, 2, 2, pat);
+  s.rect(7, 7, 2, 2, pat);
+  return s;
+}
+
+function floorLamp() {
+  const s = new Sprite16();
+  // Soft shadow + round weighted base
+  s.rect(4, 13, 8, 2, P.shadow);
+  s.rect(5, 13, 6, 1, P.charcoal);
+  s.vline(8, 6, 7, P.charcoal);
+  // Warm linen shade + subtle glow
+  s.rect(4, 1, 8, 5, P.woodDark);
+  s.rect(5, 2, 6, 3, P.cream);
+  s.hline(5, 4, 6, P.amber);
+  s.rect(3, 4, 10, 3, hex("#ffe6af", 45));
+  return s;
+}
+
+function receptionDeskTile(part) {
+  const s = new Sprite16();
+  s.rect(0, 12, 16, 3, P.shadow);
+  // Tall front counter with warm oak top & brass accent strip
+  s.rect(0, 2, 16, 11, P.woodDark);
+  s.rect(0, 3, 16, 3, P.woodLight);
+  s.hline(0, 3, 16, P.cream);
+  s.rect(0, 6, 16, 6, P.woodMid);
+  s.hline(0, 8, 16, P.amber);
+  if (part === "m") {
+    // Desk bell + guest sign-in pad
+    s.rect(5, 4, 3, 1, P.amber);
+    s.rect(10, 3, 4, 2, P.white);
+  }
+  return s;
+}
+
+function bookshelfTile() {
+  const s = new Sprite16();
+  // Tall wooden bookcase with colorful spines (Kenney warm palette)
+  s.rect(1, 0, 14, 15, P.woodDark);
+  s.rect(2, 1, 12, 13, hex("#6a4a2b"));
+  // Shelves
+  for (const sy of [5, 9, 13]) s.hline(2, sy, 12, P.woodMid);
+  // Book spines row 1
+  const books1 = [
+    [2, 2, 2, 3, "#c66527"],
+    [4, 2, 1, 3, "#e4b357"],
+    [6, 2, 2, 3, "#4ba86d"],
+    [8, 2, 2, 3, "#2f6fed"],
+    [11, 2, 2, 3, "#b56576"],
+  ];
+  // Book spines row 2
+  const books2 = [
+    [2, 6, 2, 3, "#5e7488"],
+    [5, 6, 2, 3, "#c66527"],
+    [7, 6, 1, 3, "#ece2cd"],
+    [9, 6, 2, 3, "#4ba86d"],
+    [11, 6, 2, 3, "#e4b357"],
+  ];
+  // Decorative plant + storage box row 3
+  s.rect(3, 10, 5, 3, P.wallFace);
+  s.rect(10, 11, 3, 2, P.rust);
+  s.rect(10, 9, 3, 2, P.sage);
+  for (const [x, y, w, h, c] of [...books1, ...books2]) s.rect(x, y, w, h, hex(c));
+  return s;
+}
+
+function welcomeMat() {
+  const s = new Sprite16();
+  s.rect(0, 2, 16, 12, hex("#5b616a"));
+  s.rect(1, 3, 14, 10, hex("#6a717c"));
+  for (let y = 4; y < 12; y += 2) s.hline(2, y, 12, hex("#5f6670"));
+  s.hline(2, 3, 12, hex("#7d8591"));
+  return s;
+}
+
+function softShadowBottom() {
+  const s = new Sprite16();
+  s.rect(0, 0, 16, 3, hex("#3a2d1f", 48));
+  s.rect(0, 3, 16, 2, hex("#3a2d1f", 24));
+  return s;
+}
+
+// ---------- Build Tileset (ordered atlas: 32×32 tiles, 16 columns) ----------
+const TILES = {
+  // Row 0: Floors (3 themes × 2 variations) + divider + mat + shadow
+  FLOOR_WARM_A: floorPlanks("#c8a480", "#be9872", "#a87e55", "#d2b28f"),
+  FLOOR_WARM_B: floorPlanks("#c5a07b", "#bb956f", "#a57b52", "#cfa985"),
+  FLOOR_SLATE_A: floorStone("#b9bfc4", "#aeb5bb", "#98a0a8", "#cfd4d8"),
+  FLOOR_SLATE_B: floorStone("#b4bac0", "#a9b0b6", "#949ca4", "#c8cdd2"),
+  FLOOR_STUDIO_A: floorStone("#e2dfd8", "#dad6ce", "#c6c1b7", "#eceae4"),
+  FLOOR_STUDIO_B: floorStone("#dfdCD5", "#d7d3cb", "#c2bdb3", "#e8e5df"),
+  FLOOR_CAFE: floorStone("#d9ccb8", "#cbbca4", "#b5a48b", "#e6dac6"),
+  FLOOR_MEETING_WARM: floorStone("#d7dfea", "#cdd7e4", "#b5c2d4", "#e4eaf2"),
+  DIVIDER_BLUE: lowDividerH("#2f6fed"),
+  DIVIDER_SAGE: lowDividerH("#4ba86d"),
+  WELCOME_MAT: welcomeMat(),
+  SHADOW_WALL: softShadowBottom(),
+  WALL_SOLID: wallSolid(),
+  WALL_CAP: wallCap(),
+  WALL_WINDOW: windowWall(),
+  WALL_WHITEBOARD_L: whiteboardWall(true),
+
+  // Row 1: Whiteboard R, Glass walls, Doors, Wall Art, Shelves, Plants
+  WALL_WHITEBOARD_R: whiteboardWall(false),
+  GLASS_H: glassWallH(),
+  GLASS_V: glassWallV(),
+  DOOR_CLOSED_L: doorTile(false, true),
+  DOOR_CLOSED_R: doorTile(false, false),
+  DOOR_OPEN_L: doorTile(true, true),
+  DOOR_OPEN_R: doorTile(true, false),
+  WALL_ART_A: (() => {
+    const s = wallSolid();
+    s.overlay(kenneyTile(16, 12));
+    return s;
+  })(),
+  WALL_ART_B: (() => {
+    const s = wallSolid();
+    s.overlay(kenneyTile(17, 12));
+    return s;
+  })(),
+  WALL_MAP_L: (() => {
+    const s = wallSolid();
+    s.overlay(kenneyTile(20, 12));
+    return s;
+  })(),
+  WALL_MAP_R: (() => {
+    const s = wallSolid();
+    s.overlay(kenneyTile(21, 12));
+    return s;
+  })(),
+  SHELF_L: bookshelfTile(),
+  SHELF_M: kenneyTile(20, 17),
+  SHELF_R: kenneyTile(21, 17),
+  PLANT_A: kenneyTile(16, 0),
+  PLANT_B: kenneyTile(17, 0),
+
+  // Row 2: Desks (Kenney base + custom office tech) + Reception + Office chairs
+  DESK_L_MON: makeDeskWith(0, 0, monitorOverlay()),
+  DESK_M_LAPTOP: makeDeskWith(1, 0, laptopAndMugOverlay()),
+  DESK_R_NOTE: makeDeskWith(2, 0, notebookAndLampOverlay()),
+  DESK_PLAIN_L: receptionDeskTile("l"),
+  DESK_PLAIN_M: receptionDeskTile("m"),
+  DESK_PLAIN_R: receptionDeskTile("r"),
+  DESK_FRONT_L: kenneyTile(0, 1),
+  DESK_FRONT_M: kenneyTile(1, 1),
+  DESK_FRONT_R: kenneyTile(2, 1),
+  CHAIR_MOD_D: kenneyTile(0, 8),
+  CHAIR_MOD_U: kenneyTile(1, 8),
+  CHAIR_MOD_R: kenneyTile(2, 8),
+  CHAIR_MOD_L: kenneyTile(3, 8),
+  CHAIR_WOOD_D: kenneyTile(0, 3),
+  CHAIR_WOOD_U: kenneyTile(1, 3),
+  CHAIR_WOOD_R: kenneyTile(2, 3),
+  // Row 3: Meeting table (seamless continuous 3×2 conference table in Kenney oak palette)
+  MEET_TL: meetingTableTile(0, 0),
+  MEET_TM: meetingTableTile(0, 1),
+  MEET_TR: meetingTableTile(0, 2),
+  MEET_BL: meetingTableTile(1, 0),
+  MEET_BM: meetingTableTile(1, 1),
+  MEET_BR: meetingTableTile(1, 2),
+  ROUND_TABLE: kenneyTile(7, 0),
+  SOFA_RUST_L: sofaH("#c66527", "#dc8145", "#9f4d1a", "l"),
+  SOFA_RUST_M: sofaH("#c66527", "#dc8145", "#9f4d1a", "m"),
+  SOFA_RUST_R: sofaH("#c66527", "#dc8145", "#9f4d1a", "r"),
+  SOFA_GREEN_L: sofaH("#4ba86d", "#6ec28b", "#378553", "l"),
+  SOFA_GREEN_M: sofaH("#4ba86d", "#6ec28b", "#378553", "m"),
+  SOFA_GREEN_R: sofaH("#4ba86d", "#6ec28b", "#378553", "r"),
+  COUNTER_L: kenneyTile(0, 12),
+  COUNTER_M: kenneyTile(1, 12),
+  COUNTER_COFFEE: coffeeMachineOnCounter(),
+
+  // Row 4: Counter sink, bottles, rugs (flat woven Kenney-palette rugs) & floor lamp
+  COUNTER_SINK: kenneyTile(8, 12),
+  COUNTER_PLATES: kenneyTile(7, 12),
+  COUNTER_BOTTLES: kenneyTile(5, 12),
+  COUNTER_FRONT_L: kenneyTile(0, 13),
+  COUNTER_FRONT_M: kenneyTile(1, 13),
+  COUNTER_FRONT_R: kenneyTile(2, 13),
+  RUG_RUST_L: flatRug("#c97a4b", "#8f4e2a", "#df9e72", "tl"),
+  RUG_RUST_M: flatRug("#c97a4b", "#8f4e2a", "#df9e72", "t"),
+  RUG_RUST_R: flatRug("#c97a4b", "#8f4e2a", "#df9e72", "tr"),
+  RUG_RUST_BL: flatRug("#c97a4b", "#8f4e2a", "#df9e72", "bl"),
+  RUG_RUST_BM: flatRug("#c97a4b", "#8f4e2a", "#df9e72", "b"),
+  RUG_RUST_BR: flatRug("#c97a4b", "#8f4e2a", "#df9e72", "br"),
+  RUG_GREEN_L: flatRug("#5f9e7e", "#3b6e55", "#86bfa1", "tl"),
+  RUG_GREEN_M: flatRug("#5f9e7e", "#3b6e55", "#86bfa1", "t"),
+  RUG_GREEN_R: flatRug("#5f9e7e", "#3b6e55", "#86bfa1", "tr"),
+  RUG_GREEN_BL: flatRug("#5f9e7e", "#3b6e55", "#86bfa1", "bl"),
+  RUG_GREEN_BM: flatRug("#5f9e7e", "#3b6e55", "#86bfa1", "b"),
+  RUG_GREEN_BR: flatRug("#5f9e7e", "#3b6e55", "#86bfa1", "br"),
+  LAMP_STAND: floorLamp(),
+};
+
+const tileNames = Object.keys(TILES);
+const ATLAS_COLS = 16;
+const ATLAS_ROWS = Math.ceil(tileNames.length / ATLAS_COLS);
+const TILE_PX = 32; // integer 2× scale of 16×16
+const atlasBuf = Buffer.alloc(ATLAS_COLS * TILE_PX * ATLAS_ROWS * TILE_PX * 4);
+const tileIndex = {};
+tileNames.forEach((name, idx) => {
+  const tx = idx % ATLAS_COLS;
+  const ty = Math.floor(idx / ATLAS_COLS);
+  TILES[name].blitInto(atlasBuf, ATLAS_COLS * TILE_PX, tx, ty, 2);
+  tileIndex[name] = idx;
+});
+
+// ---------- 14 Avatars (16×16 → integer 2× = 32×32, 4 dirs × 4 frames: idle, breathe, walkA, walkB) ----------
+const AVATARS = [
+  { shirt: "#c66527", pants: "#494949", hair: "#3b2618", skin: "#f0c8a0" },
+  { shirt: "#2f6fed", pants: "#3f4654", hair: "#5a3418", skin: "#dfa578" },
+  { shirt: "#4ba86d", pants: "#414852", hair: "#1e1c1a", skin: "#b37349" },
+  { shirt: "#d99b29", pants: "#494949", hair: "#a8742a", skin: "#f5d7bc" },
+  { shirt: "#7b5cc4", pants: "#363b47", hair: "#2b1d16", skin: "#8d5a3b" },
+  { shirt: "#d15b84", pants: "#45414f", hair: "#4a2545", skin: "#f0c8a0" },
+  { shirt: "#2a9d8f", pants: "#3d4652", hair: "#7e7e7e", skin: "#dfa578" },
+  { shirt: "#5e7488", pants: "#393e46", hair: "#3a2412", skin: "#c98f65" },
+  { shirt: "#e07a5f", pants: "#3d405b", hair: "#1f1b18", skin: "#f4d2b4" },
+  { shirt: "#3d405b", pants: "#525252", hair: "#c29248", skin: "#e6b68c" },
+  { shirt: "#52796f", pants: "#354f52", hair: "#2c1b12", skin: "#9e6340" },
+  { shirt: "#b56576", pants: "#3a3442", hair: "#6d3b22", skin: "#f0c8a0" },
+  { shirt: "#3a86ff", pants: "#333945", hair: "#222222", skin: "#d89f72" },
+  { shirt: "#8ac926", pants: "#404642", hair: "#5c3c24", skin: "#865233" },
+];
+const DIRS = ["down", "left", "right", "up"];
+const FRAMES = 4; // 0: idle, 1: idle-breathe, 2: walkA, 3: walkB
+
+function drawAvatar(a, dir, frame) {
+  const s = new Sprite16();
+  const shirt = hex(a.shirt);
+  const shirtHi = [
+    Math.min(255, shirt[0] + 24),
+    Math.min(255, shirt[1] + 24),
+    Math.min(255, shirt[2] + 24),
+    255,
+  ];
+  const pants = hex(a.pants);
+  const hair = hex(a.hair);
+  const skin = hex(a.skin);
+  const outline = hex("#36291f");
+  const eye = hex("#261c16");
+
+  // Ground contact shadow
+  s.rect(4, 14, 8, 2, hex("#3a2d1f", 70));
+
+  const breathe = frame === 1 ? 1 : 0;
+  const stepL = frame === 2 ? -1 : 0;
+  const stepR = frame === 3 ? -1 : 0;
+
+  // Legs
+  s.rect(5, 12 + stepL, 2, 3, pants);
+  s.rect(9, 12 + stepR, 2, 3, pants);
+  s.hline(5, 14 + stepL, 2, outline);
+  s.hline(9, 14 + stepR, 2, outline);
+
+  // Torso (warm pixel outline matching Kenney characters)
+  const ty = 7 + breathe;
+  s.rect(4, ty, 8, 5, outline);
+  s.rect(5, ty + 1, 6, 4, shirt);
+  s.hline(5, ty + 1, 6, shirtHi);
+  // Arms swing slightly on walk frames
+  const armL = frame === 2 ? 1 : frame === 3 ? -1 : 0;
+  const armR = -armL;
+  if (dir === "left") {
+    s.rect(7, ty + 1 + armL, 2, 4, shirt);
+    s.set(7, ty + 4 + armL, skin);
+  } else if (dir === "right") {
+    s.rect(7, ty + 1 + armR, 2, 4, shirt);
+    s.set(8, ty + 4 + armR, skin);
+  } else {
+    s.rect(3, ty + 1 + armL, 1, 3, shirt);
+    s.set(3, ty + 4 + armL, skin);
+    s.rect(12, ty + 1 + armR, 1, 3, shirt);
+    s.set(12, ty + 4 + armR, skin);
+  }
+
+  // Head
+  const hy = 2 + breathe;
+  s.rect(4, hy, 8, 6, outline);
+  s.rect(5, hy + 1, 6, 4, skin);
+
+  // Hair
+  if (dir === "up") {
+    s.rect(4, hy, 8, 5, hair);
+  } else {
+    s.rect(4, hy, 8, 2, hair);
+    if (dir === "down") {
+      s.set(4, hy + 2, hair);
+      s.set(11, hy + 2, hair);
+      s.set(6, hy + 3, eye);
+      s.set(9, hy + 3, eye);
+    } else if (dir === "left") {
+      s.rect(9, hy + 1, 3, 3, hair);
+      s.set(5, hy + 3, eye);
+      s.set(7, hy + 3, eye);
+    } else if (dir === "right") {
+      s.rect(4, hy + 1, 3, 3, hair);
+      s.set(8, hy + 3, eye);
+      s.set(10, hy + 3, eye);
+    }
+  }
+  return s;
+}
+
+const avW = AVATARS.length * FRAMES * TILE_PX;
+const avH = DIRS.length * TILE_PX;
+const avBuf = Buffer.alloc(avW * avH * 4);
+AVATARS.forEach((a, ai) => {
+  DIRS.forEach((dir, di) => {
+    for (let f = 0; f < FRAMES; f++) {
+      drawAvatar(a, dir, f).blitInto(avBuf, avW, ai * FRAMES + f, di, 2);
+    }
+  });
+});
+
+mkdirSync(OUT_DIR, { recursive: true });
+writeFileSync(
+  resolve(OUT_DIR, "office-tiles-v2.png"),
+  encodePng(ATLAS_COLS * TILE_PX, ATLAS_ROWS * TILE_PX, atlasBuf),
+);
+writeFileSync(resolve(OUT_DIR, "avatars-v2.png"), encodePng(avW, avH, avBuf));
+writeFileSync(
+  resolve(here, "../src/art/tilesV2.json"),
+  JSON.stringify(
+    {
+      tileSize: TILE_PX,
+      cols: ATLAS_COLS,
+      rows: ATLAS_ROWS,
+      avatarCount: AVATARS.length,
+      avatarFrames: FRAMES,
+      index: tileIndex,
+    },
+    null,
+    2,
+  ) + "\n",
+);
+console.log(
+  `Built ${tileNames.length} v2 tiles (${ATLAS_COLS}x${ATLAS_ROWS}) and ${AVATARS.length} avatars (${FRAMES} frames × 4 dirs)`,
+);
