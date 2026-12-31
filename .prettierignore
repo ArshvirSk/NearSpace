@@ -8,4 +8,5 @@ pnpm-lock.yaml
 docs
 next-env.d.ts
 packages/shared/src/map/office.json
+packages/shared/src/map/office-v2.json
 apps/web/public/assets
