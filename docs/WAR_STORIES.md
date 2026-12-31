@@ -111,3 +111,17 @@ Format: **Bug** → **Cause** → **Fix**.
 - **Bug:** walking between areas (e.g. open floor ↔ Meeting room A or Focus Zone) popped up a Next.js DevTools red console error: `DataChannel error on lossy: User-Initiated Abort, reason=`.
   **Cause:** server-side `removeParticipant` + client `room.disconnect()` tears down Chromium's SCTP data channels mid-flight, and `livekit-client`'s `RTCEngine` logs that benign teardown via `console.error` even though Nearspace sets `canPublishData: false`.
   **Fix:** wrapped `getLogger(LoggerNames.Engine).methodFactory` once in `MediaController.ts` to filter only benign `DataChannel error` / `User-Initiated Abort` teardown logs while keeping all real LiveKit engine errors intact.
+
+## v3 Phase 1
+
+- **Bug:** typing in Chat or People Search inside the office dropped `W`, `A`, `S`, `D`, and `Space` characters (e.g. `"Hello from QA audit"` became `"Hellofrome2e!"`).
+  **Cause:** Phaser's `kb.disableGlobalCapture()` alone does not stop `kb.createCursorKeys()` or `kb.addKeys("W,A,S,D")` from registering `preventDefault()` captures on those keycodes. Existing Playwright tests used `.fill()` which bypassed `keydown` events.
+  **Fix:** passed `enableCapture = false` to `kb.addKeys("W,A,S,D", false)`, explicitly called `kb.removeCapture([W, A, S, D, UP, DOWN, LEFT, RIGHT, SPACE])` in `OfficeScene.ts`, and upgraded E2E tests to use `pressSequentially(...)` so real keyboard capture regressions are always caught.
+
+- **Bug:** `DeviceCheck` stayed stuck on `"Checking…"` when a headless browser or stalled hardware prompt never resolved `getUserMedia`.
+  **Cause:** `getUserMedia` has no native timeout, and sequential mic + camera probes doubled worst-case wait time.
+  **Fix:** ran mic and camera probes in parallel via `Promise.allSettled` with a 3.5 s `withTimeout` guard so the UI always resolves to an actionable fallback while still letting the user enter.
+
+- **Bug:** Next.js route announcer announced `"Open Nearspace on a laptop"` on desktop viewports.
+  **Cause:** `SmallScreenGuard` used an `<h1>` element hidden via `md:hidden`, which was still the first `<h1>` in the DOM.
+  **Fix:** changed `SmallScreenGuard`'s heading to a `<p>` and updated `document.title` inside `OfficeClient` to `${officeName} · Nearspace`.

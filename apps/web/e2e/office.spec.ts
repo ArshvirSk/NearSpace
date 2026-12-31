@@ -43,6 +43,11 @@ test("device check explains missing/blocked media and still lets you enter", asy
   await page.getByRole("button", { name: "Enter" }).click();
   await expect(page.getByTestId("hud")).toHaveAttribute("data-x", /\d+/, { timeout: 20_000 });
   await page.getByRole("button", { name: "Leave" }).click();
+  await expect(page.getByTestId("leave-confirm-dialog")).toBeVisible();
+  await page.getByRole("button", { name: "Stay" }).click();
+  await expect(page.getByTestId("leave-confirm-dialog")).toHaveCount(0);
+  await page.getByRole("button", { name: "Leave" }).click();
+  await page.getByTestId("leave-confirm-button").click();
   await expect(page.getByRole("status")).toContainText("left");
 });
 
@@ -143,11 +148,13 @@ test("chat sends messages without moving avatar and busy blocks proximity", asyn
   try {
     await expect(a.getByTestId("audience")).toContainText("ChatB", { timeout: 5000 });
 
-    // Open chat and type "wasd" — avatar must not move while focused in the input.
+    // Open chat and type "wasd hello team" key-by-key — Phaser must not drop WASD/Space or move avatar.
     await a.getByTestId("chat-toggle").click();
     const before = await hud(a);
     const input = a.getByTestId("chat-input");
-    await input.fill("wasd hello team");
+    await input.click();
+    await input.pressSequentially("wasd hello team");
+    await expect(input).toHaveValue("wasd hello team");
     await input.press("Enter");
     const after = await hud(a);
     expect(after.x).toBe(before.x);
