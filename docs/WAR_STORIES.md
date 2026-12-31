@@ -86,3 +86,16 @@ Format: **Bug** → **Cause** → **Fix**.
 - **Bug:** Engineering rug was missing its bottom dark border edge.
   **Cause:** Bottom row reused `RUG_GREEN_M` instead of bottom-edge tiles.
   **Fix:** added `RUG_GREEN_BL/BM/BR` tiles and rendered them on row `y = 7`.
+
+## v2 Phase B (Full Map)
+
+- **Bug:** Team rugs showed horizontal border stripes on every interior row.
+  **Cause:** `rug()` reused top-bordered `*_L/M/R` tiles for middle rows instead of borderless center tiles.
+  **Fix:** added `*_ML/MM/MR` tiles for all 4 rug palettes (`rust`, `green`, `blue`, `gold`) so borders appear only on the outer perimeter.
+- **Bug:** `studio` floor theme showed faint 1 px dark horizontal seams at fractional zoom (`1.4×`).
+  **Cause:** Phaser camera background defaulted to `#2d2620`, visible through subpixel rounding gaps between edge-to-edge floor sprites.
+  **Fix:** added `THEME_BG` matching each floor theme (`warm`, `slate`, `studio`) and updated `cameras.main.setBackgroundColor(...)` on init and live theme switches.
+- **Bug:** `office.spec.ts` threw a strict-mode violation for `getByLabel("Avatar 1")`.
+  **Cause:** bumping `AVATAR_COUNT` to 14 added `Avatar 10`..`Avatar 14`, which all substring-match `Avatar 1`.
+  **Fix:** passed `{ exact: true }` to `getByLabel(...)`.
+- **Note:** walking straight out of `room-a` logs LiveKit `User-Initiated Abort` data-channel console errors on the old room while switching rooms (no JS crash; clean disconnect handling queued for Phase D/E).
