@@ -26,4 +26,6 @@ Copy `apps/*/.env.example` to `.env` (web: `.env.local`) and fill in values. Nev
 
 If `apps/realtime/.env` has LiveKit keys (`LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`), the top-right badge shows `Media: connected`. Without them, movement still works and a banner explains media is unavailable.
 
+Phase 3 adds private-room media isolation (`Meeting room A`, `Meeting room B`, with live occupancy counts on the map) and screen sharing (one share per area, enforced by server lock + LiveKit `canPublishSources`, with an Enlarge / Shrink view).
+
 See `docs/` for the product, technical and protocol docs.

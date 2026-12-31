@@ -26,3 +26,15 @@ Format: **Bug** → **Cause** → **Fix**.
 - **Bug:** `office.spec.ts` timed out once on its first run with Asha returned to `"You left the office."` during the 8-second wall walk; the next isolated run passed cleanly.
   **Cause:** unconfirmed (could be dev server reload right after running `pnpm build` alongside `next dev`, or a transient disconnect).
   **Fix:** noted for Phase 5 reconnect handling; do not leave `pnpm build` overwriting `.next` while `next dev` serves tests.
+
+## Phase 3
+
+- **Bug:** `t.map(t.string())` failed TypeScript compilation in `@colyseus/schema` v5.
+  **Cause:** v5 `t.map()` accepts a Schema constructor or a raw primitive string (`"string"`), not a `FieldBuilder`.
+  **Fix:** changed to `t.map("string")` and read values safely with `String(...)`.
+- **Bug:** `media.test.ts` assertion expected numeric `TrackSource` enum values in the verified JWT claims.
+  **Cause:** `livekit-server-sdk` serializes `canPublishSources` in JWT claims as string names (`"camera"`, `"microphone"`, `"screen_share"`, `"screen_share_audio"`).
+  **Fix:** assert against the string claim values.
+- **Bug:** the new private-room Playwright test saw `people === 4` instead of `2`.
+  **Cause:** custom `browser.newContext()` instances created in `enter()` were not closed after the previous test, leaving old avatars connected in the shared `main` room.
+  **Fix:** close custom contexts in `finally`, click Leave in the device-check test, and set `workers: 1` in `playwright.config.ts`.
