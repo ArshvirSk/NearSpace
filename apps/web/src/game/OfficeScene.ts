@@ -1,0 +1,271 @@
+import Phaser from "phaser";
+import type { Room } from "@colyseus/sdk";
+import {
+  AVATAR_COUNT,
+  MOVE_SEND_HZ,
+  MSG,
+  PLAYER_SPEED,
+  TILE_SIZE,
+  findPath,
+  moveWithSlide,
+  officeMap,
+  officeMapJson,
+  zoneNameAt,
+  type Direction,
+  type MoveCorrection,
+  type OfficeState,
+  type Vec2,
+} from "@nearspace/shared";
+import type { GameBus } from "./events";
+
+export interface SceneData {
+  room: Room<OfficeState>;
+  bus: GameBus;
+}
+
+/** Rows of the avatar sheet, in order. */
+const DIR_ROW: Record<Direction, number> = { down: 0, left: 1, right: 2, up: 3 };
+const SHEET_COLUMNS = AVATAR_COUNT * 3;
+const frameOf = (avatarId: number, dir: Direction, step: number) =>
+  DIR_ROW[dir] * SHEET_COLUMNS + avatarId * 3 + step;
+/** How quickly remote avatars catch up with the server position (per second). */
+const REMOTE_CATCHUP = 14;
+
+interface Figure {
+  sprite: Phaser.GameObjects.Sprite;
+  label: Phaser.GameObjects.Text;
+  avatarId: number;
+  dir: Direction;
+  moving: boolean;
+}
+
+export class OfficeScene extends Phaser.Scene {
+  private room!: Room<OfficeState>;
+  private bus!: GameBus;
+
+  private me!: Figure;
+  private pos: Vec2 = { x: 0, y: 0 };
+  private dir: Direction = "down";
+  private epoch = 0;
+  private seq = 0;
+  private path: Vec2[] = [];
+  private lastSentAt = 0;
+  private lastSent = { x: NaN, y: NaN, moving: false, dir: "down" as Direction };
+  private lastHudAt = 0;
+  private keys!: Record<"W" | "A" | "S" | "D", Phaser.Input.Keyboard.Key>;
+  private cursors!: Phaser.Types.Input.Keyboard.CursorKeys;
+  private others = new Map<string, Figure>();
+
+  constructor() {
+    super("office");
+  }
+
+  init(data: SceneData) {
+    this.room = data.room;
+    this.bus = data.bus;
+  }
+
+  preload() {
+    this.load.tilemapTiledJSON("office", officeMapJson as unknown as object);
+    this.load.image("tileset", "/assets/tileset.png");
+    this.load.spritesheet("avatars", "/assets/avatars.png", {
+      frameWidth: TILE_SIZE,
+      frameHeight: TILE_SIZE,
+    });
+  }
+
+  create() {
+    const map = this.make.tilemap({ key: "office" });
+    const tileset = map.addTilesetImage("office", "tileset");
+    if (!tileset) throw new Error("tileset missing");
+    for (const [depth, name] of ["floor", "walls", "furniture"].entries()) {
+      map.createLayer(name, tileset, 0, 0)?.setDepth(depth);
+    }
+
+    // One walking animation per avatar and direction.
+    for (let a = 0; a < AVATAR_COUNT; a++) {
+      for (const dir of Object.keys(DIR_ROW) as Direction[]) {
+        this.anims.create({
+          key: `walk-${a}-${dir}`,
+          frames: [0, 1, 0, 2].map((s) => ({ key: "avatars", frame: frameOf(a, dir, s) })),
+          frameRate: 8,
+          repeat: -1,
+        });
+      }
+    }
+
+    const self = this.room.state.players.get(this.room.sessionId);
+    this.pos = { x: self?.x ?? officeMap.spawn.x, y: self?.y ?? officeMap.spawn.y };
+    this.me = this.makeFigure(self?.name ?? "You", self?.avatarId ?? 0);
+
+    this.cameras.main.setBounds(0, 0, officeMap.widthPx, officeMap.heightPx);
+    this.cameras.main.startFollow(this.me.sprite, true, 0.12, 0.12);
+    this.cameras.main.setBackgroundColor("#1c1d1f");
+
+    const kb = this.input.keyboard;
+    if (!kb) throw new Error("keyboard input unavailable");
+    this.cursors = kb.createCursorKeys();
+    this.keys = kb.addKeys("W,A,S,D") as typeof this.keys;
+
+    // Click to move: walk along a tile path. Any key press cancels it.
+    this.input.on("pointerdown", (pointer: Phaser.Input.Pointer) => {
+      this.path = findPath(officeMap, this.pos, { x: pointer.worldX, y: pointer.worldY });
+    });
+
+    // The server tells us when it disagrees with a move. We snap and use the new epoch.
+    this.room.onMessage(MSG.moveCorrect, (fix: MoveCorrection) => {
+      this.pos = { x: fix.x, y: fix.y };
+      this.epoch = fix.epoch;
+      this.path = [];
+    });
+    this.room.onLeave((code) => this.bus.emit("disconnected", { code }));
+  }
+
+  private makeFigure(name: string, avatarId: number): Figure {
+    const sprite = this.add.sprite(0, 0, "avatars", frameOf(avatarId, "down", 0)).setDepth(10);
+    const label = this.add
+      .text(0, 0, name, {
+        fontFamily: "system-ui, sans-serif",
+        fontSize: "11px",
+        color: "#ffffff",
+        backgroundColor: "#00000088",
+        padding: { x: 3, y: 1 },
+      })
+      .setOrigin(0.5, 1)
+      .setDepth(11);
+    return { sprite, label, avatarId, dir: "down", moving: false };
+  }
+
+  private placeFigure(f: Figure, x: number, y: number) {
+    // The avatar's feet sit on (x, y); the sprite is drawn a little above it.
+    f.sprite.setPosition(x, y - 6);
+    f.label.setPosition(x, y - 26);
+  }
+
+  private show(f: Figure, dir: Direction, moving: boolean) {
+    if (moving) {
+      f.sprite.play({ key: `walk-${f.avatarId}-${dir}`, repeat: -1 }, true);
+    } else {
+      f.sprite.stop();
+      f.sprite.setFrame(frameOf(f.avatarId, dir, 0));
+    }
+    f.dir = dir;
+    f.moving = moving;
+  }
+
+  override update(time: number, deltaMs: number) {
+    this.updateSelf(time, deltaMs);
+    this.updateOthers(deltaMs);
+    this.updateHud(time);
+  }
+
+  private updateSelf(time: number, deltaMs: number) {
+    const dt = Math.min(deltaMs, 100) / 1000;
+    let vx = 0;
+    let vy = 0;
+    if (this.cursors.left.isDown || this.keys.A.isDown) vx -= 1;
+    if (this.cursors.right.isDown || this.keys.D.isDown) vx += 1;
+    if (this.cursors.up.isDown || this.keys.W.isDown) vy -= 1;
+    if (this.cursors.down.isDown || this.keys.S.isDown) vy += 1;
+
+    if (vx !== 0 || vy !== 0) {
+      this.path = [];
+    } else if (this.path.length > 0) {
+      const next = this.path[0]!;
+      const dx = next.x - this.pos.x;
+      const dy = next.y - this.pos.y;
+      if (Math.hypot(dx, dy) < 3) {
+        this.path.shift();
+      } else {
+        vx = dx;
+        vy = dy;
+      }
+    }
+
+    let moved = false;
+    if (vx !== 0 || vy !== 0) {
+      const len = Math.hypot(vx, vy);
+      const before = this.pos;
+      this.pos = moveWithSlide(
+        officeMap,
+        this.pos,
+        (vx / len) * PLAYER_SPEED * dt,
+        (vy / len) * PLAYER_SPEED * dt,
+      );
+      moved = this.pos.x !== before.x || this.pos.y !== before.y;
+      if (!moved) this.path = []; // stuck against something
+      this.dir = Math.abs(vx) > Math.abs(vy) ? (vx < 0 ? "left" : "right") : vy < 0 ? "up" : "down";
+    }
+
+    this.placeFigure(this.me, this.pos.x, this.pos.y);
+    this.show(this.me, this.dir, moved);
+    this.sendMove(time, moved);
+  }
+
+  /** At most MOVE_SEND_HZ per second, and only when something changed. */
+  private sendMove(time: number, moving: boolean) {
+    if (time - this.lastSentAt < 1000 / MOVE_SEND_HZ) return;
+    const s = this.lastSent;
+    const changed =
+      s.x !== this.pos.x || s.y !== this.pos.y || s.moving !== moving || s.dir !== this.dir;
+    if (!changed) return;
+    this.room.send(MSG.move, {
+      seq: this.seq++,
+      epoch: this.epoch,
+      x: this.pos.x,
+      y: this.pos.y,
+      direction: this.dir,
+      moving,
+    });
+    this.lastSentAt = time;
+    this.lastSent = { x: this.pos.x, y: this.pos.y, moving, dir: this.dir };
+  }
+
+  private updateOthers(deltaMs: number) {
+    const players = this.room.state.players;
+    const k = 1 - Math.exp(-(deltaMs / 1000) * REMOTE_CATCHUP);
+
+    for (const [id, p] of players.entries()) {
+      if (id === this.room.sessionId) continue;
+      let f = this.others.get(id);
+      if (!f) {
+        f = this.makeFigure(p.name, p.avatarId);
+        this.placeFigure(f, p.x, p.y);
+        this.others.set(id, f);
+      }
+      const cx = f.sprite.x;
+      const cy = f.sprite.y + 6;
+      const far = Math.hypot(p.x - cx, p.y - cy) > 160;
+      const nx = far ? p.x : cx + (p.x - cx) * k;
+      const ny = far ? p.y : cy + (p.y - cy) * k;
+      this.placeFigure(f, nx, ny);
+      const dir = p.direction as Direction;
+      const moving = p.moving || Math.hypot(p.x - nx, p.y - ny) > 1.5;
+      if (dir !== f.dir || moving !== f.moving) this.show(f, dir, moving);
+    }
+    for (const [id, f] of this.others) {
+      if (!players.has(id)) {
+        f.sprite.destroy();
+        f.label.destroy();
+        this.others.delete(id);
+      }
+    }
+  }
+
+  private updateHud(time: number) {
+    if (time - this.lastHudAt < 200) return;
+    this.lastHudAt = time;
+    const self = this.room.state.players.get(this.room.sessionId);
+    this.bus.emit("hud", {
+      x: Math.round(this.pos.x),
+      y: Math.round(this.pos.y),
+      zone: zoneNameAt(officeMap, this.pos.x, this.pos.y),
+      areaId: self?.areaId ?? "open",
+      people: this.room.state.players.size,
+      others: [...this.others.values()].map((f) => ({
+        x: Math.round(f.sprite.x),
+        y: Math.round(f.sprite.y + 6),
+      })),
+    });
+  }
+}

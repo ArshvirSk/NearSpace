@@ -1,0 +1,41 @@
+/** A tiny typed event bus. Phaser and React talk only through this, never by importing each other. */
+export type Handler<T> = (payload: T) => void;
+
+export interface Bus<E extends object> {
+  on<K extends keyof E>(event: K, handler: Handler<E[K]>): () => void;
+  emit<K extends keyof E>(event: K, payload: E[K]): void;
+}
+
+export function createBus<E extends object>(): Bus<E> {
+  const handlers = new Map<keyof E, Set<Handler<never>>>();
+  return {
+    on(event, handler) {
+      const set = handlers.get(event) ?? new Set();
+      set.add(handler as Handler<never>);
+      handlers.set(event, set);
+      return () => set.delete(handler as Handler<never>);
+    },
+    emit(event, payload) {
+      handlers.get(event)?.forEach((h) => (h as Handler<typeof payload>)(payload));
+    },
+  };
+}
+
+/** What the game tells the UI, a few times per second. */
+export interface HudInfo {
+  x: number;
+  y: number;
+  zone: string;
+  areaId: string;
+  people: number;
+  /** Where the other avatars are drawn, for the HUD and tests. */
+  others: { x: number; y: number }[];
+}
+
+export interface GameEvents {
+  hud: HudInfo;
+  /** The server closed our connection or it dropped. Phase 5 turns this into reconnect handling. */
+  disconnected: { code?: number };
+}
+
+export type GameBus = Bus<GameEvents>;
