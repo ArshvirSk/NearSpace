@@ -62,3 +62,12 @@ Format: **Bug** → **Cause** → **Fix**.
 - **Bug:** Playwright `getByRole("alert")` in `states.spec.ts` failed strict mode with 2 matches.
   **Cause:** Next.js renders its own hidden `#__next-route-announcer__` with `role="alert"`.
   **Fix:** scope the locator to `page.getByRole("main").getByRole("alert")`.
+
+## v2 Phase A
+
+- **Bug:** `phaseA.test.ts` asserted `room.state.players.get(id).teamId` immediately after receiving `profile:updated` and read `""`.
+  **Cause:** Colyseus delivers direct `client.send()` messages immediately, while schema state patches flush on the next 50 ms tick.
+  **Fix:** `waitFor` both the `profile:updated` message and the synced schema state field.
+- **Bug:** `createEndpoint("/offices/:inviteCode", { method: "OPTIONS" })` failed TypeScript compilation.
+  **Cause:** Colyseus's router type only allows standard methods and already handles CORS `OPTIONS` preflight internally.
+  **Fix:** removed the explicit `OPTIONS` route.
