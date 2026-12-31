@@ -33,7 +33,9 @@ export default async function DashboardPage() {
 
   const v2Res = await supabase
     .from("offices")
-    .select("id, name, invite_code, created_at, template_id, max_people")
+    .select(
+      "id, name, invite_code, created_at, template_id, floor_theme, layout_config, max_people",
+    )
     .eq("owner_id", user.id)
     .order("created_at", { ascending: false });
 
