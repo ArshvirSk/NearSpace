@@ -3,6 +3,7 @@ import type { Room } from "@colyseus/sdk";
 import {
   AVATAR_COUNT,
   CONNECT_RADIUS,
+  DEMO_BOT,
   MOVE_SEND_HZ,
   MSG,
   PLAYER_SPEED,
@@ -23,6 +24,7 @@ import type { GameBus } from "./events";
 export interface SceneData {
   room: Room<OfficeState>;
   bus: GameBus;
+  isDemo?: boolean;
 }
 
 /** Rows of the avatar sheet, in order. */
@@ -44,9 +46,11 @@ interface Figure {
 export class OfficeScene extends Phaser.Scene {
   private room!: Room<OfficeState>;
   private bus!: GameBus;
+  private isDemo = false;
 
   private me!: Figure;
   private proximityRing!: Phaser.GameObjects.Arc;
+  private botPulse?: Phaser.GameObjects.Arc;
   private pos: Vec2 = { x: 0, y: 0 };
   private dir: Direction = "down";
   private epoch = 0;
@@ -67,6 +71,7 @@ export class OfficeScene extends Phaser.Scene {
   init(data: SceneData) {
     this.room = data.room;
     this.bus = data.bus;
+    this.isDemo = Boolean(data.isDemo);
   }
 
   preload() {
@@ -89,8 +94,13 @@ export class OfficeScene extends Phaser.Scene {
     // Subtle zone labels directly on the floor; private rooms also display live occupancy.
     for (const a of officeMap.areas) {
       const labelText = a.isPrivate ? `${a.name} · Private (0)` : a.name;
+      const labelY = a.isPrivate
+        ? a.y + 28
+        : a.name === "Entrance"
+          ? a.y + a.height - 32
+          : a.y + 16;
       const t = this.add
-        .text(a.x + a.width / 2, a.y + (a.isPrivate ? 18 : 16), labelText, {
+        .text(a.x + a.width / 2, labelY, labelText, {
           fontFamily: "system-ui, sans-serif",
           fontSize: "12px",
           fontStyle: a.isPrivate ? "bold" : "normal",
@@ -101,6 +111,25 @@ export class OfficeScene extends Phaser.Scene {
         .setOrigin(0.5, 0)
         .setDepth(4);
       if (a.isPrivate) this.privateLabels.set(a.areaId, t);
+    }
+
+    // Labelled local audio bot for solo demo visitors (zero LiveKit minutes).
+    if (this.isDemo) {
+      this.botPulse = this.add
+        .circle(DEMO_BOT.x, DEMO_BOT.y, 26, 0x10b981, 0.14)
+        .setStrokeStyle(1.5, 0x10b981, 0.55)
+        .setDepth(6);
+      const bot = this.makeFigure(DEMO_BOT.name, DEMO_BOT.avatarId);
+      bot.label.setStyle({ backgroundColor: "#0f766ee6", color: "#ffffff" });
+      this.placeFigure(bot, DEMO_BOT.x, DEMO_BOT.y);
+      this.tweens.add({
+        targets: this.botPulse,
+        scale: { from: 0.9, to: 1.9 },
+        alpha: { from: 0.65, to: 0 },
+        duration: 1800,
+        repeat: -1,
+        ease: "Sine.easeOut",
+      });
     }
 
     // One walking animation per avatar and direction.

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Client, type Room } from "@colyseus/sdk";
 import {
   AVATAR_COUNT,
+  DEMO_BOT,
   MAX_NAME_LENGTH,
   MSG,
   OfficeState,
@@ -26,6 +27,7 @@ import { createBus, type GameBus, type HudInfo } from "@/game/events";
 import { getPublicEnv, realtimeHttpBaseUrl } from "@/lib/env";
 import { createBrowserSupabase } from "@/lib/supabase/client";
 import { MediaController, type MediaSnapshot } from "@/media/MediaController";
+import { DemoBotAudio, computeDemoBotVolume } from "@/media/demoBotAudio";
 import type { InitialMediaPrefs } from "@/media/deviceCheck";
 
 const MAIN_OFFICE_ID = "main";
@@ -336,6 +338,7 @@ export function OfficeClient({ inviteCode }: OfficeClientProps) {
           selfName={phase.name}
           selfAvatarId={phase.avatarId}
           officeName={resolved.name}
+          isDemo={resolved.isDemo}
           onLeft={onLeft}
           onRemoved={onRemoved}
           onIdle={onIdle}
@@ -430,6 +433,7 @@ function Office({
   selfName,
   selfAvatarId,
   officeName,
+  isDemo,
   onLeft,
   onRemoved,
   onIdle,
@@ -440,12 +444,16 @@ function Office({
   selfName: string;
   selfAvatarId: number;
   officeName: string;
+  isDemo: boolean;
   onLeft: () => void;
   onRemoved: (reason: string) => void;
   onIdle: (reason: string) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const mediaRef = useRef<MediaController | null>(null);
+  const botAudioRef = useRef<DemoBotAudio | null>(null);
+  const botConnectedRef = useRef(false);
+  const statusRef = useRef<Status>("free");
   const kickedRef = useRef(false);
   const [hud, setHud] = useState<HudInfo | null>(null);
   const [media, setMedia] = useState<MediaSnapshot>(EMPTY_MEDIA);
@@ -459,6 +467,11 @@ function Office({
   const [removedSomeone, setRemovedSomeone] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
   const [reconnectLeftS, setReconnectLeftS] = useState(RECONNECT_WINDOW_S);
+  const [botState, setBotState] = useState<{ connected: boolean; volume: number; muted: boolean }>({
+    connected: false,
+    volume: 0,
+    muted: false,
+  });
 
   // Send throttled activity heartbeats on user input so reading/clicking keeps the session alive.
   useEffect(() => {
@@ -489,9 +502,45 @@ function Office({
   }, [reconnecting]);
 
   useEffect(() => {
+    if (!isDemo) return;
+    const audio = new DemoBotAudio();
+    botAudioRef.current = audio;
+    const unlock = () => {
+      audio.unlock();
+    };
+    window.addEventListener("pointerdown", unlock, { passive: true });
+    window.addEventListener("keydown", unlock, { passive: true });
+    return () => {
+      window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("keydown", unlock);
+      audio.destroy();
+      botAudioRef.current = null;
+      botConnectedRef.current = false;
+    };
+  }, [isDemo]);
+
+  useEffect(() => {
     let game: { destroy: (removeCanvas: boolean) => void } | undefined;
     let cancelled = false;
-    const offHud = bus.on("hud", setHud);
+    const offHud = bus.on("hud", (next) => {
+      setHud(next);
+      if (isDemo) {
+        const dist = Math.hypot(next.x - DEMO_BOT.x, next.y - DEMO_BOT.y);
+        const res = computeDemoBotVolume(
+          dist,
+          botConnectedRef.current,
+          next.areaId,
+          statusRef.current,
+        );
+        botConnectedRef.current = res.connected;
+        botAudioRef.current?.setVolume(res.volume);
+        setBotState((prev) =>
+          prev.connected === res.connected && Math.abs(prev.volume - res.volume) < 0.02
+            ? prev
+            : { ...prev, connected: res.connected, volume: res.volume },
+        );
+      }
+    });
 
     const handleDrop = () => {
       if (kickedRef.current) return;
@@ -558,7 +607,7 @@ function Office({
     // Phaser touches `window` when imported, so load it only in the browser.
     void import("@/game/createGame").then(({ createGame }) => {
       if (cancelled || !host.current) return;
-      game = createGame(host.current, { room, bus });
+      game = createGame(host.current, { room, bus, isDemo });
     });
     return () => {
       cancelled = true;
@@ -574,7 +623,7 @@ function Office({
       offIdle();
       game?.destroy(true);
     };
-  }, [room, bus, onLeft, onRemoved, onIdle]);
+  }, [room, bus, isDemo, onLeft, onRemoved, onIdle]);
 
   useEffect(() => {
     const controller = new MediaController(room, prefs, setMedia);
@@ -586,8 +635,23 @@ function Office({
   }, [room, prefs]);
 
   function changeStatus(next: Status) {
+    statusRef.current = next;
     setStatus(next);
     room.send(MSG.status, { status: next });
+    if (isDemo && next === "busy") {
+      botConnectedRef.current = false;
+      botAudioRef.current?.setVolume(0);
+      setBotState((prev) => ({ ...prev, connected: false, volume: 0 }));
+    }
+  }
+
+  function toggleBotMute() {
+    const audio = botAudioRef.current;
+    if (!audio) return;
+    audio.unlock();
+    const nextMuted = !audio.isMuted();
+    audio.setMuted(nextMuted);
+    setBotState((prev) => ({ ...prev, muted: nextMuted }));
   }
 
   function sendChat(scope: "office" | "area", body: string) {
@@ -603,6 +667,9 @@ function Office({
     if (status === "busy") return "Busy · proximity paused";
     const inPrivate = (hud?.areaId ?? "open") !== "open";
     if (media.hearYou.length === 0) {
+      if (isDemo && botState.connected) {
+        return `Hearing ${DEMO_BOT.name} (${Math.round(botState.volume * 100)}%)`;
+      }
       return inPrivate ? "Alone in this room" : "No one nearby";
     }
     const names = media.hearYou.map((h) => h.name).join(", ");
@@ -649,6 +716,17 @@ function Office({
               micEnabled={media.micEnabled}
               localVideoTrack={media.localVideoTrack}
               remoteTiles={media.remoteTiles}
+              demoBotTile={
+                isDemo && botState.connected
+                  ? {
+                      name: DEMO_BOT.name,
+                      avatarId: DEMO_BOT.avatarId,
+                      volume: botState.volume,
+                      muted: botState.muted,
+                      onToggleMute: toggleBotMute,
+                    }
+                  : null
+              }
             />
           </div>
 
@@ -679,6 +757,16 @@ function Office({
             <span>
               Connection lost — reconnecting… ({reconnectLeftS}s left to restore your spot)
             </span>
+          </div>
+        )}
+
+        {isDemo && !botState.connected && (hud?.people ?? 1) === 1 && !reconnecting && (
+          <div
+            data-testid="demo-tip"
+            className="pointer-events-auto rounded-lg border border-emerald-400/40 bg-zinc-900/90 px-3 py-1.5 text-xs text-emerald-100 shadow"
+          >
+            Solo demo: walk up with <strong>W</strong> / <strong>↑</strong> toward{" "}
+            <strong>Alex (Demo Bot)</strong> to hear local proximity audio fade in.
           </div>
         )}
 
