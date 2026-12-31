@@ -30,6 +30,7 @@ import {
 import { ChatPeoplePanel, type PersonItem } from "@/components/ChatPeoplePanel";
 import { DeviceCheck } from "@/components/DeviceCheck";
 import { ManageOfficeModal } from "@/components/ManageOfficeModal";
+import { Minimap } from "@/components/Minimap";
 import { ProfileModal } from "@/components/ProfileModal";
 import { ScreenShareView } from "@/components/ScreenShareView";
 import { SmallScreenGuard } from "@/components/SmallScreenGuard";
@@ -643,8 +644,17 @@ function Office({
   const [hud, setHud] = useState<HudInfo | null>(null);
   const [media, setMedia] = useState<MediaSnapshot>(EMPTY_MEDIA);
   const [panelOpen, setPanelOpen] = useState(false);
+  const [minimapOpen, setMinimapOpen] = useState(true);
   const [profileOpen, setProfileOpen] = useState(false);
   const [manageOpen, setManageOpen] = useState(false);
+  const [devicesOpen, setDevicesOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [audioInputs, setAudioInputs] = useState<MediaDeviceInfo[]>([]);
+  const [videoInputs, setVideoInputs] = useState<MediaDeviceInfo[]>([]);
+  const [selectedMicId, setSelectedMicId] = useState<string>(prefs.audioDeviceId ?? "");
+  const [selectedCamId, setSelectedCamId] = useState<string>(prefs.videoDeviceId ?? "");
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [profileError, setProfileError] = useState<string | null>(null);
   const [selfName, setSelfName] = useState(initialSelfName);
   const [selfAvatarId, setSelfAvatarId] = useState(initialSelfAvatarId);
@@ -873,10 +883,78 @@ function Office({
     };
   }, [room, prefs]);
 
+  const showToast = useCallback((message: string) => {
+    setToast(message);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(null), 2600);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  const refreshDevices = useCallback(async () => {
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.enumerateDevices) return;
+    try {
+      const list = await navigator.mediaDevices.enumerateDevices();
+      setAudioInputs(list.filter((d) => d.kind === "audioinput"));
+      setVideoInputs(list.filter((d) => d.kind === "videoinput"));
+    } catch {
+      // Ignore device enumeration failure.
+    }
+  }, []);
+
+  // Keyboard shortcuts (ignored when typing inside inputs/textareas/selects).
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const el = document.activeElement;
+      if (
+        el instanceof HTMLElement &&
+        (el.tagName === "INPUT" ||
+          el.tagName === "TEXTAREA" ||
+          el.tagName === "SELECT" ||
+          el.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const key = e.key.toLowerCase();
+      if (key === "m") {
+        if (media.connection === "connected" && media.canPublish) {
+          const next = !media.micEnabled;
+          void mediaRef.current?.setMicEnabled(next);
+          showToast(next ? "Microphone on" : "Microphone muted");
+        }
+      } else if (key === "v") {
+        if (media.connection === "connected" && media.canPublish) {
+          const next = !media.camEnabled;
+          void mediaRef.current?.setCamEnabled(next);
+          showToast(next ? "Camera on" : "Camera off");
+        }
+      } else if (key === "c") {
+        setPanelOpen((o) => !o);
+      } else if (key === "g") {
+        setMinimapOpen((o) => !o);
+      } else if (e.key === "?") {
+        setShortcutsOpen((o) => !o);
+      } else if (e.key === "Escape") {
+        setDevicesOpen(false);
+        setShortcutsOpen(false);
+        setProfileOpen(false);
+        setManageOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [media.connection, media.canPublish, media.micEnabled, media.camEnabled, showToast]);
+
   function changeStatus(next: Status) {
     statusRef.current = next;
     setStatus(next);
     room.send(MSG.status, { status: next });
+    showToast(`Status set to ${next}`);
     if (isDemo && next === "busy") {
       botConnectedRef.current = false;
       botAudioRef.current?.setVolume(0);
@@ -920,372 +998,618 @@ function Office({
   })();
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-black">
-      <div ref={host} className="absolute inset-0" data-testid="game" />
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-zinc-950 text-white">
+      {/* Single sleek top HUD bar */}
+      <header className="z-30 flex h-11 shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-zinc-900/95 px-3 text-xs shadow">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div
+            data-testid="hud"
+            data-x={hud?.x ?? ""}
+            data-y={hud?.y ?? ""}
+            data-area={hud?.areaId ?? ""}
+            data-people={hud?.people ?? ""}
+            data-others={JSON.stringify(hud?.others ?? [])}
+            className="flex min-w-0 items-center gap-2 font-medium"
+          >
+            <span className="truncate font-semibold text-white">{officeName}</span>
+            <span className="text-white/30" aria-hidden>
+              ·
+            </span>
+            <span className="truncate rounded-md bg-white/10 px-2 py-0.5 text-[11px] text-white/90">
+              {hud ? hud.zone : "Loading…"}
+            </span>
+            <span className="hidden rounded-md bg-white/10 px-2 py-0.5 text-[11px] text-white/80 sm:inline">
+              {hud ? `${hud.people} here` : "…"}
+            </span>
+          </div>
 
-      {/* Top overlay: zone + audience badge + nearby video tiles */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 flex flex-col items-center gap-2 p-3">
-        <div className="flex w-full items-start justify-between gap-3">
-          <div className="pointer-events-auto flex flex-col gap-1">
-            <div
-              data-testid="hud"
-              data-x={hud?.x ?? ""}
-              data-y={hud?.y ?? ""}
-              data-area={hud?.areaId ?? ""}
-              data-people={hud?.people ?? ""}
-              data-others={JSON.stringify(hud?.others ?? [])}
-              className="rounded-lg bg-black/70 px-3 py-1.5 text-xs text-white backdrop-blur"
-            >
-              {hud ? `${officeName} · ${hud.zone} · ${hud.people} here` : "Loading…"}
-            </div>
-            <div
-              data-testid="audience"
-              className={`rounded-lg px-3 py-1 text-xs backdrop-blur ${
-                status === "busy"
+          <div
+            data-testid="audience"
+            className={`hidden max-w-xs truncate rounded-full px-2.5 py-0.5 text-[11px] font-medium md:inline-block ${
+              media.connection === "quiet"
+                ? "bg-teal-700/80 text-teal-50"
+                : status === "busy"
                   ? "bg-red-800/85 text-white"
                   : media.hearYou.length > 0 && media.micEnabled
                     ? "bg-emerald-700/90 text-white"
-                    : "bg-black/65 text-white/90"
-              }`}
-            >
-              {hearText}
-            </div>
-          </div>
-
-          <div className="flex min-w-0 flex-1 justify-center">
-            <VideoTiles
-              selfName={selfName}
-              selfAvatarId={selfAvatarId}
-              micEnabled={media.micEnabled}
-              localVideoTrack={media.localVideoTrack}
-              remoteTiles={media.remoteTiles}
-              demoBotTile={
-                isDemo && botState.connected
-                  ? {
-                      name: DEMO_BOT.name,
-                      avatarId: DEMO_BOT.avatarId,
-                      volume: botState.volume,
-                      muted: botState.muted,
-                      onToggleMute: toggleBotMute,
-                    }
-                  : null
-              }
-            />
-          </div>
-
-          <div className="pointer-events-auto flex shrink-0 flex-col items-end gap-1.5">
-            <div className="rounded-lg bg-black/70 px-2.5 py-1.5 text-[11px] text-white/90 backdrop-blur">
-              Media:{" "}
-              <span
-                data-testid="media-status"
-                className={
-                  media.connection === "connected"
-                    ? "text-emerald-400"
-                    : media.connection === "quiet"
-                      ? "text-teal-300"
-                      : media.connection === "connecting"
-                        ? "text-amber-300"
-                        : "text-red-300"
-                }
-              >
-                {media.connection}
-              </span>
-            </div>
-            <div className="flex items-center gap-1 rounded-lg bg-black/70 p-1 text-[10px] text-white backdrop-blur">
-              {(["warm", "slate", "studio"] as const).map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  data-testid={`theme-${t}`}
-                  onClick={() => {
-                    setFloorTheme(t);
-                    bus.emit("setFloorTheme", t);
-                  }}
-                  className={`rounded px-1.5 py-0.5 capitalize ${
-                    floorTheme === t ? "bg-accent text-white" : "text-white/75 hover:bg-white/15"
-                  }`}
-                >
-                  {t}
-                </button>
-              ))}
-              <span className="mx-0.5 h-3 w-px bg-white/20" aria-hidden />
-              <button
-                type="button"
-                aria-label="Zoom out"
-                onClick={() => bus.emit("setZoom", -0.2)}
-                className="rounded px-1.5 py-0.5 hover:bg-white/15"
-              >
-                −
-              </button>
-              <button
-                type="button"
-                aria-label="Fit map"
-                onClick={() => bus.emit("setZoom", "fit")}
-                className="rounded px-1 py-0.5 text-white/80 hover:bg-white/15"
-              >
-                {hud?.zoom ? `${hud.zoom.toFixed(1)}×` : "Fit"}
-              </button>
-              <button
-                type="button"
-                aria-label="Zoom in"
-                onClick={() => bus.emit("setZoom", 0.2)}
-                className="rounded px-1.5 py-0.5 hover:bg-white/15"
-              >
-                +
-              </button>
-            </div>
+                    : "bg-white/10 text-white/85"
+            }`}
+          >
+            {hearText}
           </div>
         </div>
 
-        {reconnecting && (
-          <div
-            role="status"
-            data-testid="reconnecting-banner"
-            className="pointer-events-auto flex items-center gap-2 rounded-lg border border-amber-400/60 bg-zinc-900/95 px-4 py-2 text-xs text-amber-100 shadow-lg"
-          >
-            <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-amber-300/30 border-t-amber-300" />
-            <span>
-              Connection lost — reconnecting… ({reconnectLeftS}s left to restore your spot)
+        <div className="flex shrink-0 items-center gap-2">
+          <div className="hidden items-center gap-0.5 rounded-lg bg-white/10 p-0.5 text-[10px] lg:flex">
+            {(["warm", "slate", "studio"] as const).map((t) => (
+              <button
+                key={t}
+                type="button"
+                data-testid={`theme-${t}`}
+                onClick={() => {
+                  setFloorTheme(t);
+                  bus.emit("setFloorTheme", t);
+                }}
+                className={`rounded px-2 py-0.5 capitalize focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                  floorTheme === t ? "bg-accent text-white" : "text-white/75 hover:bg-white/15"
+                }`}
+              >
+                {t}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-0.5 rounded-lg bg-white/10 p-0.5 text-[10px]">
+            <button
+              type="button"
+              aria-label="Zoom out"
+              onClick={() => bus.emit("setZoom", -0.2)}
+              className="rounded px-1.5 py-0.5 hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              −
+            </button>
+            <button
+              type="button"
+              aria-label="Fit map"
+              onClick={() => bus.emit("setZoom", "fit")}
+              className="rounded px-1.5 py-0.5 text-white/85 hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              {hud?.zoom ? `${hud.zoom.toFixed(1)}×` : "Fit"}
+            </button>
+            <button
+              type="button"
+              aria-label="Zoom in"
+              onClick={() => bus.emit("setZoom", 0.2)}
+              className="rounded px-1.5 py-0.5 hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              +
+            </button>
+          </div>
+
+          <div className="rounded-lg bg-white/10 px-2 py-1 text-[11px] text-white/90">
+            <span
+              data-testid="media-status"
+              className={
+                media.connection === "connected"
+                  ? "text-emerald-400"
+                  : media.connection === "quiet"
+                    ? "text-teal-300"
+                    : media.connection === "connecting"
+                      ? "text-amber-300"
+                      : "text-red-300"
+              }
+            >
+              {media.connection}
             </span>
           </div>
-        )}
 
-        {isDemo && !botState.connected && (hud?.people ?? 1) === 1 && !reconnecting && (
-          <div
-            data-testid="demo-tip"
-            className="pointer-events-auto rounded-lg border border-emerald-400/40 bg-zinc-900/90 px-3 py-1.5 text-xs text-emerald-100 shadow"
-          >
-            Solo demo: walk up with <strong>W</strong> / <strong>↑</strong> toward{" "}
-            <strong>Alex (Demo Bot)</strong> to hear local proximity audio fade in.
-          </div>
-        )}
-
-        {media.errorMessage && !reconnecting && (
-          <div
-            role="alert"
-            data-testid="media-error"
-            className="pointer-events-auto flex items-center gap-3 rounded-lg border border-amber-400/50 bg-zinc-900/90 px-3 py-2 text-xs text-amber-100 shadow"
-          >
-            <span>{media.errorMessage}</span>
-            <button
-              type="button"
-              onClick={() => mediaRef.current?.retry()}
-              className="rounded border border-white/30 px-2 py-0.5 hover:bg-white/10"
-            >
-              Retry
-            </button>
-          </div>
-        )}
-
-        {media.deviceNotice && (
-          <div
-            role="alert"
-            className="pointer-events-auto flex max-w-lg items-center gap-2 rounded-lg border border-amber-400/50 bg-zinc-900/90 px-3 py-2 text-xs text-amber-100 shadow"
-          >
-            <span>{media.deviceNotice}</span>
-            <button
-              type="button"
-              aria-label="Dismiss device notice"
-              onClick={() => mediaRef.current?.dismissDeviceNotice()}
-              className="rounded border border-white/25 px-1.5 py-0.5 text-[10px] hover:bg-white/10"
-            >
-              ×
-            </button>
-          </div>
-        )}
-
-        {media.shareError && (
-          <div
-            role="alert"
-            data-testid="share-error"
-            className="pointer-events-auto flex max-w-lg items-center gap-2 rounded-lg border border-amber-400/50 bg-zinc-900/90 px-3 py-2 text-xs text-amber-100 shadow"
-          >
-            <span>{media.shareError}</span>
-            <button
-              type="button"
-              aria-label="Dismiss screen share notice"
-              onClick={() => mediaRef.current?.dismissShareError()}
-              className="rounded border border-white/25 px-1.5 py-0.5 text-[10px] hover:bg-white/10"
-            >
-              ×
-            </button>
-          </div>
-        )}
-
-        {media.audioPlaybackBlocked && media.connection === "connected" && (
           <button
             type="button"
-            onClick={() => void mediaRef.current?.startAudio()}
-            className="pointer-events-auto rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-white shadow"
+            aria-label="Keyboard shortcuts"
+            title="Keyboard shortcuts (?)"
+            onClick={() => setShortcutsOpen((o) => !o)}
+            className="rounded-lg bg-white/10 px-2 py-1 text-[11px] font-semibold text-white/80 hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
-            Enable audio playback
+            ?
           </button>
-        )}
+        </div>
+      </header>
+
+      {/* Dedicated non-overlapping video tile strip */}
+      <div className="z-20 flex shrink-0 items-center justify-center border-b border-white/10 bg-zinc-950/95 py-1">
+        <VideoTiles
+          selfName={selfName}
+          selfAvatarId={selfAvatarId}
+          micEnabled={media.micEnabled}
+          localVideoTrack={media.localVideoTrack}
+          remoteTiles={media.remoteTiles}
+          demoBotTile={
+            isDemo && botState.connected
+              ? {
+                  name: DEMO_BOT.name,
+                  avatarId: DEMO_BOT.avatarId,
+                  volume: botState.volume,
+                  muted: botState.muted,
+                  onToggleMute: toggleBotMute,
+                }
+              : null
+          }
+        />
       </div>
 
-      {media.activeShare && (
-        <ScreenShareView
-          share={media.activeShare}
-          onStop={() => void mediaRef.current?.stopShare()}
-        />
-      )}
+      {/* Main office map area */}
+      <div className="relative min-h-0 flex-1 overflow-hidden">
+        <div ref={host} className="absolute inset-0" data-testid="game" />
 
-      <ChatPeoplePanel
-        open={panelOpen}
-        onClose={() => setPanelOpen(false)}
-        zoneName={hud?.zone ?? "Open floor"}
-        areaId={hud?.areaId ?? "open"}
-        officeMessages={officeMessages}
-        areaMessages={areaMessages}
-        chatError={chatError}
-        onSendChat={sendChat}
-        people={people}
-        teams={teams}
-        selfIsOwner={selfIsOwner}
-        removedSomeone={removedSomeone}
-        onRemovePerson={removePerson}
-        onWalkToPerson={(p) => bus.emit("walkTo", { x: p.x, y: p.y })}
-        onAssignTeam={(sessionId, nextTeamId) =>
-          room.send(MSG.ownerAssignTeam, { sessionId, teamId: nextTeamId })
-        }
-        onSetSpeaker={(sessionId, isSpeaker) =>
-          room.send(MSG.ownerSpeakerSet, { sessionId, isSpeaker })
-        }
-      />
+        {/* Floating status banners & toasts */}
+        <div className="pointer-events-none absolute inset-x-0 top-3 z-20 flex flex-col items-center gap-2 px-3">
+          {reconnecting && (
+            <div
+              role="status"
+              data-testid="reconnecting-banner"
+              className="pointer-events-auto flex items-center gap-2 rounded-lg border border-amber-400/60 bg-zinc-900/95 px-4 py-2 text-xs text-amber-100 shadow-lg"
+            >
+              <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-amber-300/30 border-t-amber-300" />
+              <span>
+                Connection lost — reconnecting… ({reconnectLeftS}s left to restore your spot)
+              </span>
+            </div>
+          )}
 
-      <ManageOfficeModal
-        open={manageOpen}
-        onClose={() => setManageOpen(false)}
-        inviteCode={inviteCode}
-        templateId={templateId}
-        teams={teams}
-        layoutConfig={layoutConfig}
-        onCreateTeam={(input) => room.send(MSG.ownerTeamCreate, input)}
-        onUpdateTeam={(input) => room.send(MSG.ownerTeamUpdate, input)}
-        onDeleteTeam={(id) => room.send(MSG.ownerTeamDelete, { teamId: id })}
-        onUpdateSlot={(input) => room.send(MSG.ownerSlotUpdate, input)}
-      />
+          {isDemo && !botState.connected && (hud?.people ?? 1) === 1 && !reconnecting && (
+            <div
+              data-testid="demo-tip"
+              className="pointer-events-auto rounded-lg border border-emerald-400/40 bg-zinc-900/90 px-3 py-1.5 text-xs text-emerald-100 shadow"
+            >
+              Solo demo: walk up with <strong>W</strong> / <strong>↑</strong> toward{" "}
+              <strong>Alex (Demo Bot)</strong> to hear local proximity audio fade in.
+            </div>
+          )}
 
-      <ProfileModal
-        key={profileOpen ? `${selfName}-${selfAvatarId}-${selfTeamId ?? ""}` : "closed"}
-        open={profileOpen}
-        onClose={() => {
-          setProfileError(null);
-          setProfileOpen(false);
-        }}
-        name={selfName}
-        avatarId={selfAvatarId}
-        teamId={selfTeamId}
-        teams={teams}
-        isAnonymous={isAnonymous}
-        isOwner={selfIsOwner}
-        error={profileError}
-        onSave={(next) => {
-          setProfileError(null);
-          room.send(MSG.profileUpdate, next);
-        }}
-      />
+          {media.errorMessage && !reconnecting && (
+            <div
+              role="alert"
+              data-testid="media-error"
+              className="pointer-events-auto flex items-center gap-3 rounded-lg border border-amber-400/50 bg-zinc-900/90 px-3 py-2 text-xs text-amber-100 shadow"
+            >
+              <span>{media.errorMessage}</span>
+              <button
+                type="button"
+                onClick={() => mediaRef.current?.retry()}
+                className="rounded border border-white/30 px-2 py-0.5 hover:bg-white/10"
+              >
+                Retry
+              </button>
+            </div>
+          )}
 
-      {/* Bottom controls */}
-      <div className="pointer-events-auto absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-xl border border-white/15 bg-zinc-900/85 px-3 py-2 text-xs text-white shadow-lg backdrop-blur">
-        <button
-          type="button"
-          onClick={() => void mediaRef.current?.setMicEnabled(!media.micEnabled)}
-          disabled={media.connection !== "connected" || !media.canPublish}
-          aria-pressed={media.micEnabled}
-          className={`rounded-lg px-3 py-2 font-medium disabled:opacity-40 ${
-            media.micEnabled
-              ? "bg-emerald-600 text-white hover:bg-emerald-500"
-              : "bg-white/15 text-white hover:bg-white/25"
-          }`}
-        >
-          {media.micEnabled ? "Mic LIVE" : "Mic OFF"}
-        </button>
-        <button
-          type="button"
-          onClick={() => void mediaRef.current?.setCamEnabled(!media.camEnabled)}
-          disabled={media.connection !== "connected" || !media.canPublish}
-          aria-pressed={media.camEnabled}
-          className={`rounded-lg px-3 py-2 font-medium disabled:opacity-40 ${
-            media.camEnabled
-              ? "bg-emerald-600 text-white hover:bg-emerald-500"
-              : "bg-white/15 text-white hover:bg-white/25"
-          }`}
-        >
-          {media.camEnabled ? "Cam LIVE" : "Cam OFF"}
-        </button>
-        <button
-          type="button"
-          data-testid="share-button"
-          onClick={() => {
-            if (media.isSharing) void mediaRef.current?.stopShare();
-            else mediaRef.current?.requestShare();
+          {media.deviceNotice && (
+            <div
+              role="alert"
+              className="pointer-events-auto flex max-w-lg items-center gap-2 rounded-lg border border-amber-400/50 bg-zinc-900/90 px-3 py-2 text-xs text-amber-100 shadow"
+            >
+              <span>{media.deviceNotice}</span>
+              <button
+                type="button"
+                aria-label="Dismiss device notice"
+                onClick={() => mediaRef.current?.dismissDeviceNotice()}
+                className="rounded border border-white/25 px-1.5 py-0.5 text-[10px] hover:bg-white/10"
+              >
+                ×
+              </button>
+            </div>
+          )}
+
+          {media.shareError && (
+            <div
+              role="alert"
+              data-testid="share-error"
+              className="pointer-events-auto flex max-w-lg items-center gap-2 rounded-lg border border-amber-400/50 bg-zinc-900/90 px-3 py-2 text-xs text-amber-100 shadow"
+            >
+              <span>{media.shareError}</span>
+              <button
+                type="button"
+                aria-label="Dismiss screen share notice"
+                onClick={() => mediaRef.current?.dismissShareError()}
+                className="rounded border border-white/25 px-1.5 py-0.5 text-[10px] hover:bg-white/10"
+              >
+                ×
+              </button>
+            </div>
+          )}
+
+          {media.audioPlaybackBlocked && media.connection === "connected" && (
+            <button
+              type="button"
+              onClick={() => void mediaRef.current?.startAudio()}
+              className="pointer-events-auto rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-white shadow"
+            >
+              Enable audio playback
+            </button>
+          )}
+
+          {toast && (
+            <div
+              role="status"
+              data-testid="toast"
+              className="rounded-full border border-white/15 bg-zinc-900/95 px-3.5 py-1.5 text-xs text-white shadow-xl"
+            >
+              {toast}
+            </div>
+          )}
+        </div>
+
+        {/* Minimap (bottom-left) */}
+        <div className="pointer-events-none absolute bottom-20 left-3 z-20">
+          <Minimap
+            open={minimapOpen}
+            onToggle={() => setMinimapOpen((o) => !o)}
+            templateId={templateId}
+            teams={teams}
+            layoutConfig={layoutConfig}
+            selfPos={hud ? { x: hud.x, y: hud.y } : null}
+            people={people}
+            onJumpToSlot={(slot) => {
+              bus.emit("walkTo", { x: slot.spawnX, y: slot.spawnY });
+              showToast(`Walking to ${slot.name}`);
+            }}
+          />
+        </div>
+
+        {media.activeShare && (
+          <ScreenShareView
+            share={media.activeShare}
+            onStop={() => void mediaRef.current?.stopShare()}
+          />
+        )}
+
+        <ChatPeoplePanel
+          open={panelOpen}
+          onClose={() => setPanelOpen(false)}
+          zoneName={hud?.zone ?? "Open floor"}
+          areaId={hud?.areaId ?? "open"}
+          officeMessages={officeMessages}
+          areaMessages={areaMessages}
+          chatError={chatError}
+          onSendChat={sendChat}
+          people={people}
+          teams={teams}
+          selfIsOwner={selfIsOwner}
+          removedSomeone={removedSomeone}
+          onRemovePerson={removePerson}
+          onWalkToPerson={(p) => {
+            bus.emit("walkTo", { x: p.x, y: p.y });
+            showToast(`Walking to ${p.name}`);
           }}
-          disabled={
-            media.connection !== "connected" ||
-            !media.canPublish ||
-            (media.activeShare !== null && !media.activeShare.isSelf)
+          onAssignTeam={(sessionId, nextTeamId) =>
+            room.send(MSG.ownerAssignTeam, { sessionId, teamId: nextTeamId })
           }
-          aria-pressed={media.isSharing}
-          className={`rounded-lg px-3 py-2 font-medium disabled:opacity-40 ${
-            media.isSharing
-              ? "bg-accent text-white hover:opacity-90"
-              : "bg-white/15 text-white hover:bg-white/25"
-          }`}
-        >
-          {media.isSharing
-            ? "Stop sharing"
-            : media.activeShare
-              ? `${media.activeShare.name} sharing`
-              : "Share screen"}
-        </button>
-        <select
-          aria-label="Your status"
-          data-testid="status-select"
-          value={status}
-          onChange={(e) => changeStatus(e.target.value as Status)}
-          className="rounded-lg border border-white/20 bg-zinc-800 px-2 py-2 text-xs text-white"
-        >
-          <option value="free">Free</option>
-          <option value="busy">Busy</option>
-          <option value="away">Away</option>
-        </select>
-        <button
-          type="button"
-          data-testid="chat-toggle"
-          onClick={() => setPanelOpen((o) => !o)}
-          aria-pressed={panelOpen}
-          className={`rounded-lg px-3 py-2 font-medium ${
-            panelOpen ? "bg-accent text-white" : "bg-white/15 text-white hover:bg-white/25"
-          }`}
-        >
-          Chat
-        </button>
-        <button
-          type="button"
-          data-testid="profile-toggle"
-          onClick={() => setProfileOpen(true)}
-          className="rounded-lg bg-white/15 px-3 py-2 font-medium text-white hover:bg-white/25"
-        >
-          Profile
-        </button>
-        {selfIsOwner && (
+          onSetSpeaker={(sessionId, isSpeaker) =>
+            room.send(MSG.ownerSpeakerSet, { sessionId, isSpeaker })
+          }
+        />
+
+        <ManageOfficeModal
+          open={manageOpen}
+          onClose={() => setManageOpen(false)}
+          inviteCode={inviteCode}
+          templateId={templateId}
+          teams={teams}
+          layoutConfig={layoutConfig}
+          onCreateTeam={(input) => {
+            room.send(MSG.ownerTeamCreate, input);
+            showToast(`Created team ${input.name}`);
+          }}
+          onUpdateTeam={(input) => room.send(MSG.ownerTeamUpdate, input)}
+          onDeleteTeam={(id) => {
+            room.send(MSG.ownerTeamDelete, { teamId: id });
+            showToast("Team deleted");
+          }}
+          onUpdateSlot={(input) => {
+            room.send(MSG.ownerSlotUpdate, input);
+            showToast("Space updated live");
+          }}
+        />
+
+        <ProfileModal
+          key={profileOpen ? `${selfName}-${selfAvatarId}-${selfTeamId ?? ""}` : "closed"}
+          open={profileOpen}
+          onClose={() => {
+            setProfileError(null);
+            setProfileOpen(false);
+          }}
+          name={selfName}
+          avatarId={selfAvatarId}
+          teamId={selfTeamId}
+          teams={teams}
+          isAnonymous={isAnonymous}
+          isOwner={selfIsOwner}
+          error={profileError}
+          onSave={(next) => {
+            setProfileError(null);
+            room.send(MSG.profileUpdate, next);
+            showToast("Profile updated");
+          }}
+        />
+
+        {/* Keyboard shortcuts overlay */}
+        {shortcutsOpen && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Keyboard shortcuts"
+            className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+            onClick={() => setShortcutsOpen(false)}
+          >
+            <div
+              className="flex w-full max-w-sm flex-col gap-3 rounded-2xl border border-white/15 bg-zinc-900 p-5 text-xs text-white shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-semibold">Keyboard &amp; Mouse Shortcuts</h2>
+                <button
+                  type="button"
+                  onClick={() => setShortcutsOpen(false)}
+                  aria-label="Close shortcuts"
+                  className="rounded px-2 py-0.5 text-white/70 hover:bg-white/10"
+                >
+                  ×
+                </button>
+              </div>
+              <ul className="flex flex-col gap-2 text-white/85">
+                <li className="flex justify-between">
+                  <span>Move avatar</span>
+                  <kbd className="rounded bg-white/10 px-1.5 py-0.5">WASD / Arrows / Click</kbd>
+                </li>
+                <li className="flex justify-between">
+                  <span>Explore map</span>
+                  <kbd className="rounded bg-white/10 px-1.5 py-0.5">Hold Left-Click + Drag</kbd>
+                </li>
+                <li className="flex justify-between">
+                  <span>Zoom in / out</span>
+                  <kbd className="rounded bg-white/10 px-1.5 py-0.5">Scroll Wheel</kbd>
+                </li>
+                <li className="flex justify-between">
+                  <span>Toggle microphone</span>
+                  <kbd className="rounded bg-white/10 px-1.5 py-0.5">M</kbd>
+                </li>
+                <li className="flex justify-between">
+                  <span>Toggle camera</span>
+                  <kbd className="rounded bg-white/10 px-1.5 py-0.5">V</kbd>
+                </li>
+                <li className="flex justify-between">
+                  <span>Toggle Chat &amp; People</span>
+                  <kbd className="rounded bg-white/10 px-1.5 py-0.5">C</kbd>
+                </li>
+                <li className="flex justify-between">
+                  <span>Toggle Minimap</span>
+                  <kbd className="rounded bg-white/10 px-1.5 py-0.5">G</kbd>
+                </li>
+              </ul>
+            </div>
+          </div>
+        )}
+
+        {/* In-office device picker popover */}
+        {devicesOpen && (
+          <div
+            role="dialog"
+            aria-label="Audio and video devices"
+            className="pointer-events-auto absolute bottom-20 left-1/2 z-40 flex w-80 -translate-x-1/2 flex-col gap-3 rounded-2xl border border-white/15 bg-zinc-900/95 p-4 text-xs text-white shadow-2xl backdrop-blur"
+          >
+            <div className="flex items-center justify-between">
+              <span className="font-semibold">Audio &amp; Video Devices</span>
+              <button
+                type="button"
+                onClick={() => setDevicesOpen(false)}
+                aria-label="Close devices"
+                className="rounded px-1.5 py-0.5 text-white/70 hover:bg-white/10"
+              >
+                ×
+              </button>
+            </div>
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] text-white/70">Microphone</span>
+              <select
+                value={selectedMicId}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  setSelectedMicId(id);
+                  void mediaRef.current?.setAudioDevice(id);
+                  showToast("Microphone switched");
+                }}
+                className="rounded-lg border border-white/20 bg-zinc-800 px-2 py-1.5 text-xs text-white"
+              >
+                <option value="">Default microphone</option>
+                {audioInputs.map((d, i) => (
+                  <option key={d.deviceId || i} value={d.deviceId}>
+                    {d.label || `Microphone ${i + 1}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] text-white/70">Camera</span>
+              <select
+                value={selectedCamId}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  setSelectedCamId(id);
+                  void mediaRef.current?.setVideoDevice(id);
+                  showToast("Camera switched");
+                }}
+                className="rounded-lg border border-white/20 bg-zinc-800 px-2 py-1.5 text-xs text-white"
+              >
+                <option value="">Default camera</option>
+                {videoInputs.map((d, i) => (
+                  <option key={d.deviceId || i} value={d.deviceId}>
+                    {d.label || `Camera ${i + 1}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        )}
+
+        {/* Bottom control bar with icons + labels */}
+        <div className="pointer-events-auto absolute bottom-3 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1.5 rounded-2xl border border-white/15 bg-zinc-900/92 px-2.5 py-2 text-xs text-white shadow-2xl backdrop-blur">
           <button
             type="button"
-            data-testid="manage-toggle"
-            onClick={() => setManageOpen(true)}
-            className="rounded-lg bg-white/15 px-3 py-2 font-medium text-white hover:bg-white/25"
+            title="Toggle microphone (M)"
+            onClick={() => void mediaRef.current?.setMicEnabled(!media.micEnabled)}
+            disabled={media.connection !== "connected" || !media.canPublish}
+            aria-pressed={media.micEnabled}
+            className={`flex items-center gap-1.5 rounded-xl px-3 py-2 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-40 ${
+              media.micEnabled
+                ? "bg-emerald-600 text-white hover:bg-emerald-500"
+                : "bg-white/12 text-white hover:bg-white/20"
+            }`}
           >
-            Manage
+            <svg viewBox="0 0 20 20" className="h-4 w-4 fill-current" aria-hidden>
+              <path d="M10 2a3 3 0 0 0-3 3v5a3 3 0 1 0 6 0V5a3 3 0 0 0-3-3Zm-5 8a5 5 0 0 0 4.25 4.94V17H7v1.5h6V17h-2.25v-2.06A5 5 0 0 0 15 10h-1.5a3.5 3.5 0 1 1-7 0H5Z" />
+            </svg>
+            <span>{media.micEnabled ? "Mic LIVE" : "Mic OFF"}</span>
           </button>
-        )}
-        <button
-          type="button"
-          onClick={() => void room.leave()}
-          className="rounded-lg bg-red-600/85 px-3 py-2 font-medium text-white hover:bg-red-500"
-        >
-          Leave
-        </button>
+
+          <button
+            type="button"
+            title="Toggle camera (V)"
+            onClick={() => void mediaRef.current?.setCamEnabled(!media.camEnabled)}
+            disabled={media.connection !== "connected" || !media.canPublish}
+            aria-pressed={media.camEnabled}
+            className={`flex items-center gap-1.5 rounded-xl px-3 py-2 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-40 ${
+              media.camEnabled
+                ? "bg-emerald-600 text-white hover:bg-emerald-500"
+                : "bg-white/12 text-white hover:bg-white/20"
+            }`}
+          >
+            <svg viewBox="0 0 20 20" className="h-4 w-4 fill-current" aria-hidden>
+              <path d="M3 5.5A1.5 1.5 0 0 1 4.5 4h7A1.5 1.5 0 0 1 13 5.5v9a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 3 14.5v-9Zm11.5 2.4 3.2-2.1A.75.75 0 0 1 19 6.4v7.2a.75.75 0 0 1-1.3.6l-3.2-2.1V7.9Z" />
+            </svg>
+            <span>{media.camEnabled ? "Cam LIVE" : "Cam OFF"}</span>
+          </button>
+
+          <button
+            type="button"
+            title="Select mic & camera devices"
+            onClick={() => {
+              const next = !devicesOpen;
+              setDevicesOpen(next);
+              if (next) void refreshDevices();
+            }}
+            aria-expanded={devicesOpen}
+            className={`flex items-center gap-1 rounded-xl px-2.5 py-2 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+              devicesOpen ? "bg-accent text-white" : "bg-white/12 text-white hover:bg-white/20"
+            }`}
+          >
+            <svg viewBox="0 0 20 20" className="h-4 w-4 fill-current" aria-hidden>
+              <path d="M10 6.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Zm7.4 2.4-1.5-.3a5.8 5.8 0 0 0-.6-1.4l.9-1.2a.8.8 0 0 0-.1-1l-1.1-1.1a.8.8 0 0 0-1-.1l-1.2.9a5.8 5.8 0 0 0-1.4-.6l-.3-1.5A.8.8 0 0 0 10.3 2H9.7a.8.8 0 0 0-.8.6l-.3 1.5a5.8 5.8 0 0 0-1.4.6L6 3.8a.8.8 0 0 0-1 .1L3.9 5a.8.8 0 0 0-.1 1l.9 1.2c-.3.4-.5.9-.6 1.4l-1.5.3a.8.8 0 0 0-.6.8v.6c0 .4.3.7.6.8l1.5.3c.1.5.3 1 .6 1.4l-.9 1.2a.8.8 0 0 0 .1 1L5 16.1a.8.8 0 0 0 1 .1l1.2-.9c.4.3.9.5 1.4.6l.3 1.5c.1.3.4.6.8.6h.6c.4 0 .7-.3.8-.6l.3-1.5c.5-.1 1-.3 1.4-.6l1.2.9a.8.8 0 0 0 1-.1l1.1-1.1a.8.8 0 0 0 .1-1l-.9-1.2c.3-.4.5-.9.6-1.4l1.5-.3a.8.8 0 0 0 .6-.8v-.6a.8.8 0 0 0-.6-.8Z" />
+            </svg>
+            <span className="hidden sm:inline">Devices</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="share-button"
+            onClick={() => {
+              if (media.isSharing) void mediaRef.current?.stopShare();
+              else mediaRef.current?.requestShare();
+            }}
+            disabled={
+              media.connection !== "connected" ||
+              !media.canPublish ||
+              (media.activeShare !== null && !media.activeShare.isSelf)
+            }
+            aria-pressed={media.isSharing}
+            className={`flex items-center gap-1.5 rounded-xl px-3 py-2 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-40 ${
+              media.isSharing
+                ? "bg-accent text-white hover:opacity-90"
+                : "bg-white/12 text-white hover:bg-white/20"
+            }`}
+          >
+            <svg viewBox="0 0 20 20" className="h-4 w-4 fill-current" aria-hidden>
+              <path d="M2.5 4A1.5 1.5 0 0 1 4 2.5h12A1.5 1.5 0 0 1 17.5 4v8.5A1.5 1.5 0 0 1 16 14h-4.5v2h2.5v1.5h-8V16h2.5v-2H4a1.5 1.5 0 0 1-1.5-1.5V4Zm7.5 2.2-2.7 2.8h1.9v2.8h1.6V9h1.9L10 6.2Z" />
+            </svg>
+            <span>
+              {media.isSharing
+                ? "Stop sharing"
+                : media.activeShare
+                  ? `${media.activeShare.name} sharing`
+                  : "Share"}
+            </span>
+          </button>
+
+          <div className="flex items-center gap-1.5 rounded-xl border border-white/15 bg-zinc-800 px-2.5 py-1.5">
+            <span
+              className={`h-2 w-2 rounded-full ${
+                status === "free"
+                  ? "bg-emerald-400"
+                  : status === "busy"
+                    ? "bg-red-500"
+                    : "bg-amber-400"
+              }`}
+              aria-hidden
+            />
+            <select
+              aria-label="Your status"
+              data-testid="status-select"
+              value={status}
+              onChange={(e) => changeStatus(e.target.value as Status)}
+              className="bg-zinc-800 text-xs font-medium text-white focus:outline-none"
+            >
+              <option value="free">Free</option>
+              <option value="busy">Busy</option>
+              <option value="away">Away</option>
+            </select>
+          </div>
+
+          <button
+            type="button"
+            data-testid="chat-toggle"
+            title="Chat & People (C)"
+            onClick={() => setPanelOpen((o) => !o)}
+            aria-pressed={panelOpen}
+            className={`flex items-center gap-1.5 rounded-xl px-3 py-2 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+              panelOpen ? "bg-accent text-white" : "bg-white/12 text-white hover:bg-white/20"
+            }`}
+          >
+            <svg viewBox="0 0 20 20" className="h-4 w-4 fill-current" aria-hidden>
+              <path d="M3 4.5A1.5 1.5 0 0 1 4.5 3h11A1.5 1.5 0 0 1 17 4.5v8A1.5 1.5 0 0 1 15.5 14H8l-3.5 3v-3H4.5A1.5 1.5 0 0 1 3 12.5v-8Z" />
+            </svg>
+            <span>Chat</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="profile-toggle"
+            onClick={() => setProfileOpen(true)}
+            className="flex items-center gap-1.5 rounded-xl bg-white/12 px-3 py-2 font-medium text-white hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            <svg viewBox="0 0 20 20" className="h-4 w-4 fill-current" aria-hidden>
+              <path d="M10 3a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Zm-6 13.2c0-2.6 2.7-4.2 6-4.2s6 1.6 6 4.2V17H4v-.8Z" />
+            </svg>
+            <span className="hidden md:inline">Profile</span>
+          </button>
+
+          {selfIsOwner && (
+            <button
+              type="button"
+              data-testid="manage-toggle"
+              onClick={() => setManageOpen(true)}
+              className="flex items-center gap-1.5 rounded-xl bg-white/12 px-3 py-2 font-medium text-white hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              <span>Manage</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => void room.leave(true)}
+            className="flex items-center gap-1.5 rounded-xl bg-red-600/90 px-3 py-2 font-medium text-white hover:bg-red-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
+          >
+            <span>Leave</span>
+          </button>
+        </div>
       </div>
     </div>
   );

@@ -82,17 +82,17 @@ export function VideoTiles({
   return (
     <div
       data-testid="video-tiles"
-      className="pointer-events-auto flex max-w-full items-center gap-2 overflow-x-auto pb-1"
+      className="pointer-events-auto flex max-w-full items-center gap-2.5 overflow-x-auto px-2 py-1"
     >
       {/* Self tile */}
-      <div className="relative flex h-16 w-28 shrink-0 flex-col items-center justify-center overflow-hidden rounded-lg border border-white/20 bg-zinc-900/85 text-white shadow">
+      <div className="relative flex h-24 w-40 shrink-0 flex-col items-center justify-center overflow-hidden rounded-xl border border-white/20 bg-zinc-900/90 text-white shadow-lg">
         {localVideoTrack ? (
           <TrackVideo track={localVideoTrack} mirrored />
         ) : (
-          <AvatarBadge id={selfAvatarId} size={32} />
+          <AvatarBadge id={selfAvatarId} size={42} />
         )}
-        <div className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-black/65 px-1.5 py-0.5 text-[10px]">
-          <span className="truncate">{selfName}</span>
+        <div className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-black/70 px-2 py-0.5 text-[11px]">
+          <span className="truncate font-medium">{selfName}</span>
           <span className={micEnabled ? "text-emerald-400" : "text-white/50"}>
             {micEnabled ? "LIVE" : "OFF"}
           </span>
@@ -106,14 +106,14 @@ export function VideoTiles({
           data-testid="tile-demo-bot"
           onClick={demoBotTile.onToggleMute}
           title={demoBotTile.muted ? "Unmute Demo Bot" : "Mute Demo Bot"}
-          className="relative flex h-16 w-28 shrink-0 flex-col items-center justify-center overflow-hidden rounded-lg border border-emerald-400/60 bg-teal-950/90 text-white shadow hover:border-emerald-300"
+          className="relative flex h-24 w-40 shrink-0 flex-col items-center justify-center overflow-hidden rounded-xl border border-emerald-400/60 bg-teal-950/90 text-white shadow-lg hover:border-emerald-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
         >
-          <span className="absolute left-1 top-1 rounded bg-emerald-500/90 px-1 text-[8px] font-bold uppercase text-black">
+          <span className="absolute left-1.5 top-1.5 rounded bg-emerald-500/90 px-1.5 py-0.5 text-[9px] font-bold uppercase text-black">
             Bot
           </span>
-          <AvatarBadge id={demoBotTile.avatarId} size={32} />
-          <div className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-black/65 px-1.5 py-0.5 text-[10px]">
-            <span className="truncate">{demoBotTile.name}</span>
+          <AvatarBadge id={demoBotTile.avatarId} size={42} />
+          <div className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-black/70 px-2 py-0.5 text-[11px]">
+            <span className="truncate font-medium">{demoBotTile.name}</span>
             <span className={demoBotTile.muted ? "text-white/50" : "text-emerald-400"}>
               {demoBotTile.muted ? "Muted" : `${Math.round(demoBotTile.volume * 100)}%`}
             </span>
@@ -126,15 +126,15 @@ export function VideoTiles({
         <div
           key={tile.sessionId}
           data-testid={`tile-${tile.name}`}
-          className="relative flex h-16 w-28 shrink-0 flex-col items-center justify-center overflow-hidden rounded-lg border border-white/20 bg-zinc-900/85 text-white shadow"
+          className="relative flex h-24 w-40 shrink-0 flex-col items-center justify-center overflow-hidden rounded-xl border border-white/20 bg-zinc-900/90 text-white shadow-lg"
         >
           {tile.videoTrack && !tile.camMuted ? (
             <TrackVideo track={tile.videoTrack} />
           ) : (
-            <AvatarBadge id={tile.avatarId} size={32} />
+            <AvatarBadge id={tile.avatarId} size={42} />
           )}
-          <div className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-black/65 px-1.5 py-0.5 text-[10px]">
-            <span className="truncate">{tile.name}</span>
+          <div className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-black/70 px-2 py-0.5 text-[11px]">
+            <span className="truncate font-medium">{tile.name}</span>
             <span className={tile.micMuted ? "text-white/50" : "text-emerald-400"}>
               {tile.micMuted ? "Muted" : `${Math.round(tile.volume * 100)}%`}
             </span>
@@ -143,7 +143,7 @@ export function VideoTiles({
       ))}
 
       {audioOnlyCount > 0 && (
-        <div className="flex h-16 shrink-0 items-center rounded-lg border border-white/20 bg-zinc-900/80 px-3 text-[11px] text-white/85">
+        <div className="flex h-24 shrink-0 items-center rounded-xl border border-white/20 bg-zinc-900/85 px-3 text-xs text-white/85 shadow">
           +{audioOnlyCount} audio only
         </div>
       )}

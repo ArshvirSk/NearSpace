@@ -693,6 +693,28 @@ export class MediaController {
     await this.applyCam(enabled);
   }
 
+  async setAudioDevice(deviceId: string): Promise<void> {
+    this.audioDeviceId = deviceId || undefined;
+    if (this.lkRoom && deviceId) {
+      try {
+        await this.lkRoom.switchActiveDevice("audioinput", deviceId);
+      } catch {
+        if (this.micEnabled) await this.applyMic(true);
+      }
+    }
+  }
+
+  async setVideoDevice(deviceId: string): Promise<void> {
+    this.videoDeviceId = deviceId || undefined;
+    if (this.lkRoom && deviceId) {
+      try {
+        await this.lkRoom.switchActiveDevice("videoinput", deviceId);
+      } catch {
+        if (this.camEnabled) await this.applyCam(true);
+      }
+    }
+  }
+
   async startAudio(): Promise<void> {
     const lk = this.lkRoom;
     if (!lk) return;
