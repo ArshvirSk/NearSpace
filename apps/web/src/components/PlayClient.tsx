@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Client, type Room } from "@colyseus/sdk";
 import { AVATAR_COUNT, MAX_NAME_LENGTH, OfficeState, type JoinOptions } from "@nearspace/shared";
 import { DeviceCheck } from "@/components/DeviceCheck";
+import { ScreenShareView } from "@/components/ScreenShareView";
 import { VideoTiles } from "@/components/VideoTiles";
 import { createBus, type GameBus, type HudInfo } from "@/game/events";
 import { parsePublicEnv } from "@/lib/env";
@@ -17,9 +18,12 @@ const EMPTY_MEDIA: MediaSnapshot = {
   connection: "idle",
   errorMessage: null,
   deviceNotice: null,
+  shareError: null,
   areaId: "open",
   micEnabled: false,
   camEnabled: false,
+  isSharing: false,
+  activeShare: null,
   audioPlaybackBlocked: false,
   localVideoTrack: null,
   remoteTiles: [],
@@ -330,6 +334,24 @@ function Office({
           </div>
         )}
 
+        {media.shareError && (
+          <div
+            role="alert"
+            data-testid="share-error"
+            className="pointer-events-auto flex max-w-lg items-center gap-2 rounded-lg border border-amber-400/50 bg-zinc-900/90 px-3 py-2 text-xs text-amber-100 shadow"
+          >
+            <span>{media.shareError}</span>
+            <button
+              type="button"
+              aria-label="Dismiss screen share notice"
+              onClick={() => mediaRef.current?.dismissShareError()}
+              className="rounded border border-white/25 px-1.5 py-0.5 text-[10px] hover:bg-white/10"
+            >
+              ×
+            </button>
+          </div>
+        )}
+
         {media.audioPlaybackBlocked && media.connection === "connected" && (
           <button
             type="button"
@@ -340,6 +362,13 @@ function Office({
           </button>
         )}
       </div>
+
+      {media.activeShare && (
+        <ScreenShareView
+          share={media.activeShare}
+          onStop={() => void mediaRef.current?.stopShare()}
+        />
+      )}
 
       {/* Bottom controls */}
       <div className="pointer-events-auto absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-xl border border-white/15 bg-zinc-900/85 px-3 py-2 text-xs text-white shadow-lg backdrop-blur">
@@ -368,6 +397,30 @@ function Office({
           }`}
         >
           {media.camEnabled ? "Cam LIVE" : "Cam OFF"}
+        </button>
+        <button
+          type="button"
+          data-testid="share-button"
+          onClick={() => {
+            if (media.isSharing) void mediaRef.current?.stopShare();
+            else mediaRef.current?.requestShare();
+          }}
+          disabled={
+            media.connection !== "connected" ||
+            (media.activeShare !== null && !media.activeShare.isSelf)
+          }
+          aria-pressed={media.isSharing}
+          className={`rounded-lg px-3 py-2 font-medium disabled:opacity-40 ${
+            media.isSharing
+              ? "bg-accent text-white hover:opacity-90"
+              : "bg-white/15 text-white hover:bg-white/25"
+          }`}
+        >
+          {media.isSharing
+            ? "Stop sharing"
+            : media.activeShare
+              ? `${media.activeShare.name} sharing`
+              : "Share screen"}
         </button>
         <button
           type="button"

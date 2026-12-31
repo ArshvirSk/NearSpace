@@ -5,17 +5,19 @@ import {
   type MediaTokenPayload,
   type OfficeState,
   type ServerErrorPayload,
+  type ShareDeniedPayload,
+  type ShareGrantedPayload,
 } from "@nearspace/shared";
 import {
   Room as LiveKitRoom,
   RoomEvent,
   Track,
+  type LocalVideoTrack,
   type RemoteAudioTrack,
   type RemoteParticipant,
   type RemoteTrack,
   type RemoteTrackPublication,
   type RemoteVideoTrack,
-  type LocalVideoTrack,
 } from "livekit-client";
 import { classifyMediaError, describeMediaError, type InitialMediaPrefs } from "./deviceCheck";
 
@@ -35,13 +37,23 @@ export interface RemoteTile {
   camMuted: boolean;
 }
 
+export interface ActiveScreenShare {
+  sessionId: string;
+  name: string;
+  isSelf: boolean;
+  videoTrack: LocalVideoTrack | RemoteVideoTrack | null;
+}
+
 export interface MediaSnapshot {
   connection: MediaConnectionState;
   errorMessage: string | null;
   deviceNotice: string | null;
+  shareError: string | null;
   areaId: string;
   micEnabled: boolean;
   camEnabled: boolean;
+  isSharing: boolean;
+  activeShare: ActiveScreenShare | null;
   audioPlaybackBlocked: boolean;
   localVideoTrack: LocalVideoTrack | null;
   remoteTiles: RemoteTile[];
@@ -65,10 +77,13 @@ export class MediaController {
   private connection: MediaConnectionState = "idle";
   private errorMessage: string | null = null;
   private deviceNotice: string | null = null;
+  private shareError: string | null = null;
   private micWanted: boolean;
   private camWanted: boolean;
   private micEnabled = false;
   private camEnabled = false;
+  private isSharing = false;
+  private activeShare: ActiveScreenShare | null = null;
   private audioDeviceId?: string;
   private videoDeviceId?: string;
   private audioPlaybackBlocked = false;
@@ -104,6 +119,17 @@ export class MediaController {
       this.colyseusRoom.onMessage(MSG.mediaToken, (payload: MediaTokenPayload) => {
         void this.handleToken(payload);
       }),
+      this.colyseusRoom.onMessage(MSG.shareGranted, (payload: ShareGrantedPayload) => {
+        void this.handleShareGranted(payload);
+      }),
+      this.colyseusRoom.onMessage(MSG.shareDenied, (payload: ShareDeniedPayload) => {
+        if (this.destroyed || payload.areaId !== this.selfAreaId()) return;
+        this.shareError =
+          payload.reason === "area_busy"
+            ? `${payload.holderName ?? "Someone"} is already sharing in this area.`
+            : "Screen sharing is unavailable right now.";
+        this.emit();
+      }),
       this.colyseusRoom.onMessage(MSG.error, (payload: ServerErrorPayload) => {
         if (payload.scope !== "media") return;
         if (this.destroyed) return;
@@ -137,9 +163,14 @@ export class MediaController {
       this.connection,
       this.errorMessage ?? "",
       this.deviceNotice ?? "",
+      this.shareError ?? "",
       this.currentAreaId,
       this.micEnabled ? "1" : "0",
       this.camEnabled ? "1" : "0",
+      this.isSharing ? "1" : "0",
+      this.activeShare
+        ? `${this.activeShare.sessionId}:${this.activeShare.videoTrack?.sid ?? ""}:${this.activeShare.isSelf ? 1 : 0}`
+        : "",
       this.audioPlaybackBlocked ? "1" : "0",
       this.localVideoTrack?.sid ?? "",
       ...this.remoteTiles.map(
@@ -153,9 +184,12 @@ export class MediaController {
       connection: this.connection,
       errorMessage: this.errorMessage,
       deviceNotice: this.deviceNotice,
+      shareError: this.shareError,
       areaId: this.currentAreaId,
       micEnabled: this.micEnabled,
       camEnabled: this.camEnabled,
+      isSharing: this.isSharing,
+      activeShare: this.activeShare,
       audioPlaybackBlocked: this.audioPlaybackBlocked,
       localVideoTrack: this.localVideoTrack,
       remoteTiles: this.remoteTiles,
@@ -184,6 +218,8 @@ export class MediaController {
     this.localVideoTrack = null;
     this.micEnabled = false;
     this.camEnabled = false;
+    this.isSharing = false;
+    this.activeShare = null;
     if (room) {
       room.removeAllListeners();
       try {
@@ -217,6 +253,11 @@ export class MediaController {
         if (this.generation !== myGen) return;
         if (track.kind === Track.Kind.Audio && pub.source === Track.Source.Microphone) {
           this.attachAudio(p.identity, track as RemoteAudioTrack);
+        } else if (
+          track.kind === Track.Kind.Audio &&
+          pub.source === Track.Source.ScreenShareAudio
+        ) {
+          this.attachAudio(`share:${p.identity}`, track as RemoteAudioTrack);
         }
         this.syncSubscriptions();
       },
@@ -227,6 +268,8 @@ export class MediaController {
         if (this.generation !== myGen) return;
         if (pub.source === Track.Source.Microphone) {
           this.detachAudio(p.identity);
+        } else if (pub.source === Track.Source.ScreenShareAudio) {
+          this.detachAudio(`share:${p.identity}`);
         }
         this.syncSubscriptions();
       },
@@ -237,6 +280,7 @@ export class MediaController {
     room.on(RoomEvent.TrackUnpublished, (_pub: RemoteTrackPublication, p: RemoteParticipant) => {
       if (this.generation !== myGen) return;
       this.detachAudio(p.identity);
+      this.detachAudio(`share:${p.identity}`);
       this.syncSubscriptions();
     });
     room.on(RoomEvent.ParticipantConnected, () => {
@@ -245,6 +289,7 @@ export class MediaController {
     room.on(RoomEvent.ParticipantDisconnected, (p: RemoteParticipant) => {
       if (this.generation !== myGen) return;
       this.detachAudio(p.identity);
+      this.detachAudio(`share:${p.identity}`);
       this.syncSubscriptions();
     });
     room.on(RoomEvent.TrackMuted, () => {
@@ -256,8 +301,15 @@ export class MediaController {
     room.on(RoomEvent.LocalTrackPublished, () => {
       if (this.generation === myGen) this.syncLocalState();
     });
-    room.on(RoomEvent.LocalTrackUnpublished, () => {
-      if (this.generation === myGen) this.syncLocalState();
+    room.on(RoomEvent.LocalTrackUnpublished, (pub) => {
+      if (this.generation !== myGen) return;
+      // If user clicked the browser's native "Stop sharing" control, notify the server.
+      if (pub.source === Track.Source.ScreenShare && this.isSharing) {
+        this.isSharing = false;
+        this.colyseusRoom.send(MSG.shareStop, {});
+      }
+      this.syncLocalState();
+      this.syncSubscriptions();
     });
     room.on(RoomEvent.AudioPlaybackStatusChanged, () => {
       if (this.generation !== myGen) return;
@@ -362,6 +414,13 @@ export class MediaController {
     const peerById = new Map(peers.map((p) => [p.id, p]));
     const proxByUserId = new Map(prox.peers.map((p) => [p.userId, p]));
 
+    const sharerSessionId = String(this.colyseusRoom.state.shares.get(self.areaId) ?? "") || null;
+    const sharerPlayer = sharerSessionId
+      ? this.colyseusRoom.state.players.get(sharerSessionId)
+      : undefined;
+    const sharerUserId =
+      sharerPlayer && sharerPlayer.areaId === self.areaId ? sharerPlayer.userId : null;
+
     const lk = this.lkRoom;
     const participantByIdentity = new Map<string, RemoteParticipant>();
     if (lk && this.connection === "connected") {
@@ -370,6 +429,8 @@ export class MediaController {
         const target = proxByUserId.get(p.identity);
         const micPub = p.getTrackPublication(Track.Source.Microphone);
         const camPub = p.getTrackPublication(Track.Source.Camera);
+        const sharePub = p.getTrackPublication(Track.Source.ScreenShare);
+        const shareAudioPub = p.getTrackPublication(Track.Source.ScreenShareAudio);
 
         if (micPub) {
           const wantAudio = target !== undefined;
@@ -390,7 +451,48 @@ export class MediaController {
             camPub.setSubscribed(wantVideo);
           }
         }
+        // Only subscribe to the screen share authorized by the server for this area.
+        const isAreaSharer = sharerUserId !== null && p.identity === sharerUserId;
+        if (sharePub && sharePub.isSubscribed !== isAreaSharer) {
+          sharePub.setSubscribed(isAreaSharer);
+        }
+        if (shareAudioPub) {
+          if (shareAudioPub.isSubscribed !== isAreaSharer) {
+            shareAudioPub.setSubscribed(isAreaSharer);
+          }
+          if (!isAreaSharer) {
+            this.detachAudio(`share:${p.identity}`);
+          } else if (shareAudioPub.track && shareAudioPub.track.kind === Track.Kind.Audio) {
+            const audioTrack = shareAudioPub.track as RemoteAudioTrack;
+            this.attachAudio(`share:${p.identity}`, audioTrack);
+            audioTrack.setVolume(1);
+          }
+        }
       }
+    }
+
+    if (sharerSessionId && sharerPlayer && sharerPlayer.areaId === self.areaId) {
+      const isSelf = sharerSessionId === this.colyseusRoom.sessionId;
+      let videoTrack: LocalVideoTrack | RemoteVideoTrack | null = null;
+      if (isSelf) {
+        const pub = lk?.localParticipant.getTrackPublication(Track.Source.ScreenShare);
+        videoTrack = pub?.videoTrack ? (pub.videoTrack as LocalVideoTrack) : null;
+      } else {
+        const lkP = participantByIdentity.get(sharerPlayer.userId);
+        const pub = lkP?.getTrackPublication(Track.Source.ScreenShare);
+        videoTrack =
+          pub?.isSubscribed && pub.track?.kind === Track.Kind.Video
+            ? (pub.track as RemoteVideoTrack)
+            : null;
+      }
+      this.activeShare = {
+        sessionId: sharerSessionId,
+        name: sharerPlayer.name,
+        isSelf,
+        videoTrack,
+      };
+    } else {
+      this.activeShare = null;
     }
 
     this.remoteTiles = prox.peers.map((pr) => {
@@ -524,6 +626,61 @@ export class MediaController {
     } catch {
       // Browser may still require a direct click.
     }
+  }
+
+  private async handleShareGranted(payload: ShareGrantedPayload): Promise<void> {
+    if (this.destroyed || payload.areaId !== this.selfAreaId()) {
+      this.colyseusRoom.send(MSG.shareStop, {});
+      return;
+    }
+    const lp = this.lkRoom?.localParticipant;
+    if (!lp || this.connection !== "connected") {
+      this.colyseusRoom.send(MSG.shareStop, {});
+      this.shareError = "Connect to audio and video before sharing your screen.";
+      this.emit();
+      return;
+    }
+    try {
+      this.shareError = null;
+      await lp.setScreenShareEnabled(true, { audio: true });
+      this.isSharing = true;
+      this.syncSubscriptions();
+    } catch {
+      // User cancelled the screen picker or browser blocked capture: release the server lock.
+      this.isSharing = false;
+      this.colyseusRoom.send(MSG.shareStop, {});
+      this.emit();
+    }
+  }
+
+  requestShare(): void {
+    if (this.connection !== "connected") {
+      this.shareError = "Audio and video must be connected to share your screen.";
+      this.emit();
+      return;
+    }
+    this.shareError = null;
+    this.emit();
+    this.colyseusRoom.send(MSG.shareRequest, {});
+  }
+
+  async stopShare(): Promise<void> {
+    this.isSharing = false;
+    const lp = this.lkRoom?.localParticipant;
+    if (lp && lp.isScreenShareEnabled) {
+      try {
+        await lp.setScreenShareEnabled(false);
+      } catch {
+        // Ignore stop errors.
+      }
+    }
+    this.colyseusRoom.send(MSG.shareStop, {});
+    this.syncSubscriptions();
+  }
+
+  dismissShareError(): void {
+    this.shareError = null;
+    this.emit();
   }
 
   dismissDeviceNotice(): void {

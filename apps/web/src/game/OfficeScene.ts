@@ -58,6 +58,7 @@ export class OfficeScene extends Phaser.Scene {
   private keys!: Record<"W" | "A" | "S" | "D", Phaser.Input.Keyboard.Key>;
   private cursors!: Phaser.Types.Input.Keyboard.CursorKeys;
   private others = new Map<string, Figure>();
+  private privateLabels = new Map<string, Phaser.GameObjects.Text>();
 
   constructor() {
     super("office");
@@ -83,6 +84,23 @@ export class OfficeScene extends Phaser.Scene {
     if (!tileset) throw new Error("tileset missing");
     for (const [depth, name] of ["floor", "walls", "furniture"].entries()) {
       map.createLayer(name, tileset, 0, 0)?.setDepth(depth);
+    }
+
+    // Subtle zone labels directly on the floor; private rooms also display live occupancy.
+    for (const a of officeMap.areas) {
+      const labelText = a.isPrivate ? `${a.name} · Private (0)` : a.name;
+      const t = this.add
+        .text(a.x + a.width / 2, a.y + (a.isPrivate ? 18 : 16), labelText, {
+          fontFamily: "system-ui, sans-serif",
+          fontSize: "12px",
+          fontStyle: a.isPrivate ? "bold" : "normal",
+          color: a.isPrivate ? "#1e3a8a" : "#4b5563",
+          backgroundColor: a.isPrivate ? "#ffffffcc" : "#ffffff88",
+          padding: { x: 6, y: 2 },
+        })
+        .setOrigin(0.5, 0)
+        .setDepth(4);
+      if (a.isPrivate) this.privateLabels.set(a.areaId, t);
     }
 
     // One walking animation per avatar and direction.
@@ -264,6 +282,17 @@ export class OfficeScene extends Phaser.Scene {
   private updateHud(time: number) {
     if (time - this.lastHudAt < 200) return;
     this.lastHudAt = time;
+    // Update occupancy badges on private room labels.
+    for (const a of officeMap.areas) {
+      if (!a.isPrivate) continue;
+      const label = this.privateLabels.get(a.areaId);
+      if (!label) continue;
+      let count = 0;
+      for (const p of this.room.state.players.values()) {
+        if (p.areaId === a.areaId) count += 1;
+      }
+      label.setText(`${a.name} · Private (${count})`);
+    }
     const self = this.room.state.players.get(this.room.sessionId);
     this.bus.emit("hud", {
       x: Math.round(this.pos.x),
