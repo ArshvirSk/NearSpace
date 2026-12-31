@@ -129,11 +129,13 @@ export class OfficeScene extends Phaser.Scene {
 
     const kb = this.input.keyboard;
     if (!kb) throw new Error("keyboard input unavailable");
+    kb.disableGlobalCapture();
     this.cursors = kb.createCursorKeys();
     this.keys = kb.addKeys("W,A,S,D") as typeof this.keys;
 
     // Click to move: walk along a tile path. Any key press cancels it.
     this.input.on("pointerdown", (pointer: Phaser.Input.Pointer) => {
+      if (this.isTypingInInput()) return;
       this.path = findPath(officeMap, this.pos, { x: pointer.worldX, y: pointer.worldY });
     });
 
@@ -184,14 +186,24 @@ export class OfficeScene extends Phaser.Scene {
     this.updateHud(time);
   }
 
+  private isTypingInInput(): boolean {
+    const el = document.activeElement;
+    if (!(el instanceof HTMLElement)) return false;
+    const tag = el.tagName;
+    return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable;
+  }
+
   private updateSelf(time: number, deltaMs: number) {
     const dt = Math.min(deltaMs, 100) / 1000;
+    const typing = this.isTypingInInput();
     let vx = 0;
     let vy = 0;
-    if (this.cursors.left.isDown || this.keys.A.isDown) vx -= 1;
-    if (this.cursors.right.isDown || this.keys.D.isDown) vx += 1;
-    if (this.cursors.up.isDown || this.keys.W.isDown) vy -= 1;
-    if (this.cursors.down.isDown || this.keys.S.isDown) vy += 1;
+    if (!typing) {
+      if (this.cursors.left.isDown || this.keys.A.isDown) vx -= 1;
+      if (this.cursors.right.isDown || this.keys.D.isDown) vx += 1;
+      if (this.cursors.up.isDown || this.keys.W.isDown) vy -= 1;
+      if (this.cursors.down.isDown || this.keys.S.isDown) vy += 1;
+    }
 
     if (vx !== 0 || vy !== 0) {
       this.path = [];
