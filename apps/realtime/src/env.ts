@@ -6,6 +6,8 @@ const serverEnvSchema = z.object({
   LIVEKIT_URL: z.string().trim().optional(),
   LIVEKIT_API_KEY: z.string().trim().optional(),
   LIVEKIT_API_SECRET: z.string().trim().optional(),
+  SUPABASE_URL: z.string().trim().optional(),
+  SUPABASE_SERVICE_ROLE_KEY: z.string().trim().optional(),
 });
 
 export type ServerEnv = z.infer<typeof serverEnvSchema>;
@@ -26,4 +28,24 @@ export function livekitConfigFromEnv(env: ServerEnv): {
     apiKey: env.LIVEKIT_API_KEY,
     apiSecret: env.LIVEKIT_API_SECRET,
   };
+}
+
+export function supabaseConfigFromEnv(env: ServerEnv): {
+  url: string;
+  serviceRoleKey: string;
+} | null {
+  if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) return null;
+  if (!/^https?:\/\//.test(env.SUPABASE_URL)) return null;
+  return {
+    url: env.SUPABASE_URL,
+    serviceRoleKey: env.SUPABASE_SERVICE_ROLE_KEY,
+  };
+}
+
+export function allowedOriginsFromEnv(env: ServerEnv): Set<string> {
+  return new Set(
+    env.ALLOWED_ORIGINS.split(",")
+      .map((s) => s.trim())
+      .filter(Boolean),
+  );
 }

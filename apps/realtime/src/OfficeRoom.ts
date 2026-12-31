@@ -1,5 +1,8 @@
 import { Room, ServerError, type Client } from "@colyseus/core";
 import {
+  CHAT_HISTORY_ON_JOIN,
+  CHAT_RATE_MAX,
+  CHAT_RATE_WINDOW_MS,
   MAX_PEOPLE_PER_OFFICE,
   MEDIA_TOKEN_RATE_MAX,
   MEDIA_TOKEN_RATE_WINDOW_MS,
@@ -8,6 +11,7 @@ import {
   PlayerState,
   RateLimiter,
   areaAt,
+  chatMessageSchema,
   createMoveBudget,
   emptyMessageSchema,
   isBoxBlocked,
@@ -15,20 +19,40 @@ import {
   mediaTokenRequestSchema,
   moveMessageSchema,
   officeMap,
+  ownerRemoveSchema,
+  statusMessageSchema,
   validateMove,
-  type JoinOptions,
+  type ChatHistoryPayload,
+  type ChatRecord,
   type MoveBudget,
   type MoveCorrection,
+  type RemovedPayload,
   type ServerErrorPayload,
   type ShareDeniedPayload,
   type ShareGrantedPayload,
 } from "@nearspace/shared";
 import { LiveKitMediaService, MediaServiceError, type MediaService } from "./media";
+import { InMemoryDataStore, type DataStore } from "./store";
 
 interface Motion {
   budget: MoveBudget;
   /** Moves tagged with an older epoch are dropped. Bumped on every correction. */
   epoch: number;
+}
+
+interface VerifiedAuth {
+  name: string;
+  avatarId: number;
+  userId: string;
+  isOwner: boolean;
+  isAnonymous: boolean;
+}
+
+export interface OfficeRoomCreateOptions {
+  roomId?: string;
+  officeId?: string;
+  ownerId?: string | null;
+  isDemo?: boolean;
 }
 
 /** Picks a free spot at or near the spawn so two joiners do not stack on one pixel. */
@@ -46,19 +70,34 @@ function pickSpawn(taken: { x: number; y: number }[]) {
   return { x, y };
 }
 
-export function createOfficeRoom(media: MediaService = new LiveKitMediaService(null)) {
+export function createOfficeRoom(
+  media: MediaService = new LiveKitMediaService(null),
+  store: DataStore = new InMemoryDataStore(false),
+) {
   return class OfficeRoom extends Room<{ state: OfficeState }> {
     override maxClients = MAX_PEOPLE_PER_OFFICE;
     /** Offices are created explicitly, so an empty one must not vanish (and a full one must not fork). */
     override autoDispose = false;
     override state = new OfficeState();
+    private officeId = "main";
+    private ownerId: string | null = null;
+    private authBySession = new Map<string, VerifiedAuth>();
     private motion = new Map<string, Motion>();
     private tokenLimiter = new RateLimiter(MEDIA_TOKEN_RATE_MAX, MEDIA_TOKEN_RATE_WINDOW_MS);
+    private chatLimiter = new RateLimiter(CHAT_RATE_MAX, CHAT_RATE_WINDOW_MS);
     /** Tracks which LiveKit area each session currently holds a token for, so we can evict on leave. */
     private activeMediaArea = new Map<string, string>();
+    /** Local fallback chat history when Supabase is not configured. */
+    private fallbackChat = new InMemoryDataStore(false);
 
-    override onCreate(options?: { roomId?: string }) {
+    private chatStore(): DataStore {
+      return store.isConfigured() ? store : this.fallbackChat;
+    }
+
+    override onCreate(options?: OfficeRoomCreateOptions) {
       if (options?.roomId) this.roomId = options.roomId;
+      this.officeId = options?.officeId ?? this.roomId;
+      this.ownerId = options?.ownerId ?? null;
       this.patchRate = 50;
       this.maxMessagesPerSecond = 40;
 
@@ -97,7 +136,116 @@ export function createOfficeRoom(media: MediaService = new LiveKitMediaService(n
         if (nextArea !== prevArea) {
           this.releaseShare(client.sessionId, player.userId, prevArea, false);
           this.evictMedia(client.sessionId, player.userId, prevArea);
+          void this.sendChatHistory(client, "area", nextArea);
         }
+      });
+
+      this.onMessage(MSG.status, (client, raw: unknown) => {
+        const parsed = statusMessageSchema.safeParse(raw);
+        if (!parsed.success) return;
+        const player = this.state.players.get(client.sessionId);
+        if (!player) return;
+        player.status = parsed.data.status;
+      });
+
+      this.onMessage(MSG.chat, async (client, raw: unknown) => {
+        const parsed = chatMessageSchema.safeParse(raw);
+        if (!parsed.success) return;
+        const player = this.state.players.get(client.sessionId);
+        if (!player) return;
+
+        if (!this.chatLimiter.allow(client.sessionId)) {
+          const err: ServerErrorPayload = {
+            code: "rate_limited",
+            scope: "chat",
+            message: "You are sending messages too fast. Please wait a moment.",
+          };
+          client.send(MSG.error, err);
+          console.log(`chat rate-limited office=${this.officeId} session=${client.sessionId}`);
+          return;
+        }
+
+        const targetArea = parsed.data.scope === "office" ? "office" : player.areaId;
+        let record: ChatRecord;
+        try {
+          record = await this.chatStore().insertMessage({
+            officeId: this.officeId,
+            areaId: targetArea,
+            userId: player.userId,
+            displayName: player.name,
+            body: parsed.data.body,
+          });
+        } catch {
+          const err: ServerErrorPayload = {
+            code: "chat_failed",
+            scope: "chat",
+            message: "Message could not be sent. Please try again.",
+          };
+          client.send(MSG.error, err);
+          console.log(`chat insert failed office=${this.officeId} area=${targetArea}`);
+          return;
+        }
+
+        // Never log chat text — metadata only.
+        for (const recipient of this.clients) {
+          const rp = this.state.players.get(recipient.sessionId);
+          if (!rp) continue;
+          if (targetArea === "office" || rp.areaId === targetArea) {
+            recipient.send(MSG.chatNew, record);
+          }
+        }
+      });
+
+      this.onMessage(MSG.ownerRemove, async (client, raw: unknown) => {
+        const parsed = ownerRemoveSchema.safeParse(raw);
+        if (!parsed.success) return;
+        const caller = this.state.players.get(client.sessionId);
+        const callerAuth = this.authBySession.get(client.sessionId);
+        if (!caller || !callerAuth) return;
+
+        // Re-check ownership on every owner action.
+        let authorized = false;
+        if (store.isConfigured()) {
+          const office = await store.getOfficeById(this.officeId);
+          authorized = Boolean(
+            office && !callerAuth.isAnonymous && office.ownerId === caller.userId,
+          );
+        } else {
+          authorized = caller.isOwner;
+        }
+        if (!authorized) {
+          const err: ServerErrorPayload = {
+            code: "forbidden",
+            scope: "room",
+            message: "Only the office owner can remove people.",
+          };
+          client.send(MSG.error, err);
+          console.log(`owner remove denied office=${this.officeId} session=${client.sessionId}`);
+          return;
+        }
+
+        const targetSessionId = parsed.data.sessionId;
+        if (targetSessionId === client.sessionId) return;
+        const targetPlayer = this.state.players.get(targetSessionId);
+        if (!targetPlayer) return;
+
+        if (store.isConfigured()) {
+          try {
+            await store.blockUser(this.officeId, targetPlayer.userId);
+          } catch {
+            console.log(`block user failed office=${this.officeId}`);
+          }
+        }
+        this.releaseShare(targetSessionId, targetPlayer.userId, targetPlayer.areaId, true);
+        this.evictMedia(targetSessionId, targetPlayer.userId, targetPlayer.areaId);
+
+        const targetClient = this.clients.find((c) => c.sessionId === targetSessionId);
+        if (targetClient) {
+          const payload: RemovedPayload = { reason: "Removed by the office owner." };
+          targetClient.send(MSG.removed, payload);
+          targetClient.leave(4003);
+        }
+        console.log(`owner removed office=${this.officeId} target=${targetSessionId}`);
       });
 
       this.onMessage(MSG.shareRequest, async (client, raw: unknown) => {
@@ -243,6 +391,21 @@ export function createOfficeRoom(media: MediaService = new LiveKitMediaService(n
       });
     }
 
+    private async sendChatHistory(client: Client, scope: "office" | "area", areaId: string) {
+      const lookupArea = scope === "office" ? "office" : areaId;
+      try {
+        const messages = await this.chatStore().listMessages(
+          this.officeId,
+          lookupArea,
+          CHAT_HISTORY_ON_JOIN,
+        );
+        const payload: ChatHistoryPayload = { scope, areaId: lookupArea, messages };
+        client.send(MSG.chatHistory, payload);
+      } catch {
+        console.log(`chat history failed office=${this.officeId} area=${lookupArea}`);
+      }
+    }
+
     private evictMedia(sessionId: string, identity: string, areaId: string) {
       if (this.activeMediaArea.get(sessionId) === areaId) {
         this.activeMediaArea.delete(sessionId);
@@ -267,26 +430,67 @@ export function createOfficeRoom(media: MediaService = new LiveKitMediaService(n
       console.log(`share stopped office=${this.roomId} area=${areaId} session=${sessionId}`);
     }
 
-    /** Validates the join options before a seat is used. */
-    override onAuth(_client: Client, options: unknown): JoinOptions {
+    /** Validates join options, Supabase JWT, invite code and block list before a seat is used. */
+    override async onAuth(client: Client, options: unknown): Promise<VerifiedAuth> {
       const parsed = joinOptionsSchema.safeParse(options);
       if (!parsed.success) throw new ServerError(400, "invalid_join_options");
-      return parsed.data;
+      const opts = parsed.data;
+
+      if (!store.isConfigured()) {
+        return {
+          name: opts.name,
+          avatarId: opts.avatarId,
+          userId: client.sessionId,
+          isOwner: false,
+          isAnonymous: true,
+        };
+      }
+
+      if (!opts.accessToken) throw new ServerError(401, "unauthorized");
+      const user = await store.verifyUser(opts.accessToken);
+      if (!user) throw new ServerError(401, "unauthorized");
+
+      if (opts.inviteCode) {
+        const office = await store.findOfficeByInviteCode(opts.inviteCode);
+        if (!office || office.id !== this.officeId) {
+          throw new ServerError(403, "invalid_invite");
+        }
+        this.ownerId = office.ownerId;
+      }
+
+      const blocked = await store.isBlocked(this.officeId, user.userId);
+      if (blocked) throw new ServerError(403, "blocked");
+
+      const isOwner = !user.isAnonymous && this.ownerId !== null && user.userId === this.ownerId;
+      return {
+        name: opts.name,
+        avatarId: opts.avatarId,
+        userId: user.userId,
+        isOwner,
+        isAnonymous: user.isAnonymous,
+      };
     }
 
-    override onJoin(client: Client, _options: unknown, auth: JoinOptions) {
+    override onJoin(client: Client, _options: unknown, auth: VerifiedAuth) {
       const taken = [...this.state.players.values()].map((p) => ({ x: p.x, y: p.y }));
       const spot = pickSpawn(taken);
       const player = new PlayerState();
-      player.userId = client.sessionId; // replaced by the Supabase user id in Phase 4
+      player.userId = auth.userId;
       player.name = auth.name;
       player.avatarId = auth.avatarId;
+      player.isOwner = auth.isOwner;
+      player.status = "free";
       player.x = spot.x;
       player.y = spot.y;
       player.areaId = areaAt(officeMap, spot.x, spot.y);
       this.state.players.set(client.sessionId, player);
+      this.authBySession.set(client.sessionId, auth);
       this.motion.set(client.sessionId, { budget: createMoveBudget(Date.now()), epoch: 0 });
-      console.log(`join session=${client.sessionId} people=${this.state.players.size}`);
+      void this.sendChatHistory(client, "office", "office");
+      void this.sendChatHistory(client, "area", player.areaId);
+      console.log(
+        `join office=${this.officeId} session=${client.sessionId} people=${this.state.players.size}`,
+      );
     }
 
     override onLeave(client: Client, code?: number) {
@@ -301,9 +505,13 @@ export function createOfficeRoom(media: MediaService = new LiveKitMediaService(n
         this.evictMedia(client.sessionId, player.userId, activeArea);
       }
       this.tokenLimiter.delete(client.sessionId);
+      this.chatLimiter.delete(client.sessionId);
+      this.authBySession.delete(client.sessionId);
       this.state.players.delete(client.sessionId);
       this.motion.delete(client.sessionId);
-      console.log(`leave session=${client.sessionId} code=${code ?? "n/a"}`);
+      console.log(
+        `leave office=${this.officeId} session=${client.sessionId} code=${code ?? "n/a"}`,
+      );
     }
   };
 }

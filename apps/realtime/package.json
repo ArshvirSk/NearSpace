@@ -15,6 +15,7 @@
     "@colyseus/schema": "^5.0.8",
     "@colyseus/ws-transport": "0.18.7",
     "@nearspace/shared": "workspace:*",
+    "@supabase/supabase-js": "2.121.0",
     "livekit-server-sdk": "2.21.0",
     "zod": "^4.6.7"
   },

@@ -20,6 +20,7 @@ import {
   type SetScreenShareInput,
 } from "./media";
 import { MAIN_OFFICE_ID, startServer } from "./server";
+import { InMemoryDataStore } from "./store";
 
 class FakeMediaService implements MediaService {
   configured = true;
@@ -90,7 +91,10 @@ let server: Awaited<ReturnType<typeof startServer>>;
 const url = `ws://localhost:${port}`;
 
 beforeAll(async () => {
-  server = await startServer(port, { mediaService: fakeMedia });
+  server = await startServer(port, {
+    mediaService: fakeMedia,
+    dataStore: new InMemoryDataStore(false),
+  });
 });
 beforeEach(() => {
   fakeMedia.reset();
