@@ -12,9 +12,12 @@ import {
   MSG,
   OfficeState,
   RECONNECT_WINDOW_S,
+  canEnterSlot,
   resolveOfficeSlots,
+  slotAt,
   type ChatHistoryPayload,
   type ChatRecord,
+  type Emote,
   type FloorTheme,
   type IdlePayload,
   type JoinOptions,
@@ -29,6 +32,7 @@ import {
   type ServerErrorPayload,
   type Status,
   type TemplateId,
+  type WaveReceivedPayload,
 } from "@nearspace/shared";
 import { ChatPeoplePanel, type PersonItem } from "@/components/ChatPeoplePanel";
 import { DeviceCheck } from "@/components/DeviceCheck";
@@ -713,6 +717,15 @@ function Office({
     slotId: string;
     slotName: string;
   } | null>(null);
+  const [selectedPerson, setSelectedPerson] = useState<{
+    sessionId: string;
+    name: string;
+    x: number;
+    y: number;
+    areaId: string;
+    status: string;
+  } | null>(null);
+  const [following, setFollowing] = useState<{ sessionId: string; name: string } | null>(null);
   const [demoTutorialDismissed, setDemoTutorialDismissed] = useState(false);
   const [demoMoved, setDemoMoved] = useState(false);
   const [demoMetBot, setDemoMetBot] = useState(false);
@@ -764,8 +777,28 @@ function Office({
       setManageOpen(true);
       setPanelOpen(false);
     });
-    return () => offSlot();
-  }, [bus]);
+    const offPerson = bus.on("personClicked", (person) => {
+      setSelectedPerson(person);
+    });
+    const offFollowStop = bus.on("followStopped", (info) => {
+      setFollowing(null);
+      if (info.reason === "restricted" && info.slotId && info.slotName) {
+        setRestrictedPrompt({ slotId: info.slotId, slotName: info.slotName });
+        showToast(`Stopped following — ${info.slotName} is closed.`);
+      } else if (info.reason === "left") {
+        showToast("Stopped following — they left the office.");
+      }
+    });
+    const offWave = room.onMessage(MSG.waveReceived, (payload: WaveReceivedPayload) => {
+      showToast(`${payload.fromName} waved at you 👋`);
+    });
+    return () => {
+      offSlot();
+      offPerson();
+      offFollowStop();
+      offWave();
+    };
+  }, [bus, room, showToast]);
 
   // Send throttled activity heartbeats on user input so reading/clicking keeps the session alive.
   useEffect(() => {
@@ -1063,6 +1096,7 @@ function Office({
         setCamPickerOpen(false);
         setReactOpen(false);
         setSettingsOpen(false);
+        setSelectedPerson(null);
         setShortcutsOpen(false);
         setProfileOpen(false);
         setManageOpen(false);
@@ -1151,6 +1185,15 @@ function Office({
 
   const demoStep = !demoMoved ? 1 : !demoMetBot ? 2 : !demoOpenedRoom ? 3 : 4;
   const showDemoTutorial = isDemo && !demoTutorialDismissed && demoStep <= 3 && !reconnecting;
+
+  const selectedPersonBlockedSlot = (() => {
+    if (!selectedPerson) return null;
+    const slots = resolveOfficeSlots(templateId, layoutConfig, teams);
+    const personSlot = slotAt(slots, selectedPerson.x, selectedPerson.y);
+    return personSlot && !canEnterSlot(personSlot, { isOwner: selfIsOwner, teamId: selfTeamId })
+      ? personSlot
+      : null;
+  })();
 
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-zinc-950 text-white">
@@ -1287,6 +1330,126 @@ function Office({
               >
                 ×
               </button>
+            </div>
+          )}
+
+          {following && (
+            <div
+              role="status"
+              data-testid="following-chip"
+              className="pointer-events-auto flex items-center gap-2 rounded-full border border-accent/40 bg-zinc-900/95 px-3.5 py-1.5 text-xs text-white shadow-xl"
+            >
+              <span>
+                Following <strong>{following.name}</strong>
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setFollowing(null);
+                  bus.emit("followPerson", null);
+                }}
+                className="rounded-full bg-white/15 px-2 py-0.5 text-[11px] hover:bg-white/25"
+              >
+                Stop
+              </button>
+            </div>
+          )}
+
+          {selectedPerson && (
+            <div
+              role="dialog"
+              aria-label={`Actions for ${selectedPerson.name}`}
+              data-testid="person-menu"
+              className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-2xl border border-white/15 bg-zinc-900/95 px-3.5 py-2 text-xs text-white shadow-2xl backdrop-blur-md"
+            >
+              <span className="font-semibold">{selectedPerson.name}</span>
+              <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] capitalize text-white/75">
+                {selectedPerson.status}
+              </span>
+              <div className="flex items-center gap-1.5">
+                {selectedPersonBlockedSlot ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      room.send(MSG.knockRequest, { slotId: selectedPersonBlockedSlot.id });
+                      setSelectedPerson(null);
+                    }}
+                    className="rounded-lg bg-accent px-2.5 py-1 font-medium text-white hover:opacity-90"
+                  >
+                    Knock
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        bus.emit("walkTo", { x: selectedPerson.x, y: selectedPerson.y });
+                        showToast(`Walking to ${selectedPerson.name}`);
+                        setSelectedPerson(null);
+                      }}
+                      className="rounded-lg bg-white/15 px-2.5 py-1 font-medium hover:bg-white/25"
+                    >
+                      Walk to
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (following?.sessionId === selectedPerson.sessionId) {
+                          setFollowing(null);
+                          bus.emit("followPerson", null);
+                        } else {
+                          setFollowing({
+                            sessionId: selectedPerson.sessionId,
+                            name: selectedPerson.name,
+                          });
+                          bus.emit("followPerson", selectedPerson.sessionId);
+                          showToast(`Following ${selectedPerson.name}`);
+                        }
+                        setSelectedPerson(null);
+                      }}
+                      className="rounded-lg bg-white/15 px-2.5 py-1 font-medium hover:bg-white/25"
+                    >
+                      {following?.sessionId === selectedPerson.sessionId
+                        ? "Stop following"
+                        : "Follow"}
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    room.send(MSG.emote, {
+                      emote: "wave",
+                      targetSessionId: selectedPerson.sessionId,
+                    });
+                    showToast(`Waved at ${selectedPerson.name} 👋`);
+                    setSelectedPerson(null);
+                  }}
+                  className="rounded-lg bg-white/15 px-2.5 py-1 font-medium hover:bg-white/25"
+                >
+                  Wave 👋
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setManageOpen(false);
+                    setPanelTab("chat");
+                    setPanelOpen(true);
+                    setSelectedPerson(null);
+                  }}
+                  className="rounded-lg bg-white/15 px-2.5 py-1 font-medium hover:bg-white/25"
+                >
+                  Message
+                </button>
+                <button
+                  type="button"
+                  aria-label="Close person menu"
+                  onClick={() => setSelectedPerson(null)}
+                  className="rounded px-1.5 py-0.5 text-white/60 hover:bg-white/10"
+                >
+                  ×
+                </button>
+              </div>
             </div>
           )}
 
@@ -1703,20 +1866,23 @@ function Office({
             aria-label="Reactions"
             className="pointer-events-auto fixed bottom-20 left-1/2 z-40 flex -translate-x-1/2 items-center gap-1 rounded-2xl border border-white/15 bg-zinc-900/95 p-2 text-base shadow-2xl backdrop-blur-md"
           >
-            {[
-              { emoji: "👋", label: "Wave" },
-              { emoji: "👏", label: "Clap" },
-              { emoji: "👍", label: "Thumbs up" },
-              { emoji: "❤️", label: "Heart" },
-              { emoji: "✋", label: "Raise hand" },
-              { emoji: "💃", label: "Dance" },
-            ].map((r) => (
+            {(
+              [
+                { emote: "wave", emoji: "👋", label: "Wave" },
+                { emote: "clap", emoji: "👏", label: "Clap" },
+                { emote: "thumbs_up", emoji: "👍", label: "Thumbs up" },
+                { emote: "heart", emoji: "❤️", label: "Heart" },
+                { emote: "raise_hand", emoji: "✋", label: "Raise hand" },
+                { emote: "dance", emoji: "💃", label: "Dance" },
+              ] as { emote: Emote; emoji: string; label: string }[]
+            ).map((r) => (
               <button
-                key={r.label}
+                key={r.emote}
                 type="button"
                 title={r.label}
                 aria-label={r.label}
                 onClick={() => {
+                  room.send(MSG.emote, { emote: r.emote });
                   showToast(`${r.emoji} ${r.label}`);
                   setReactOpen(false);
                 }}

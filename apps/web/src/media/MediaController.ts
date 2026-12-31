@@ -129,6 +129,7 @@ export class MediaController {
   private destroyed = false;
   private generation = 0;
   private lastEmitKey = "";
+  private lastVoiceLevel = 0;
   private offHandlers: Array<() => void> = [];
 
   constructor(
@@ -570,6 +571,20 @@ export class MediaController {
       };
     } else {
       this.activeShare = null;
+    }
+
+    // Report real voice level (0..100) from LiveKit's local audio analyser for avatar talking rings.
+    const rawLevel =
+      this.micEnabled && this.connection === "connected" && lk?.localParticipant
+        ? Math.round(Math.max(0, Math.min(1, lk.localParticipant.audioLevel ?? 0)) * 100)
+        : 0;
+    const quantized = rawLevel < 6 ? 0 : Math.min(100, rawLevel);
+    if (
+      (quantized === 0) !== (this.lastVoiceLevel === 0) ||
+      Math.abs(quantized - this.lastVoiceLevel) >= 8
+    ) {
+      this.lastVoiceLevel = quantized;
+      this.colyseusRoom.send(MSG.speaking, { level: quantized });
     }
 
     this.remoteTiles = prox.peers.map((pr) => {

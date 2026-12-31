@@ -74,6 +74,15 @@ const STATUS_COLORS: Record<Status, number> = {
   away: 0xf59e0b,
 };
 
+const EMOTE_EMOJI: Record<string, string> = {
+  wave: "👋",
+  clap: "👏",
+  thumbs_up: "👍",
+  heart: "❤️",
+  raise_hand: "✋",
+  dance: "💃",
+};
+
 /** How quickly remote avatars catch up with the server position (per second). */
 const REMOTE_CATCHUP = 14;
 const DOOR_OPEN_RADIUS = 74;
@@ -84,10 +93,16 @@ interface Figure {
   sprite: Phaser.GameObjects.Sprite;
   label: Phaser.GameObjects.Text;
   statusDot: Phaser.GameObjects.Arc;
+  voiceRing: Phaser.GameObjects.Arc;
+  emoteText: Phaser.GameObjects.Text;
+  propText: Phaser.GameObjects.Text;
   avatarId: number;
   dir: Direction;
   moving: boolean;
   status: Status;
+  posture: string;
+  emote: string;
+  voiceLevel: number;
 }
 
 interface DoorVisual {
@@ -115,6 +130,12 @@ export class OfficeScene extends Phaser.Scene {
   private resolvedSlots: ResolvedSlot[] = [];
   private admittedSlots = new Set<string>();
   private manageMode = false;
+  private reducedMotion = false;
+  private chairSpots = new Map<string, { dir: Direction; isDesk: boolean }>();
+  private coffeeSpots = new Set<string>();
+  private localPosture: "stand" | "sit" | "type" | "coffee" = "stand";
+  private followingSessionId: string | null = null;
+  private lastFollowPathAt = 0;
 
   private floorTiles: { img: Phaser.GameObjects.Image; tx: number; ty: number }[] = [];
   private doors: DoorVisual[] = [];
@@ -312,15 +333,41 @@ export class OfficeScene extends Phaser.Scene {
 
     // 4. Non-blocking chairs (rendered slightly behind avatars standing on the seat)
     const chairsData = getTileLayer("chairs") ?? [];
+    const chairMap = new Map<number, { dir: Direction; isDesk: boolean }>([
+      [tileId("CHAIR_MOD_U") + 1, { dir: "up", isDesk: true }],
+      [tileId("CHAIR_MOD_D") + 1, { dir: "down", isDesk: true }],
+      [tileId("CHAIR_MOD_L") + 1, { dir: "left", isDesk: true }],
+      [tileId("CHAIR_MOD_R") + 1, { dir: "right", isDesk: true }],
+      [tileId("CHAIR_WOOD_U") + 1, { dir: "up", isDesk: false }],
+      [tileId("CHAIR_WOOD_D") + 1, { dir: "down", isDesk: false }],
+      [tileId("CHAIR_WOOD_L") + 1, { dir: "left", isDesk: false }],
+      [tileId("CHAIR_WOOD_R") + 1, { dir: "right", isDesk: false }],
+    ]);
     for (let ty = 0; ty < H; ty++) {
       for (let tx = 0; tx < W; tx++) {
         const gid = chairsData[ty * W + tx] ?? 0;
         if (gid === 0) continue;
+        const chairInfo = chairMap.get(gid);
+        if (chairInfo) this.chairSpots.set(`${tx},${ty}`, chairInfo);
         this.add
           .image(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, "tilesV2", gid - 1)
           .setDepth(ty * TILE_SIZE + 14);
       }
     }
+
+    // Track tiles directly in front of espresso machines for the coffee animation.
+    const coffeeGid = tileId("COUNTER_COFFEE") + 1;
+    for (let ty = 0; ty < H; ty++) {
+      for (let tx = 0; tx < W; tx++) {
+        if (furnitureData[ty * W + tx] === coffeeGid) {
+          this.coffeeSpots.add(`${tx},${ty + 1}`);
+        }
+      }
+    }
+
+    this.reducedMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
     // 5. Animated sliding glass doors on private rooms
     for (const d of officeMap.doors) {
@@ -504,6 +551,25 @@ export class OfficeScene extends Phaser.Scene {
           }
           return;
         }
+        // Check if user clicked another person's avatar for social actions.
+        for (const [sid, p] of this.room.state.players.entries()) {
+          if (sid === this.room.sessionId) continue;
+          if (Math.hypot(pointer.worldX - p.x, pointer.worldY - (p.y - 8)) <= 22) {
+            this.bus.emit("personClicked", {
+              sessionId: sid,
+              name: p.name,
+              x: p.x,
+              y: p.y,
+              areaId: p.areaId,
+              status: p.status,
+            });
+            return;
+          }
+        }
+        if (this.followingSessionId) {
+          this.followingSessionId = null;
+          this.bus.emit("followStopped", { reason: "manual" });
+        }
         const selfPlayer = this.room.state.players.get(this.room.sessionId);
         if (
           destSlot &&
@@ -619,6 +685,11 @@ export class OfficeScene extends Phaser.Scene {
       this.manageMode = enabled;
     });
 
+    const offFollow = this.bus.on("followPerson", (sessionId) => {
+      this.followingSessionId = sessionId;
+      this.lastFollowPathAt = 0;
+    });
+
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.recenterTimer?.remove(false);
       this.recenterTimer = undefined;
@@ -629,6 +700,7 @@ export class OfficeScene extends Phaser.Scene {
       offConfig();
       offAdmit();
       offManage();
+      offFollow();
     });
   }
 
@@ -746,14 +818,114 @@ export class OfficeScene extends Phaser.Scene {
       .circle(0, 0, 2.6, STATUS_COLORS[status])
       .setStrokeStyle(1, 0x18181b)
       .setDepth(2001);
-    return { sprite, label, statusDot, avatarId: safeAvatar, dir: "down", moving: false, status };
+    const voiceRing = this.add
+      .circle(0, 0, 14, 0x10b981, 0.14)
+      .setStrokeStyle(1.8, 0x34d399, 0.9)
+      .setVisible(false)
+      .setDepth(1);
+    const emoteText = this.add
+      .text(0, 0, "", {
+        fontFamily: "system-ui, sans-serif",
+        fontSize: "13px",
+        backgroundColor: "#18181be6",
+        padding: { x: 4, y: 2 },
+        resolution: 2,
+      })
+      .setOrigin(0.5, 1)
+      .setVisible(false)
+      .setDepth(2050);
+    const propText = this.add
+      .text(0, 0, "", {
+        fontFamily: "system-ui, sans-serif",
+        fontSize: "10px",
+        resolution: 2,
+      })
+      .setOrigin(0, 0.5)
+      .setVisible(false)
+      .setDepth(2010);
+    return {
+      sprite,
+      label,
+      statusDot,
+      voiceRing,
+      emoteText,
+      propText,
+      avatarId: safeAvatar,
+      dir: "down",
+      moving: false,
+      status,
+      posture: "stand",
+      emote: "",
+      voiceLevel: 0,
+    };
   }
 
-  private placeFigure(f: Figure, x: number, y: number) {
-    // Feet sit on (x, y); Y-depth sorting places avatars behind/in front of furniture accurately.
-    f.sprite.setPosition(x, y - 10).setDepth(y);
-    f.label.setPosition(x, y - 30);
+  private spawnRipple(x: number, y: number, color: number) {
+    if (this.reducedMotion) return;
+    const ring = this.add
+      .circle(x, y - 4, 6, color, 0.25)
+      .setStrokeStyle(2, color, 0.8)
+      .setDepth(4);
+    this.tweens.add({
+      targets: ring,
+      radius: 26,
+      alpha: 0,
+      duration: 480,
+      ease: "Cubic.easeOut",
+      onComplete: () => ring.destroy(),
+    });
+  }
+
+  private placeFigure(f: Figure, x: number, y: number, time = 0) {
+    // Feet sit on (x, y); seated posture tucks slightly lower into the chair.
+    const seatY = f.posture === "sit" || f.posture === "type" ? 3 : 0;
+    const danceBounce =
+      !this.reducedMotion && f.emote === "dance" ? Math.abs(Math.sin(time * 0.012)) * -5 : 0;
+    const typeJitter =
+      !this.reducedMotion && f.posture === "type" ? Math.sin(time * 0.025) * 0.8 : 0;
+    f.sprite.setPosition(x + typeJitter, y - 10 + seatY + danceBounce).setDepth(y);
+    f.label.setPosition(x, y - 30 + seatY);
     f.statusDot.setPosition(x - f.label.width / 2 - 4, f.label.y - f.label.height / 2);
+
+    // Voice-level talking ring
+    if (f.voiceLevel > 6) {
+      const pulse = this.reducedMotion ? 1 : 1 + Math.sin(time * 0.014) * 0.08;
+      const scale = (0.95 + (f.voiceLevel / 100) * 0.45) * pulse;
+      f.voiceRing
+        .setPosition(x, y - 6 + seatY)
+        .setScale(scale)
+        .setDepth(Math.max(1, y - 2))
+        .setVisible(true);
+    } else {
+      f.voiceRing.setVisible(false);
+    }
+
+    // Floating emote bubble
+    const emoji = EMOTE_EMOJI[f.emote];
+    if (emoji) {
+      const bob = this.reducedMotion ? 0 : Math.sin(time * 0.008) * 2.5;
+      f.emoteText
+        .setText(emoji)
+        .setPosition(x, y - 46 + seatY + bob)
+        .setVisible(true);
+    } else {
+      f.emoteText.setVisible(false);
+    }
+
+    // Contextual status / posture prop icon beside avatar
+    let prop = "";
+    if (f.status === "busy") prop = "🎧";
+    else if (f.status === "away") prop = "📱";
+    else if (f.posture === "coffee") prop = "☕";
+    else if (f.posture === "type") prop = "⌨️";
+    if (prop) {
+      f.propText
+        .setText(prop)
+        .setPosition(x + 11, y - 12 + seatY)
+        .setVisible(true);
+    } else {
+      f.propText.setVisible(false);
+    }
   }
 
   private show(f: Figure, dir: Direction, moving: boolean) {
@@ -771,7 +943,7 @@ export class OfficeScene extends Phaser.Scene {
   override update(time: number, deltaMs: number) {
     this.updateSelf(time, deltaMs);
     this.updateCamera(deltaMs);
-    this.updateOthers(deltaMs);
+    this.updateOthers(time, deltaMs);
     this.updateDoors();
     this.updateProximityRing(deltaMs);
     this.updateHud(time);
@@ -848,8 +1020,43 @@ export class OfficeScene extends Phaser.Scene {
 
     if (vx !== 0 || vy !== 0) {
       this.path = [];
+      if (this.followingSessionId) {
+        this.followingSessionId = null;
+        this.bus.emit("followStopped", { reason: "manual" });
+      }
       if (this.exploringCamera && !this.isDraggingCamera) this.resumeFollow();
-    } else if (this.path.length > 0) {
+    } else if (this.followingSessionId && time - this.lastFollowPathAt > 350) {
+      this.lastFollowPathAt = time;
+      const target = this.room.state.players.get(this.followingSessionId);
+      const selfPlayer = this.room.state.players.get(this.room.sessionId);
+      if (!target) {
+        this.followingSessionId = null;
+        this.bus.emit("followStopped", { reason: "left" });
+      } else {
+        const destSlot = slotAt(this.resolvedSlots, target.x, target.y);
+        if (
+          destSlot &&
+          selfPlayer &&
+          !this.admittedSlots.has(destSlot.id) &&
+          !canEnterSlot(destSlot, {
+            isOwner: selfPlayer.isOwner,
+            teamId: selfPlayer.teamId || null,
+          })
+        ) {
+          this.followingSessionId = null;
+          this.path = [];
+          this.bus.emit("followStopped", {
+            reason: "restricted",
+            slotId: destSlot.id,
+            slotName: destSlot.name,
+          });
+        } else if (Math.hypot(target.x - this.pos.x, target.y - this.pos.y) > 46) {
+          this.path = findPath(officeMap, this.pos, { x: target.x, y: target.y });
+        }
+      }
+    }
+
+    if (vx === 0 && vy === 0 && this.path.length > 0) {
       const next = this.path[0]!;
       const dx = next.x - this.pos.x;
       const dy = next.y - this.pos.y;
@@ -886,7 +1093,48 @@ export class OfficeScene extends Phaser.Scene {
       this.dir = Math.abs(vx) > Math.abs(vy) ? (vx < 0 ? "left" : "right") : vy < 0 ? "up" : "down";
     }
 
-    // Keep self name/avatar/status synced if edited inside the office
+    // Sit at any free chair (typing at desk chairs) or sip coffee at the espresso machine when stopped;
+    // stand immediately on movement.
+    if (moved) {
+      if (this.localPosture !== "stand") {
+        this.localPosture = "stand";
+        this.room.send(MSG.posture, { posture: "stand" });
+      }
+    } else if (this.path.length === 0) {
+      const tx = Math.floor(this.pos.x / TILE_SIZE);
+      const ty = Math.floor(this.pos.y / TILE_SIZE);
+      const key = `${tx},${ty}`;
+      const chair = this.chairSpots.get(key);
+      let chairOccupied = false;
+      if (chair) {
+        for (const [id, p] of this.room.state.players.entries()) {
+          if (id === this.room.sessionId) continue;
+          if (Math.floor(p.x / TILE_SIZE) === tx && Math.floor(p.y / TILE_SIZE) === ty) {
+            chairOccupied = true;
+            break;
+          }
+        }
+      }
+      if (chair && !chairOccupied) {
+        const nextPosture = chair.isDesk ? "type" : "sit";
+        if (this.localPosture !== nextPosture) {
+          this.localPosture = nextPosture;
+          this.dir = chair.dir;
+          this.room.send(MSG.posture, { posture: nextPosture, direction: chair.dir });
+        }
+      } else if (this.coffeeSpots.has(key)) {
+        if (this.localPosture !== "coffee") {
+          this.localPosture = "coffee";
+          this.dir = "up";
+          this.room.send(MSG.posture, { posture: "coffee", direction: "up" });
+        }
+      } else if (this.localPosture !== "stand") {
+        this.localPosture = "stand";
+        this.room.send(MSG.posture, { posture: "stand" });
+      }
+    }
+
+    // Keep self name/avatar/status/emote/posture/voiceLevel synced
     const self = this.room.state.players.get(this.room.sessionId);
     if (self) {
       if (self.name && self.name !== this.me.label.text) this.me.label.setText(self.name);
@@ -900,9 +1148,12 @@ export class OfficeScene extends Phaser.Scene {
         this.me.status = nextStatus;
         this.me.statusDot.setFillStyle(STATUS_COLORS[nextStatus]);
       }
+      this.me.posture = this.localPosture;
+      this.me.emote = self.emote || "";
+      this.me.voiceLevel = self.voiceLevel || 0;
     }
 
-    this.placeFigure(this.me, this.pos.x, this.pos.y);
+    this.placeFigure(this.me, this.pos.x, this.pos.y, time);
     if (moved !== this.me.moving || this.dir !== this.me.dir) {
       this.show(this.me, this.dir, moved);
     }
@@ -976,7 +1227,7 @@ export class OfficeScene extends Phaser.Scene {
     this.lastSent = { x: this.pos.x, y: this.pos.y, moving, dir: this.dir };
   }
 
-  private updateOthers(deltaMs: number) {
+  private updateOthers(time: number, deltaMs: number) {
     const players = this.room.state.players;
     const k = 1 - Math.exp(-(deltaMs / 1000) * REMOTE_CATCHUP);
 
@@ -986,7 +1237,8 @@ export class OfficeScene extends Phaser.Scene {
       const nextStatus = ((p.status as Status) || "free") as Status;
       if (!f) {
         f = this.makeFigure(p.name, p.avatarId, nextStatus);
-        this.placeFigure(f, p.x, p.y);
+        this.placeFigure(f, p.x, p.y, time);
+        this.spawnRipple(p.x, p.y, 0x3b82f6);
         this.others.set(id, f);
       } else {
         if (p.name && p.name !== f.label.text) f.label.setText(p.name);
@@ -997,21 +1249,28 @@ export class OfficeScene extends Phaser.Scene {
           f.statusDot.setFillStyle(STATUS_COLORS[nextStatus]);
         }
       }
+      f.posture = p.posture || "stand";
+      f.emote = p.emote || "";
+      f.voiceLevel = p.voiceLevel || 0;
       const cx = f.sprite.x;
       const cy = f.sprite.y + 10;
       const far = Math.hypot(p.x - cx, p.y - cy) > 160;
       const nx = far ? p.x : cx + (p.x - cx) * k;
       const ny = far ? p.y : cy + (p.y - cy) * k;
-      this.placeFigure(f, nx, ny);
+      this.placeFigure(f, nx, ny, time);
       const dir = (p.direction as Direction) || "down";
       const moving = p.moving || Math.hypot(p.x - nx, p.y - ny) > 1.5;
       if (dir !== f.dir || moving !== f.moving) this.show(f, dir, moving);
     }
     for (const [id, f] of this.others) {
       if (!players.has(id)) {
+        this.spawnRipple(f.sprite.x, f.sprite.y + 10, 0x94a3b8);
         f.sprite.destroy();
         f.label.destroy();
         f.statusDot.destroy();
+        f.voiceRing.destroy();
+        f.emoteText.destroy();
+        f.propText.destroy();
         this.others.delete(id);
       }
     }

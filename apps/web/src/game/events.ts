@@ -57,6 +57,23 @@ export interface GameEvents {
   setManageMode: boolean;
   /** Fired when owner clicks an area on the live map while Manage Office is open. */
   slotClicked: { slotId: string };
+  /** Fired when user clicks another person's avatar on the map. */
+  personClicked: {
+    sessionId: string;
+    name: string;
+    x: number;
+    y: number;
+    areaId: string;
+    status: string;
+  };
+  /** Start or stop following another player (null stops following). */
+  followPerson: string | null;
+  /** Fired when following ends (manual move, person left, or person entered a restricted room). */
+  followStopped: {
+    reason: "manual" | "restricted" | "left";
+    slotId?: string;
+    slotName?: string;
+  };
 }
 
 export type GameBus = Bus<GameEvents>;
