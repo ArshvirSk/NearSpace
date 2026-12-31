@@ -1,46 +1,77 @@
 # Nearspace
 
-A browser-based 2D virtual office. Walk up to someone to see and hear them. Work in progress (Phase 0: scaffolding).
+A calm, browser-based 2D virtual office. Walk up to someone on a map to see and hear them — step into a private meeting room when you need a closed door.
 
-## Requirements
+## Features (v1)
 
-Node 22+ and pnpm 10.
+- **Guest entry in seconds:** open an invite link (`/o/[inviteCode]`), pick a name and avatar, check mic/camera, and walk in using anonymous Supabase sign-in.
+- **Device check before entry:** preview camera and mic level bar; permission denial explains how to fix it and still lets you enter.
+- **Server-checked movement:** WASD, arrow keys, or click-to-move (A*). One Tiled JSON map (`packages/shared/src/map/office.json`) drives both Phaser and server speed/collision checks.
+- **Proximity audio & video:** open floor uses LiveKit with `autoSubscribe: false` — connect ≤ 160 px, disconnect > 200 px (hysteresis), linear volume fade, max 6 nearest videos.
+- **Private meeting rooms:** `Meeting room A` and `Meeting room B` use separate LiveKit rooms with short-lived (120 s) server-signed tokens; leaving evicts the participant.
+- **Screen sharing:** one active share per area, enforced by a server lock and LiveKit `canPublishSources`, with an **Enlarge / Shrink (Esc)** modal.
+- **Text chat:** office-wide and per-area tabs, last 50 messages loaded on join, rate limited (5 / 5 s), typing guard disables avatar movement while typing.
+- **Presence & owner controls:** `free` / `busy` / `away` status (`busy` blocks open-floor proximity); owners can remove people (blocked + evicted) and reset invite links on `/dashboard`.
+- **Reconnect & limits:** 30 s auto-reconnect window restoring position, area, and media; 15-person cap per office; 10-minute idle disconnect with **Rejoin**; designed states for loading, permission denied, reconnecting, office full, bad link, removed, idle, media unavailable, and small screen (< 768 px).
+- **Public demo office (`/o/demo`):** includes **Alex (Demo Bot)** playing calm Web Audio chimes locally in the browser (zero LiveKit minutes) that fade in as you approach.
+
+## Stack
+
+- **Monorepo:** pnpm workspaces (`apps/web`, `apps/realtime`, `packages/shared`)
+- **Web:** Next.js 16 (App Router), React 19, TypeScript strict, Tailwind CSS v4, Phaser 4.3, `livekit-client`, `@colyseus/sdk`, `@supabase/ssr`
+- **Realtime:** Node 22+, `@colyseus/core` 0.18, `@colyseus/ws-transport`, `livekit-server-sdk`, `@supabase/supabase-js`, Zod
+- **Database:** Supabase Postgres with Row Level Security (`supabase/migrations/20261231000000_init_nearspace.sql`)
+- **Tests:** Vitest (unit + integration) and Playwright (e2e)
+
+## Local setup
+
+Requirements: Node 22+ and pnpm 10.
+
+```bash
+pnpm install
+```
+
+1. **Copy env files** (never commit `.env` or `.env.local`):
+   - `apps/realtime/.env.example` → `apps/realtime/.env`
+   - `apps/web/.env.example` → `apps/web/.env.local`
+2. **Supabase setup:**
+   - Run [supabase/migrations/20261231000000_init_nearspace.sql](supabase/migrations/20261231000000_init_nearspace.sql) in the SQL Editor (includes `service_role` grants and the seeded `'demo'` office).
+   - Enable **Anonymous Sign-Ins** and **Email** (and optionally **Google**) under Authentication → Providers.
+   - Add `http://localhost:3000/auth/callback` under Authentication → URL Configuration → Redirect URLs.
+3. **Run both servers:**
+   ```bash
+   pnpm dev        # web on http://localhost:3000, realtime on http://localhost:2567
+   ```
+   Routes: `/` (landing), `/signin` (owner), `/dashboard` (owner offices), `/o/demo` (public demo), `/o/[inviteCode]` (guest invite), `/play` (local dev without Supabase).
 
 ## Commands
 
 ```bash
-pnpm install
-pnpm dev        # web on :3000, realtime on :2567
 pnpm typecheck
 pnpm lint
 pnpm test
 pnpm build
-pnpm e2e        # Playwright (run `pnpm --filter @nearspace/web exec playwright install chromium` once)
+pnpm e2e
+pnpm --filter @nearspace/shared assets   # regenerate map, tileset, and avatars
 ```
 
-Copy `apps/*/.env.example` to `.env` (web: `.env.local`) and fill in values. Never commit them.
+## Deploying (when ready)
 
-## Phase 1–2: try it
+- **Realtime (`apps/realtime` → Fly.io Mumbai `bom`):**
+  ```bash
+  fly launch --config apps/realtime/fly.toml --dockerfile apps/realtime/Dockerfile --no-deploy
+  fly secrets set ALLOWED_ORIGINS=https://<your-vercel-domain> \
+    LIVEKIT_URL=... LIVEKIT_API_KEY=... LIVEKIT_API_SECRET=... \
+    SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=...
+  fly deploy --config apps/realtime/fly.toml
+  ```
+- **Web (`apps/web` → Vercel):**
+  Set Root Directory to `apps/web` and add `NEXT_PUBLIC_REALTIME_URL=wss://<your-fly-app>.fly.dev`, `NEXT_PUBLIC_SUPABASE_URL`, and `NEXT_PUBLIC_SUPABASE_ANON_KEY`. Add your Vercel URL to Supabase Redirect URLs and Google OAuth origins (if enabled).
 
-`pnpm dev`, then open http://localhost:3000/play in two browser windows, enter a name, pick an avatar, check your mic/camera, and walk with WASD, arrow keys or by clicking. Walk close to hear/see each other (the faint blue ring shows the 160 px connect radius) and walk away beyond 200 px to disconnect. Regenerate the map and sprites with `pnpm --filter @nearspace/shared assets`.
+## Demo video
 
-If `apps/realtime/.env` has LiveKit keys (`LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`), the top-right badge shows `Media: connected`. Without them, movement still works and a banner explains media is unavailable.
+Drop a short screen recording at `apps/web/public/demo.mp4` and the landing page (`/`) automatically renders it in the preview card. Recommended script (45–60 s): land on `/`, enter `/o/demo`, walk toward Alex (Demo Bot) to hear volume rise, walk into Meeting room A, open chat, and show the owner dashboard.
 
-Phase 3 adds private-room media isolation (`Meeting room A`, `Meeting room B`, with live occupancy counts on the map) and screen sharing (one share per area, enforced by server lock + LiveKit `canPublishSources`, with an Enlarge / Shrink view).
+## Docs
 
-## Phase 4: Supabase setup
-
-1. Run [supabase/migrations/20261231000000_init_nearspace.sql](supabase/migrations/20261231000000_init_nearspace.sql) in the Supabase SQL Editor.
-2. In Supabase Dashboard → Authentication → Providers, enable **Anonymous Sign-Ins** (for guests), **Email** (magic link for owners), and optionally **Google**. Add `http://localhost:3000/auth/callback` to Redirect URLs.
-3. Add `NEXT_PUBLIC_REALTIME_URL=ws://localhost:2567`, `NEXT_PUBLIC_SUPABASE_URL`, and `NEXT_PUBLIC_SUPABASE_ANON_KEY` to `apps/web/.env.local` (never put `SUPABASE_SERVICE_ROLE_KEY` in `apps/web`).
-4. Sign in at http://localhost:3000/signin, create an office at `/dashboard`, and share its `/o/<inviteCode>` link.
-
-Routes: `/signin` (owner), `/dashboard` (owner offices & invite reset), `/o/[inviteCode]` (guest entry with anonymous sign-in), `/play` (local dev without Supabase).
-
-## Phase 5: reconnect, limits and error states
-
-- Drops under 30 seconds auto-reconnect via Colyseus (`allowReconnection`), restore position and area, and re-acquire the LiveKit media token.
-- 10 minutes without keyboard, pointer, wheel, move, chat, or status activity triggers an idle disconnect with a **Rejoin** button.
-- Designed states for loading, permission denied, reconnecting, office full (15 max), invalid link, removed by owner, idle disconnect, media unavailable, and small screen (< 768 px).
-
-See `docs/` for the product, technical and protocol docs.
+See `docs/` for `PRD.md`, `TRD.md`, `APP_FLOW.md`, `DATA_AND_PROTOCOL.md`, `DECISIONS.md`, and `WAR_STORIES.md`. Asset credits are in `CREDITS.md`.
