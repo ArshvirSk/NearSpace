@@ -50,6 +50,7 @@ const EMPTY_MEDIA: MediaSnapshot = {
   deviceNotice: null,
   shareError: null,
   areaId: "open",
+  canPublish: true,
   micEnabled: false,
   camEnabled: false,
   isSharing: false,
@@ -809,6 +810,7 @@ function Office({
           x: p.x,
           y: p.y,
           isOwner: p.isOwner,
+          isSpeaker: p.isSpeaker,
           isSelf: id === room.sessionId,
         });
         if (id === room.sessionId) setSelfIsOwner(p.isOwner);
@@ -901,6 +903,10 @@ function Office({
   }
 
   const hearText = (() => {
+    if (media.connection === "quiet") return "Focus Zone · Quiet (audio paused)";
+    if (media.connection === "connected" && !media.canPublish) {
+      return "Town Hall · Listening (speakers only)";
+    }
     if (status === "busy") return "Busy · proximity paused";
     const inPrivate = (hud?.areaId ?? "open") !== "open";
     if (media.hearYou.length === 0) {
@@ -975,9 +981,11 @@ function Office({
                 className={
                   media.connection === "connected"
                     ? "text-emerald-400"
-                    : media.connection === "connecting"
-                      ? "text-amber-300"
-                      : "text-red-300"
+                    : media.connection === "quiet"
+                      ? "text-teal-300"
+                      : media.connection === "connecting"
+                        ? "text-amber-300"
+                        : "text-red-300"
                 }
               >
                 {media.connection}
@@ -1140,6 +1148,9 @@ function Office({
         onAssignTeam={(sessionId, nextTeamId) =>
           room.send(MSG.ownerAssignTeam, { sessionId, teamId: nextTeamId })
         }
+        onSetSpeaker={(sessionId, isSpeaker) =>
+          room.send(MSG.ownerSpeakerSet, { sessionId, isSpeaker })
+        }
       />
 
       <ManageOfficeModal
@@ -1180,7 +1191,7 @@ function Office({
         <button
           type="button"
           onClick={() => void mediaRef.current?.setMicEnabled(!media.micEnabled)}
-          disabled={media.connection !== "connected"}
+          disabled={media.connection !== "connected" || !media.canPublish}
           aria-pressed={media.micEnabled}
           className={`rounded-lg px-3 py-2 font-medium disabled:opacity-40 ${
             media.micEnabled
@@ -1193,7 +1204,7 @@ function Office({
         <button
           type="button"
           onClick={() => void mediaRef.current?.setCamEnabled(!media.camEnabled)}
-          disabled={media.connection !== "connected"}
+          disabled={media.connection !== "connected" || !media.canPublish}
           aria-pressed={media.camEnabled}
           className={`rounded-lg px-3 py-2 font-medium disabled:opacity-40 ${
             media.camEnabled
@@ -1212,6 +1223,7 @@ function Office({
           }}
           disabled={
             media.connection !== "connected" ||
+            !media.canPublish ||
             (media.activeShare !== null && !media.activeShare.isSelf)
           }
           aria-pressed={media.isSharing}

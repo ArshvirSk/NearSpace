@@ -11,11 +11,13 @@ import {
   PLAYER_SPEED,
   TILE_SIZE,
   areaAt,
+  canEnterSlot,
   findPath,
   moveWithSlide,
   officeMap,
   officeMapJson,
   resolveOfficeSlots,
+  slotAt,
   tilesV2,
   zoneNameAt,
   type Direction,
@@ -113,6 +115,7 @@ export class OfficeScene extends Phaser.Scene {
   private floorTiles: { img: Phaser.GameObjects.Image; tx: number; ty: number }[] = [];
   private doors: DoorVisual[] = [];
   private slotLabels = new Map<string, Phaser.GameObjects.Text>();
+  private slotOutlines: Phaser.GameObjects.Rectangle[] = [];
   private me!: Figure;
   private proximityRing!: Phaser.GameObjects.Arc;
   private ringAlpha = 0;
@@ -474,6 +477,18 @@ export class OfficeScene extends Phaser.Scene {
         return;
       }
       if (allowMove && !this.isTypingInInput()) {
+        const selfPlayer = this.room.state.players.get(this.room.sessionId);
+        const slots = resolveOfficeSlots(this.templateId, this.layoutConfig, this.teams);
+        const destSlot = slotAt(slots, pointer.worldX, pointer.worldY);
+        if (
+          selfPlayer &&
+          !canEnterSlot(destSlot, {
+            isOwner: selfPlayer.isOwner,
+            teamId: selfPlayer.teamId || null,
+          })
+        ) {
+          return;
+        }
         this.resumeFollow();
         this.path = findPath(officeMap, this.pos, { x: pointer.worldX, y: pointer.worldY });
       }
@@ -583,9 +598,27 @@ export class OfficeScene extends Phaser.Scene {
     for (const t of this.slotLabels.values()) t.destroy();
     this.slotLabels.clear();
     this.privateLabels.clear();
+    for (const r of this.slotOutlines) r.destroy();
+    this.slotOutlines = [];
 
     const slots = resolveOfficeSlots(this.templateId, this.layoutConfig, this.teams);
     for (const s of slots) {
+      // Visual boundary for closed team areas / town halls on the open floor
+      if (s.areaId === "open" && (s.isClosed || s.spaceType === "town_hall")) {
+        const colorNum = parseInt((s.color || "#2f6fed").replace("#", ""), 16);
+        const rect = this.add
+          .rectangle(
+            s.x + s.width / 2,
+            s.y + s.height / 2,
+            s.width - 4,
+            s.height - 4,
+            colorNum,
+            s.spaceType === "town_hall" ? 0.06 : 0.08,
+          )
+          .setStrokeStyle(2.5, colorNum, 0.7)
+          .setDepth(5);
+        this.slotOutlines.push(rect);
+      }
       if (s.areaId !== "open") {
         const sign = this.add
           .text(s.x + s.width / 2, s.y + s.height + 26, `${s.name} · Closed (0)`, {
@@ -795,12 +828,22 @@ export class OfficeScene extends Phaser.Scene {
     if (vx !== 0 || vy !== 0) {
       const len = Math.hypot(vx, vy);
       const before = this.pos;
-      this.pos = moveWithSlide(
+      const candidate = moveWithSlide(
         officeMap,
         this.pos,
         (vx / len) * PLAYER_SPEED * dt,
         (vy / len) * PLAYER_SPEED * dt,
       );
+      const selfPlayer = this.room.state.players.get(this.room.sessionId);
+      const slots = resolveOfficeSlots(this.templateId, this.layoutConfig, this.teams);
+      const destSlot = slotAt(slots, candidate.x, candidate.y);
+      const allowed =
+        !selfPlayer ||
+        canEnterSlot(destSlot, {
+          isOwner: selfPlayer.isOwner,
+          teamId: selfPlayer.teamId || null,
+        });
+      this.pos = allowed ? candidate : before;
       moved = this.pos.x !== before.x || this.pos.y !== before.y;
       if (!moved) this.path = [];
       this.dir = Math.abs(vx) > Math.abs(vy) ? (vx < 0 ? "left" : "right") : vy < 0 ? "up" : "down";

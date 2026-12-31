@@ -14,6 +14,7 @@ export interface PersonItem {
   x: number;
   y: number;
   isOwner: boolean;
+  isSpeaker: boolean;
   isSelf: boolean;
 }
 
@@ -33,6 +34,7 @@ interface ChatPeoplePanelProps {
   onRemovePerson: (sessionId: string) => void;
   onWalkToPerson: (person: PersonItem) => void;
   onAssignTeam?: (sessionId: string, teamId: string | null) => void;
+  onSetSpeaker?: (sessionId: string, isSpeaker: boolean) => void;
 }
 
 const STATUS_DOT: Record<string, string> = {
@@ -63,6 +65,7 @@ export function ChatPeoplePanel({
   onRemovePerson,
   onWalkToPerson,
   onAssignTeam,
+  onSetSpeaker,
 }: ChatPeoplePanelProps) {
   const [tab, setTab] = useState<"chat" | "people">("chat");
   const [scope, setScope] = useState<"office" | "area">("office");
@@ -294,6 +297,11 @@ export function ChatPeoplePanel({
                               Owner
                             </span>
                           )}
+                          {p.isSpeaker && (
+                            <span className="rounded bg-amber-500/25 px-1.5 py-0.5 text-[9px] font-medium text-amber-200">
+                              Speaker
+                            </span>
+                          )}
                         </div>
                         <p className="mt-0.5 text-[10px] text-white/60">
                           {AREA_LABEL[p.areaId] ?? p.areaId} · {p.status}
@@ -307,6 +315,19 @@ export function ChatPeoplePanel({
                             className="rounded border border-white/25 px-2 py-1 text-[10px] text-white/90 hover:bg-white/15"
                           >
                             Walk to
+                          </button>
+                        )}
+                        {selfIsOwner && onSetSpeaker && !p.isOwner && (
+                          <button
+                            type="button"
+                            onClick={() => onSetSpeaker(p.sessionId, !p.isSpeaker)}
+                            className={`rounded border px-2 py-1 text-[10px] ${
+                              p.isSpeaker
+                                ? "border-amber-400/50 bg-amber-500/20 text-amber-200"
+                                : "border-white/20 text-white/80 hover:bg-white/10"
+                            }`}
+                          >
+                            {p.isSpeaker ? "Unset speaker" : "Speaker"}
                           </button>
                         )}
                         {selfIsOwner && !p.isSelf && (

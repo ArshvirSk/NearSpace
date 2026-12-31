@@ -21,7 +21,8 @@ import {
 } from "livekit-client";
 import { classifyMediaError, describeMediaError, type InitialMediaPrefs } from "./deviceCheck";
 
-export type MediaConnectionState = "idle" | "connecting" | "connected" | "unavailable" | "error";
+export type MediaConnectionState =
+  "idle" | "connecting" | "connected" | "quiet" | "unavailable" | "error";
 
 export interface RemoteTile {
   sessionId: string;
@@ -50,6 +51,7 @@ export interface MediaSnapshot {
   deviceNotice: string | null;
   shareError: string | null;
   areaId: string;
+  canPublish: boolean;
   micEnabled: boolean;
   camEnabled: boolean;
   isSharing: boolean;
@@ -80,6 +82,7 @@ export class MediaController {
   private shareError: string | null = null;
   private micWanted: boolean;
   private camWanted: boolean;
+  private canPublish = true;
   private micEnabled = false;
   private camEnabled = false;
   private isSharing = false;
@@ -127,13 +130,25 @@ export class MediaController {
         this.shareError =
           payload.reason === "area_busy"
             ? `${payload.holderName ?? "Someone"} is already sharing in this area.`
-            : "Screen sharing is unavailable right now.";
+            : payload.reason === "not_speaker"
+              ? "Only designated speakers or the owner can share in Town Hall."
+              : payload.reason === "focus_zone"
+                ? "Screen sharing is paused inside a Focus Zone."
+                : "Screen sharing is unavailable right now.";
         this.emit();
       }),
       this.colyseusRoom.onMessage(MSG.error, (payload: ServerErrorPayload) => {
         if (payload.scope !== "media") return;
         if (this.destroyed) return;
         this.connectingAreaId = null;
+        if (payload.code === "focus_zone") {
+          void this.disconnectLiveKit();
+          this.connection = "quiet";
+          this.canPublish = false;
+          this.errorMessage = null;
+          this.emit();
+          return;
+        }
         this.connection =
           payload.code === "media_unavailable" || payload.code === "quota_exceeded"
             ? "unavailable"
@@ -165,6 +180,7 @@ export class MediaController {
       this.deviceNotice ?? "",
       this.shareError ?? "",
       this.currentAreaId,
+      this.canPublish ? "1" : "0",
       this.micEnabled ? "1" : "0",
       this.camEnabled ? "1" : "0",
       this.isSharing ? "1" : "0",
@@ -186,6 +202,7 @@ export class MediaController {
       deviceNotice: this.deviceNotice,
       shareError: this.shareError,
       areaId: this.currentAreaId,
+      canPublish: this.canPublish,
       micEnabled: this.micEnabled,
       camEnabled: this.camEnabled,
       isSharing: this.isSharing,
@@ -316,6 +333,19 @@ export class MediaController {
       this.audioPlaybackBlocked = !room.canPlaybackAudio;
       this.emit();
     });
+    room.on(RoomEvent.ParticipantPermissionsChanged, (_prev, participant) => {
+      if (this.generation !== myGen || this.destroyed) return;
+      if (participant.isLocal) {
+        this.canPublish = Boolean(participant.permissions?.canPublish);
+        if (!this.canPublish) {
+          this.micEnabled = false;
+          this.camEnabled = false;
+          this.isSharing = false;
+        }
+        this.syncLocalState();
+        this.emit();
+      }
+    });
     room.on(RoomEvent.Reconnecting, () => {
       if (this.generation !== myGen || this.destroyed) return;
       this.connection = "connecting";
@@ -352,12 +382,15 @@ export class MediaController {
       this.connectingAreaId = null;
       this.currentAreaId = payload.areaId;
       this.connection = "connected";
+      this.canPublish = payload.canPublish !== false;
       this.errorMessage = null;
       this.audioPlaybackBlocked = !room.canPlaybackAudio;
 
-      // Apply user's desired mic/cam state (survives area transitions).
-      await this.applyMic(this.micWanted);
-      await this.applyCam(this.camWanted);
+      // Apply user's desired mic/cam state only when publishing is permitted in this space.
+      if (this.canPublish) {
+        await this.applyMic(this.micWanted);
+        await this.applyCam(this.camWanted);
+      }
       this.syncLocalState();
       this.syncSubscriptions();
     } catch {
