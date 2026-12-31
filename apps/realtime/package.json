@@ -8,7 +8,8 @@
     "start": "node --env-file-if-exists=.env dist/index.js",
     "build": "tsup",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "loadtest": "tsx src/load-test.ts"
   },
   "dependencies": {
     "@colyseus/core": "0.18.33",
