@@ -74,6 +74,8 @@ const STATUS_COLORS: Record<Status, number> = {
 /** How quickly remote avatars catch up with the server position (per second). */
 const REMOTE_CATCHUP = 14;
 const DOOR_OPEN_RADIUS = 74;
+const DRAG_THRESHOLD_PX = 8;
+const PAN_RECENTER_MS = 4000;
 
 interface Figure {
   sprite: Phaser.GameObjects.Sprite;
@@ -129,6 +131,14 @@ export class OfficeScene extends Phaser.Scene {
   private privateLabels = new Map<string, Phaser.GameObjects.Text>();
   private baseZoom = 1.45;
   private userZoomOffset = 0;
+  private isPointerDown = false;
+  private isDraggingCamera = false;
+  private dragStartX = 0;
+  private dragStartY = 0;
+  private lastPointerX = 0;
+  private lastPointerY = 0;
+  private exploringCamera = false;
+  private recenterTimer?: Phaser.Time.TimerEvent;
 
   constructor() {
     super("office");
@@ -164,11 +174,29 @@ export class OfficeScene extends Phaser.Scene {
 
   private applyZoom() {
     const minZ = this.minFillZoom();
-    const target = Math.max(
-      minZ,
-      Math.min(3.2, Math.max(this.baseZoom, minZ) + this.userZoomOffset),
-    );
+    const base = Math.max(this.baseZoom, minZ);
+    const minOffset = minZ - base;
+    const maxOffset = 3.2 - base;
+    this.userZoomOffset = Math.max(minOffset, Math.min(maxOffset, this.userZoomOffset));
+    const target = Math.max(minZ, Math.min(3.2, base + this.userZoomOffset));
     this.cameras.main.setZoom(target);
+  }
+
+  private resumeFollow() {
+    this.recenterTimer?.remove(false);
+    this.recenterTimer = undefined;
+    if (this.exploringCamera) {
+      this.exploringCamera = false;
+      this.cameras.main.startFollow(this.me.sprite, true, 0.12, 0.12);
+    }
+    this.input.setDefaultCursor("default");
+  }
+
+  private scheduleRecenter() {
+    this.recenterTimer?.remove(false);
+    this.recenterTimer = this.time.delayedCall(PAN_RECENTER_MS, () => {
+      this.resumeFollow();
+    });
   }
 
   create() {
@@ -346,11 +374,86 @@ export class OfficeScene extends Phaser.Scene {
     this.cursors = kb.createCursorKeys();
     this.keys = kb.addKeys("W,A,S,D") as typeof this.keys;
 
-    // Click to move: walk along a tile path. Any key press cancels it.
+    // Left-click hold + drag pans/explores the map without moving the avatar, then auto-recenters.
+    // Quick left-click without dragging still triggers click-to-move.
     this.input.on("pointerdown", (pointer: Phaser.Input.Pointer) => {
-      if (this.isTypingInInput()) return;
-      this.path = findPath(officeMap, this.pos, { x: pointer.worldX, y: pointer.worldY });
+      if (!pointer.leftButtonDown() || this.isTypingInInput()) return;
+      this.isPointerDown = true;
+      this.isDraggingCamera = false;
+      this.dragStartX = pointer.x;
+      this.dragStartY = pointer.y;
+      this.lastPointerX = pointer.x;
+      this.lastPointerY = pointer.y;
     });
+
+    this.input.on("pointermove", (pointer: Phaser.Input.Pointer) => {
+      if (!this.isPointerDown) return;
+      if (!pointer.leftButtonDown()) {
+        this.isPointerDown = false;
+        if (this.isDraggingCamera) {
+          this.isDraggingCamera = false;
+          this.input.setDefaultCursor("default");
+          this.scheduleRecenter();
+        }
+        return;
+      }
+      if (!this.isDraggingCamera) {
+        const dist = Math.hypot(pointer.x - this.dragStartX, pointer.y - this.dragStartY);
+        if (dist < DRAG_THRESHOLD_PX) return;
+        this.isDraggingCamera = true;
+        this.exploringCamera = true;
+        this.recenterTimer?.remove(false);
+        this.recenterTimer = undefined;
+        this.cameras.main.stopFollow();
+        this.input.setDefaultCursor("grabbing");
+      }
+      const cam = this.cameras.main;
+      const dx = (pointer.x - this.lastPointerX) / cam.zoom;
+      const dy = (pointer.y - this.lastPointerY) / cam.zoom;
+      cam.scrollX -= dx;
+      cam.scrollY -= dy;
+      this.lastPointerX = pointer.x;
+      this.lastPointerY = pointer.y;
+    });
+
+    const finishPointer = (pointer: Phaser.Input.Pointer, allowMove: boolean) => {
+      if (!this.isPointerDown) return;
+      this.isPointerDown = false;
+      if (this.isDraggingCamera) {
+        this.isDraggingCamera = false;
+        this.input.setDefaultCursor("default");
+        this.scheduleRecenter();
+        return;
+      }
+      if (allowMove && !this.isTypingInInput()) {
+        this.resumeFollow();
+        this.path = findPath(officeMap, this.pos, { x: pointer.worldX, y: pointer.worldY });
+      }
+    };
+
+    this.input.on("pointerup", (pointer: Phaser.Input.Pointer) => finishPointer(pointer, true));
+    this.input.on("pointerupoutside", (pointer: Phaser.Input.Pointer) =>
+      finishPointer(pointer, false),
+    );
+
+    // Scroll wheel zooms in and out smoothly.
+    this.input.on(
+      "wheel",
+      (
+        _pointer: Phaser.Input.Pointer,
+        _gameObjects: Phaser.GameObjects.GameObject[],
+        _deltaX: number,
+        deltaY: number,
+      ) => {
+        if (this.isTypingInInput() || deltaY === 0) return;
+        const step = deltaY < 0 ? 0.15 : -0.15;
+        this.userZoomOffset += step;
+        this.applyZoom();
+        if (this.exploringCamera && !this.isDraggingCamera) {
+          this.scheduleRecenter();
+        }
+      },
+    );
 
     this.room.onMessage(MSG.moveCorrect, (fix: MoveCorrection) => {
       this.pos = { x: fix.x, y: fix.y };
@@ -404,7 +507,10 @@ export class OfficeScene extends Phaser.Scene {
         if (restricted) return;
       }
       const nextPath = findPath(officeMap, this.pos, target);
-      if (nextPath.length > 0) this.path = nextPath;
+      if (nextPath.length > 0) {
+        this.resumeFollow();
+        this.path = nextPath;
+      }
     });
 
     const offConfig = this.bus.on("officeConfig", (cfg: OfficeConfigPayload) => {
@@ -415,6 +521,8 @@ export class OfficeScene extends Phaser.Scene {
     });
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.recenterTimer?.remove(false);
+      this.recenterTimer = undefined;
       offReconnect();
       offTheme();
       offZoom();
@@ -571,6 +679,7 @@ export class OfficeScene extends Phaser.Scene {
 
     if (vx !== 0 || vy !== 0) {
       this.path = [];
+      if (this.exploringCamera && !this.isDraggingCamera) this.resumeFollow();
     } else if (this.path.length > 0) {
       const next = this.path[0]!;
       const dx = next.x - this.pos.x;
