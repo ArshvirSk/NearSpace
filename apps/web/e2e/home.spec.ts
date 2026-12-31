@@ -1,6 +1,14 @@
 import { expect, test } from "@playwright/test";
 
-test("home page renders the product name", async ({ page }) => {
+test("home page renders pitch and CTAs", async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Nearspace" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Try the demo" })).toHaveAttribute("href", "/o/demo");
+  await expect(page.getByRole("link", { name: "Create office" })).toHaveAttribute(
+    "href",
+    "/dashboard",
+  );
+  await page.screenshot({ path: testInfo.outputPath("home.png") });
+  await testInfo.attach("home", { path: testInfo.outputPath("home.png") });
 });
