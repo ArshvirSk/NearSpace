@@ -156,6 +156,15 @@ export const ownerSpeakerSetSchema = z.object({
   isSpeaker: z.boolean(),
 });
 
+export const knockRequestSchema = z.object({
+  slotId: z.string().min(1).max(48),
+});
+
+export const knockRespondSchema = z.object({
+  knockId: z.string().min(1).max(64),
+  admit: z.boolean(),
+});
+
 /** Message names, so client and server cannot drift apart. */
 export const MSG = {
   move: "move",
@@ -177,6 +186,10 @@ export const MSG = {
   ownerAssignTeam: "owner:assign:team",
   ownerSpeakerSet: "owner:speaker:set",
   officeConfig: "office:config",
+  knockRequest: "knock:request",
+  knockIncoming: "knock:incoming",
+  knockRespond: "knock:respond",
+  knockResult: "knock:result",
   profileUpdate: "profile:update",
   profileUpdated: "profile:updated",
   removed: "removed",
@@ -190,6 +203,24 @@ export interface OfficeConfigPayload {
   floorTheme: FloorTheme;
   teams: PublicTeamInfo[];
   layoutConfig: LayoutConfig;
+}
+
+export interface KnockIncomingPayload {
+  knockId: string;
+  slotId: string;
+  slotName: string;
+  fromSessionId: string;
+  fromName: string;
+}
+
+export type KnockStatus = "pending" | "admitted" | "declined" | "timeout" | "empty" | "not_allowed";
+
+export interface KnockResultPayload {
+  knockId?: string;
+  slotId: string;
+  slotName: string;
+  status: KnockStatus;
+  message: string;
 }
 
 export interface ProfileUpdatedPayload {
@@ -296,6 +327,8 @@ export type OwnerTeamDeleteMessage = z.infer<typeof ownerTeamDeleteSchema>;
 export type OwnerSlotUpdateMessage = z.infer<typeof ownerSlotUpdateSchema>;
 export type OwnerAssignTeamMessage = z.infer<typeof ownerAssignTeamSchema>;
 export type OwnerSpeakerSetMessage = z.infer<typeof ownerSpeakerSetSchema>;
+export type KnockRequestMessage = z.infer<typeof knockRequestSchema>;
+export type KnockRespondMessage = z.infer<typeof knockRespondSchema>;
 export type Status = z.infer<typeof statusSchema>;
 export type Direction = z.infer<typeof directionSchema>;
 export type TemplateId = z.infer<typeof templateIdSchema>;

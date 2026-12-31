@@ -23,6 +23,8 @@ import {
   findTeamSpawnPoint,
   isBoxBlocked,
   joinOptionsSchema,
+  knockRequestSchema,
+  knockRespondSchema,
   mediaTokenRequestSchema,
   moveMessageSchema,
   officeMap,
@@ -43,6 +45,8 @@ import {
   type ChatRecord,
   type FloorTheme,
   type IdlePayload,
+  type KnockIncomingPayload,
+  type KnockResultPayload,
   type LayoutConfig,
   type MoveBudget,
   type MoveCorrection,
@@ -143,6 +147,19 @@ export function createOfficeRoom(
     private forcedDisconnects = new Set<string>();
     /** Tracks in-flight `allowReconnection` handles so a reload/rejoin evicts the stale seat immediately. */
     private pendingReconnections = new Map<string, ReturnType<Room["allowReconnection"]>>();
+    /** Temporary door passes granted when an insider admits a knocker to a closed room. */
+    private admittedPasses = new Map<string, Set<string>>();
+    private pendingKnocks = new Map<
+      string,
+      {
+        knockId: string;
+        slotId: string;
+        slotName: string;
+        knockerSessionId: string;
+        timer: ReturnType<typeof setTimeout>;
+      }
+    >();
+    private knockSeq = 1;
     private tokenLimiter = new RateLimiter(MEDIA_TOKEN_RATE_MAX, MEDIA_TOKEN_RATE_WINDOW_MS);
     private chatLimiter = new RateLimiter(CHAT_RATE_MAX, CHAT_RATE_WINDOW_MS);
     /** Tracks which LiveKit area each session currently holds a token for, so we can evict on leave. */
@@ -193,6 +210,17 @@ export function createOfficeRoom(
       return effectiveAreaAt(officeMap, this.currentSlots(), x, y);
     }
 
+    private canSessionEnterSlot(
+      sessionId: string,
+      player: PlayerState,
+      slot: ReturnType<typeof slotAt>,
+    ): boolean {
+      if (canEnterSlot(slot, { isOwner: player.isOwner, teamId: player.teamId || null })) {
+        return true;
+      }
+      return Boolean(slot && this.admittedPasses.get(sessionId)?.has(slot.id));
+    }
+
     /** Moves any player left in a blocked tile or newly restricted team-only slot back to reception,
      *  and updates areaId if a slot changed between open/closed/focus/town_hall. */
     private relocateStrandedPlayers() {
@@ -205,10 +233,7 @@ export function createOfficeRoom(
         const standingSlot = slotAt(slots, player.x, player.y);
         const invalid =
           isBoxBlocked(officeMap, player.x, player.y) ||
-          !canEnterSlot(standingSlot, {
-            isOwner: player.isOwner,
-            teamId: player.teamId || null,
-          });
+          !this.canSessionEnterSlot(client.sessionId, player, standingSlot);
 
         if (invalid) {
           const taken = [...this.state.players.entries()]
@@ -662,6 +687,172 @@ export function createOfficeRoom(
         this.touch(client.sessionId);
       });
 
+      this.onMessage(MSG.knockRequest, (client, raw: unknown) => {
+        const parsed = knockRequestSchema.safeParse(raw);
+        if (!parsed.success) return;
+        const player = this.state.players.get(client.sessionId);
+        if (!player) return;
+        this.touch(client.sessionId);
+
+        const slots = this.currentSlots();
+        const slot = slots.find((s) => s.id === parsed.data.slotId);
+        if (!slot || !slot.isClosed) return;
+
+        // If already allowed, let them right in.
+        if (this.canSessionEnterSlot(client.sessionId, player, slot)) {
+          const reply: KnockResultPayload = {
+            slotId: slot.id,
+            slotName: slot.name,
+            status: "admitted",
+            message: `You already have access to ${slot.name}.`,
+          };
+          client.send(MSG.knockResult, reply);
+          return;
+        }
+
+        const insiders: Client[] = [];
+        const authorizedInsiders: Client[] = [];
+        for (const c of this.clients) {
+          if (c.sessionId === client.sessionId) continue;
+          const p = this.state.players.get(c.sessionId);
+          if (!p) continue;
+          if (slotAt(slots, p.x, p.y)?.id !== slot.id) continue;
+          insiders.push(c);
+          if (
+            slot.accessMode === "everyone" ||
+            p.isOwner ||
+            (slot.teamId && p.teamId === slot.teamId)
+          ) {
+            authorizedInsiders.push(c);
+          }
+        }
+
+        if (insiders.length === 0) {
+          const reply: KnockResultPayload = {
+            slotId: slot.id,
+            slotName: slot.name,
+            status: "empty",
+            message: `No one is inside ${slot.name} to answer.`,
+          };
+          client.send(MSG.knockResult, reply);
+          return;
+        }
+
+        if (authorizedInsiders.length === 0) {
+          const reply: KnockResultPayload = {
+            slotId: slot.id,
+            slotName: slot.name,
+            status: "not_allowed",
+            message: `${slot.name} is members-only.`,
+          };
+          client.send(MSG.knockResult, reply);
+          return;
+        }
+
+        const knockId = `k_${this.knockSeq++}`;
+        const timer = setTimeout(() => {
+          const cur = this.pendingKnocks.get(knockId);
+          if (!cur) return;
+          this.pendingKnocks.delete(knockId);
+          const knocker = this.clients.find((c) => c.sessionId === cur.knockerSessionId);
+          if (knocker) {
+            const timeoutReply: KnockResultPayload = {
+              knockId,
+              slotId: cur.slotId,
+              slotName: cur.slotName,
+              status: "timeout",
+              message: `No one answered in ${cur.slotName}.`,
+            };
+            knocker.send(MSG.knockResult, timeoutReply);
+          }
+        }, 15_000);
+
+        this.pendingKnocks.set(knockId, {
+          knockId,
+          slotId: slot.id,
+          slotName: slot.name,
+          knockerSessionId: client.sessionId,
+          timer,
+        });
+
+        const pendingReply: KnockResultPayload = {
+          knockId,
+          slotId: slot.id,
+          slotName: slot.name,
+          status: "pending",
+          message: `Knocking on ${slot.name}…`,
+        };
+        client.send(MSG.knockResult, pendingReply);
+
+        const incoming: KnockIncomingPayload = {
+          knockId,
+          slotId: slot.id,
+          slotName: slot.name,
+          fromSessionId: client.sessionId,
+          fromName: player.name,
+        };
+        for (const insider of authorizedInsiders) {
+          insider.send(MSG.knockIncoming, incoming);
+        }
+      });
+
+      this.onMessage(MSG.knockRespond, (client, raw: unknown) => {
+        const parsed = knockRespondSchema.safeParse(raw);
+        if (!parsed.success) return;
+        const responder = this.state.players.get(client.sessionId);
+        if (!responder) return;
+        const knock = this.pendingKnocks.get(parsed.data.knockId);
+        if (!knock) return;
+
+        const slots = this.currentSlots();
+        const slot = slots.find((s) => s.id === knock.slotId);
+        if (!slot) return;
+        // Responder must be inside the room and authorized to admit.
+        if (
+          slotAt(slots, responder.x, responder.y)?.id !== slot.id ||
+          (slot.accessMode === "team_only" &&
+            !responder.isOwner &&
+            (!slot.teamId || responder.teamId !== slot.teamId))
+        ) {
+          const err: ServerErrorPayload = {
+            code: "forbidden",
+            scope: "room",
+            message: "Only an authorized person inside the room can answer a knock.",
+          };
+          client.send(MSG.error, err);
+          return;
+        }
+
+        clearTimeout(knock.timer);
+        this.pendingKnocks.delete(knock.knockId);
+
+        const knocker = this.clients.find((c) => c.sessionId === knock.knockerSessionId);
+        if (parsed.data.admit) {
+          const passes = this.admittedPasses.get(knock.knockerSessionId) ?? new Set<string>();
+          passes.add(knock.slotId);
+          this.admittedPasses.set(knock.knockerSessionId, passes);
+          if (knocker) {
+            const reply: KnockResultPayload = {
+              knockId: knock.knockId,
+              slotId: knock.slotId,
+              slotName: knock.slotName,
+              status: "admitted",
+              message: `${responder.name} let you into ${knock.slotName}.`,
+            };
+            knocker.send(MSG.knockResult, reply);
+          }
+        } else if (knocker) {
+          const reply: KnockResultPayload = {
+            knockId: knock.knockId,
+            slotId: knock.slotId,
+            slotName: knock.slotName,
+            status: "declined",
+            message: `Your request to enter ${knock.slotName} was declined.`,
+          };
+          knocker.send(MSG.knockResult, reply);
+        }
+      });
+
       this.onMessage(MSG.move, (client, raw: unknown) => {
         const player = this.state.players.get(client.sessionId);
         const motion = this.motion.get(client.sessionId);
@@ -689,12 +880,7 @@ export function createOfficeRoom(
         }
         const slots = this.currentSlots();
         const destSlot = slotAt(slots, msg.x, msg.y);
-        if (
-          !canEnterSlot(destSlot, {
-            isOwner: player.isOwner,
-            teamId: player.teamId || null,
-          })
-        ) {
+        if (!this.canSessionEnterSlot(client.sessionId, player, destSlot)) {
           motion.epoch += 1;
           const fix: MoveCorrection = { epoch: motion.epoch, x: player.x, y: player.y };
           client.send(MSG.moveCorrect, fix);
@@ -957,12 +1143,7 @@ export function createOfficeRoom(
         }
 
         // Defense in depth: never issue a token for a restricted team_only slot to an outsider.
-        if (
-          !canEnterSlot(areaInfo.slot, {
-            isOwner: player.isOwner,
-            teamId: player.teamId || null,
-          })
-        ) {
+        if (!this.canSessionEnterSlot(client.sessionId, player, areaInfo.slot)) {
           const err: ServerErrorPayload = {
             code: "forbidden",
             scope: "media",
@@ -1249,6 +1430,13 @@ export function createOfficeRoom(
 
     override onLeave(client: Client, code?: number) {
       this.pendingReconnections.delete(client.sessionId);
+      this.admittedPasses.delete(client.sessionId);
+      for (const [kid, k] of [...this.pendingKnocks.entries()]) {
+        if (k.knockerSessionId === client.sessionId) {
+          clearTimeout(k.timer);
+          this.pendingKnocks.delete(kid);
+        }
+      }
       const player = this.state.players.get(client.sessionId);
       for (const [areaId, holder] of [...this.state.shares.entries()]) {
         if (String(holder) === client.sessionId) {
