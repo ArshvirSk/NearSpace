@@ -1,29 +1,76 @@
 @import "tailwindcss";
 
 :root {
-  --bg: #f7f7f5;
-  --fg: #1c1d1f;
-  --muted: #5d6066;
-  --accent: #2f6fed;
+  --bg: #f6f5f0;
+  --surface: #ffffff;
+  --surface-2: #efede6;
+  --border: rgba(24, 25, 27, 0.12);
+  --border-strong: rgba(24, 25, 27, 0.22);
+  --fg: #18191b;
+  --muted: #5c6068;
+  --accent: #2563eb;
+  --accent-fg: #ffffff;
+  --accent-soft: rgba(37, 99, 235, 0.12);
+  --danger: #dc2626;
+  --success: #16a34a;
+  --warning: #d97706;
+  color-scheme: light;
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #16171a;
-    --fg: #ececec;
-    --muted: #a0a4ab;
-    --accent: #7aa2ff;
+  :root:not([data-theme="light"]) {
+    --bg: #111317;
+    --surface: #181b21;
+    --surface-2: #22262f;
+    --border: rgba(241, 242, 245, 0.12);
+    --border-strong: rgba(241, 242, 245, 0.24);
+    --fg: #f1f2f5;
+    --muted: #9ca3af;
+    --accent: #60a5fa;
+    --accent-fg: #0b1120;
+    --accent-soft: rgba(96, 165, 250, 0.16);
+    --danger: #ef4444;
+    --success: #22c55e;
+    --warning: #f59e0b;
+    color-scheme: dark;
   }
+}
+
+:root[data-theme="dark"] {
+  --bg: #111317;
+  --surface: #181b21;
+  --surface-2: #22262f;
+  --border: rgba(241, 242, 245, 0.12);
+  --border-strong: rgba(241, 242, 245, 0.24);
+  --fg: #f1f2f5;
+  --muted: #9ca3af;
+  --accent: #60a5fa;
+  --accent-fg: #0b1120;
+  --accent-soft: rgba(96, 165, 250, 0.16);
+  --danger: #ef4444;
+  --success: #22c55e;
+  --warning: #f59e0b;
+  color-scheme: dark;
 }
 
 @theme inline {
   --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
   --color-fg: var(--fg);
   --color-muted: var(--muted);
   --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-soft: var(--accent-soft);
+  --color-danger: var(--danger);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
 }
 
 body {
   background: var(--bg);
   color: var(--fg);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
 }
