@@ -131,13 +131,20 @@ export class OfficeScene extends Phaser.Scene {
   private privateLabels = new Map<string, Phaser.GameObjects.Text>();
   private baseZoom = 1.45;
   private userZoomOffset = 0;
+  private targetZoom = 1.45;
   private isPointerDown = false;
   private isDraggingCamera = false;
   private dragStartX = 0;
   private dragStartY = 0;
   private lastPointerX = 0;
   private lastPointerY = 0;
+  private lastMoveAt = 0;
+  private targetScrollX = 0;
+  private targetScrollY = 0;
+  private panVelX = 0;
+  private panVelY = 0;
   private exploringCamera = false;
+  private recentering = false;
   private recenterTimer?: Phaser.Time.TimerEvent;
 
   constructor() {
@@ -172,22 +179,42 @@ export class OfficeScene extends Phaser.Scene {
     return Math.max(zX, zY, 1);
   }
 
-  private applyZoom() {
+  private applyZoom(immediate = false) {
     const minZ = this.minFillZoom();
     const base = Math.max(this.baseZoom, minZ);
     const minOffset = minZ - base;
     const maxOffset = 3.2 - base;
     this.userZoomOffset = Math.max(minOffset, Math.min(maxOffset, this.userZoomOffset));
-    const target = Math.max(minZ, Math.min(3.2, base + this.userZoomOffset));
-    this.cameras.main.setZoom(target);
+    this.targetZoom = Math.max(minZ, Math.min(3.2, base + this.userZoomOffset));
+    if (immediate) {
+      this.cameras.main.setZoom(this.targetZoom);
+    }
+  }
+
+  private clampScroll(sx: number, sy: number) {
+    const cam = this.cameras.main;
+    const halfW = cam.width / 2;
+    const halfH = cam.height / 2;
+    const viewW = cam.width / cam.zoom;
+    const viewH = cam.height / cam.zoom;
+    const minX = viewW / 2 - halfW;
+    const maxX = Math.max(minX, officeMap.widthPx - viewW / 2 - halfW);
+    const minY = viewH / 2 - halfH;
+    const maxY = Math.max(minY, officeMap.heightPx - viewH / 2 - halfH);
+    return {
+      x: Math.max(minX, Math.min(maxX, sx)),
+      y: Math.max(minY, Math.min(maxY, sy)),
+    };
   }
 
   private resumeFollow() {
     this.recenterTimer?.remove(false);
     this.recenterTimer = undefined;
+    this.panVelX = 0;
+    this.panVelY = 0;
     if (this.exploringCamera) {
       this.exploringCamera = false;
-      this.cameras.main.startFollow(this.me.sprite, true, 0.12, 0.12);
+      this.recentering = true;
     }
     this.input.setDefaultCursor("default");
   }
@@ -365,8 +392,8 @@ export class OfficeScene extends Phaser.Scene {
     this.cameras.main.startFollow(this.me.sprite, true, 0.14, 0.14);
     this.cameras.main.setBackgroundColor(THEME_BG[this.currentTheme]);
     this.baseZoom = 1.45;
-    this.applyZoom();
-    this.scale.on("resize", () => this.applyZoom());
+    this.applyZoom(true);
+    this.scale.on("resize", () => this.applyZoom(true));
 
     const kb = this.input.keyboard;
     if (!kb) throw new Error("keyboard input unavailable");
@@ -374,7 +401,7 @@ export class OfficeScene extends Phaser.Scene {
     this.cursors = kb.createCursorKeys();
     this.keys = kb.addKeys("W,A,S,D") as typeof this.keys;
 
-    // Left-click hold + drag pans/explores the map without moving the avatar, then auto-recenters.
+    // Left-click hold + drag pans/explores the map with smooth inertia, then glides back to avatar.
     // Quick left-click without dragging still triggers click-to-move.
     this.input.on("pointerdown", (pointer: Phaser.Input.Pointer) => {
       if (!pointer.leftButtonDown() || this.isTypingInInput()) return;
@@ -384,6 +411,9 @@ export class OfficeScene extends Phaser.Scene {
       this.dragStartY = pointer.y;
       this.lastPointerX = pointer.x;
       this.lastPointerY = pointer.y;
+      this.lastMoveAt = performance.now();
+      this.panVelX = 0;
+      this.panVelY = 0;
     });
 
     this.input.on("pointermove", (pointer: Phaser.Input.Pointer) => {
@@ -397,23 +427,36 @@ export class OfficeScene extends Phaser.Scene {
         }
         return;
       }
+      const cam = this.cameras.main;
       if (!this.isDraggingCamera) {
         const dist = Math.hypot(pointer.x - this.dragStartX, pointer.y - this.dragStartY);
         if (dist < DRAG_THRESHOLD_PX) return;
         this.isDraggingCamera = true;
         this.exploringCamera = true;
+        this.recentering = false;
         this.recenterTimer?.remove(false);
         this.recenterTimer = undefined;
-        this.cameras.main.stopFollow();
+        cam.stopFollow();
+        this.targetScrollX = cam.scrollX;
+        this.targetScrollY = cam.scrollY;
+        this.lastMoveAt = performance.now();
         this.input.setDefaultCursor("grabbing");
       }
-      const cam = this.cameras.main;
+      const now = performance.now();
+      const dtSec = Math.max(0.008, (now - this.lastMoveAt) / 1000);
       const dx = (pointer.x - this.lastPointerX) / cam.zoom;
       const dy = (pointer.y - this.lastPointerY) / cam.zoom;
-      cam.scrollX -= dx;
-      cam.scrollY -= dy;
+      const clamped = this.clampScroll(this.targetScrollX - dx, this.targetScrollY - dy);
+      this.targetScrollX = clamped.x;
+      this.targetScrollY = clamped.y;
+      // Blend velocity for smooth inertial sliding on release.
+      const instVx = -dx / dtSec;
+      const instVy = -dy / dtSec;
+      this.panVelX = this.panVelX * 0.65 + instVx * 0.35;
+      this.panVelY = this.panVelY * 0.65 + instVy * 0.35;
       this.lastPointerX = pointer.x;
       this.lastPointerY = pointer.y;
+      this.lastMoveAt = now;
     });
 
     const finishPointer = (pointer: Phaser.Input.Pointer, allowMove: boolean) => {
@@ -422,6 +465,11 @@ export class OfficeScene extends Phaser.Scene {
       if (this.isDraggingCamera) {
         this.isDraggingCamera = false;
         this.input.setDefaultCursor("default");
+        // If pointer paused before release, dampen residual inertia so it doesn't jump.
+        if (performance.now() - this.lastMoveAt > 90) {
+          this.panVelX = 0;
+          this.panVelY = 0;
+        }
         this.scheduleRecenter();
         return;
       }
@@ -436,7 +484,7 @@ export class OfficeScene extends Phaser.Scene {
       finishPointer(pointer, false),
     );
 
-    // Scroll wheel zooms in and out smoothly.
+    // Scroll wheel zooms in and out with smooth exponential easing.
     this.input.on(
       "wheel",
       (
@@ -446,9 +494,9 @@ export class OfficeScene extends Phaser.Scene {
         deltaY: number,
       ) => {
         if (this.isTypingInInput() || deltaY === 0) return;
-        const step = deltaY < 0 ? 0.15 : -0.15;
+        const step = deltaY < 0 ? 0.18 : -0.18;
         this.userZoomOffset += step;
-        this.applyZoom();
+        this.applyZoom(false);
         if (this.exploringCamera && !this.isDraggingCamera) {
           this.scheduleRecenter();
         }
@@ -652,10 +700,61 @@ export class OfficeScene extends Phaser.Scene {
 
   override update(time: number, deltaMs: number) {
     this.updateSelf(time, deltaMs);
+    this.updateCamera(deltaMs);
     this.updateOthers(deltaMs);
     this.updateDoors();
     this.updateProximityRing(deltaMs);
     this.updateHud(time);
+  }
+
+  private updateCamera(deltaMs: number) {
+    const dt = Math.min(deltaMs, 60) / 1000;
+    const cam = this.cameras.main;
+
+    // 1. Lenis-style exponential zoom interpolation
+    const zoomDiff = this.targetZoom - cam.zoom;
+    if (Math.abs(zoomDiff) > 0.001) {
+      cam.setZoom(cam.zoom + zoomDiff * (1 - Math.exp(-dt * 12)));
+    } else if (zoomDiff !== 0) {
+      cam.setZoom(this.targetZoom);
+    }
+
+    // 2. Smooth drag-to-explore + inertial sliding after release
+    if (this.exploringCamera) {
+      if (!this.isDraggingCamera && (Math.abs(this.panVelX) > 4 || Math.abs(this.panVelY) > 4)) {
+        const clamped = this.clampScroll(
+          this.targetScrollX + this.panVelX * dt,
+          this.targetScrollY + this.panVelY * dt,
+        );
+        this.targetScrollX = clamped.x;
+        this.targetScrollY = clamped.y;
+        const decay = Math.exp(-dt * 5.2);
+        this.panVelX *= decay;
+        this.panVelY *= decay;
+      } else if (!this.isDraggingCamera) {
+        this.panVelX = 0;
+        this.panVelY = 0;
+      }
+      const damp = 1 - Math.exp(-dt * (this.isDraggingCamera ? 20 : 11));
+      cam.scrollX += (this.targetScrollX - cam.scrollX) * damp;
+      cam.scrollY += (this.targetScrollY - cam.scrollY) * damp;
+      return;
+    }
+
+    // 3. Smooth eased glide back to center on the character before handing off to startFollow
+    if (this.recentering) {
+      const desired = this.clampScroll(
+        this.me.sprite.x - cam.width / 2,
+        this.me.sprite.y - cam.height / 2,
+      );
+      const glide = 1 - Math.exp(-dt * 6.5);
+      cam.scrollX += (desired.x - cam.scrollX) * glide;
+      cam.scrollY += (desired.y - cam.scrollY) * glide;
+      if (Math.hypot(desired.x - cam.scrollX, desired.y - cam.scrollY) < 1.5) {
+        this.recentering = false;
+        cam.startFollow(this.me.sprite, true, 0.12, 0.12);
+      }
+    }
   }
 
   private isTypingInInput(): boolean {
