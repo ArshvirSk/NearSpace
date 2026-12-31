@@ -14,12 +14,16 @@ import {
   type ChatRecord,
   type IdlePayload,
   type JoinOptions,
+  type MemberProfile,
+  type ProfileUpdatedPayload,
+  type PublicTeamInfo,
   type RemovedPayload,
   type ServerErrorPayload,
   type Status,
 } from "@nearspace/shared";
 import { ChatPeoplePanel, type PersonItem } from "@/components/ChatPeoplePanel";
 import { DeviceCheck } from "@/components/DeviceCheck";
+import { ProfileModal } from "@/components/ProfileModal";
 import { ScreenShareView } from "@/components/ScreenShareView";
 import { SmallScreenGuard } from "@/components/SmallScreenGuard";
 import { VideoTiles } from "@/components/VideoTiles";
@@ -54,7 +58,13 @@ interface ResolvedOffice {
   roomId: string;
   name: string;
   isDemo: boolean;
+  templateId?: string;
+  floorTheme?: string;
+  maxPeople?: number;
   authRequired: boolean;
+  teams?: PublicTeamInfo[];
+  rememberedMember?: MemberProfile | null;
+  isBlocked?: boolean;
 }
 
 type Phase =
@@ -67,6 +77,8 @@ type Phase =
       prefs: InitialMediaPrefs;
       name: string;
       avatarId: number;
+      teamId: string | null;
+      isAnonymous: boolean;
     }
   | { kind: "error"; message: string; isFull?: boolean }
   | { kind: "removed"; reason: string }
@@ -112,6 +124,11 @@ export function OfficeClient({ inviteCode }: OfficeClientProps) {
   const [phase, setPhase] = useState<Phase>({ kind: "form" });
   const [name, setName] = useState("");
   const [avatarId, setAvatarId] = useState(0);
+  const [teamId, setTeamId] = useState<string>("");
+  const [teamSlugFromUrl, setTeamSlugFromUrl] = useState<string | undefined>(undefined);
+  const [teamTokenFromUrl, setTeamTokenFromUrl] = useState<string | undefined>(undefined);
+  const [editingRemembered, setEditingRemembered] = useState(false);
+  const [restrictedTeamNotice, setRestrictedTeamNotice] = useState<string | null>(null);
   const [mediaPrefs, setMediaPrefs] = useState<InitialMediaPrefs>({
     micEnabled: true,
     camEnabled: true,
@@ -122,26 +139,63 @@ export function OfficeClient({ inviteCode }: OfficeClientProps) {
     let cancelled = false;
     const env = getPublicEnv();
     const httpBase = realtimeHttpBaseUrl(env.NEXT_PUBLIC_REALTIME_URL);
+    const params = new URLSearchParams(window.location.search);
+    const slugParam = params.get("team") ?? undefined;
+    const tokenParam = params.get("teamToken") ?? undefined;
 
-    void fetch(`${httpBase}/offices/${encodeURIComponent(inviteCode)}`)
-      .then(async (res) => {
-        if (cancelled) return;
-        if (!res.ok) {
-          setInviteError(
-            res.status === 404
-              ? "This invite link is invalid or has been reset by the owner."
-              : "Could not load this office. Please check the link and try again.",
-          );
-          return;
+    const load = async () => {
+      const headers: Record<string, string> = {};
+      const supabase = createBrowserSupabase();
+      if (supabase) {
+        const { data: sessionData } = await supabase.auth.getSession();
+        if (sessionData.session?.access_token) {
+          headers.Authorization = `Bearer ${sessionData.session.access_token}`;
         }
-        const data = (await res.json()) as ResolvedOffice;
-        setResolved(data);
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setInviteError("Could not reach the office server. Please try again in a moment.");
-        }
+      }
+      const res = await fetch(`${httpBase}/offices/${encodeURIComponent(inviteCode)}`, {
+        headers,
       });
+      if (cancelled) return;
+      if (!res.ok) {
+        setInviteError(
+          res.status === 404
+            ? "This invite link is invalid or has been reset by the owner."
+            : "Could not load this office. Please check the link and try again.",
+        );
+        return;
+      }
+      const data = (await res.json()) as ResolvedOffice;
+      setTeamSlugFromUrl(slugParam);
+      setTeamTokenFromUrl(tokenParam);
+      if (data.isBlocked) {
+        setPhase({ kind: "removed", reason: "You have been removed from this office." });
+        setResolved(data);
+        return;
+      }
+      if (data.rememberedMember) {
+        setName(data.rememberedMember.displayName);
+        setAvatarId(data.rememberedMember.avatarId);
+        setTeamId(data.rememberedMember.teamId ?? "");
+      } else if (slugParam && data.teams) {
+        const matched = data.teams.find((t) => t.slug === slugParam);
+        if (matched && matched.accessMode === "everyone") {
+          setTeamId(matched.id);
+        } else if (matched && matched.accessMode === "team_only" && tokenParam) {
+          setTeamId(matched.id);
+        } else if (matched && matched.accessMode === "team_only") {
+          setRestrictedTeamNotice(
+            `${matched.name} is invite-only. Pick an open team or ask the owner for access.`,
+          );
+        }
+      }
+      setResolved(data);
+    };
+
+    void load().catch(() => {
+      if (!cancelled) {
+        setInviteError("Could not reach the office server. Please try again in a moment.");
+      }
+    });
     return () => {
       cancelled = true;
     };
@@ -162,6 +216,7 @@ export function OfficeClient({ inviteCode }: OfficeClientProps) {
     }
 
     let accessToken: string | undefined;
+    let isAnonymous = true;
     if (resolved.authRequired) {
       const supabase = createBrowserSupabase();
       if (!supabase) {
@@ -174,6 +229,7 @@ export function OfficeClient({ inviteCode }: OfficeClientProps) {
       const { data: sessionData } = await supabase.auth.getSession();
       if (sessionData.session) {
         accessToken = sessionData.session.access_token;
+        isAnonymous = Boolean(sessionData.session.user.is_anonymous);
       } else {
         const { data: anonData, error: anonError } = await supabase.auth.signInAnonymously();
         if (anonError || !anonData.session) {
@@ -186,6 +242,7 @@ export function OfficeClient({ inviteCode }: OfficeClientProps) {
           return;
         }
         accessToken = anonData.session.access_token;
+        isAnonymous = true;
       }
     }
 
@@ -194,6 +251,9 @@ export function OfficeClient({ inviteCode }: OfficeClientProps) {
       avatarId,
       ...(accessToken ? { accessToken } : {}),
       ...(inviteCode ? { inviteCode } : {}),
+      ...(teamId ? { teamId } : {}),
+      ...(teamSlugFromUrl ? { teamSlug: teamSlugFromUrl } : {}),
+      ...(teamTokenFromUrl ? { teamInviteToken: teamTokenFromUrl } : {}),
     };
     try {
       const room = await new Client(env.NEXT_PUBLIC_REALTIME_URL).joinById<OfficeState>(
@@ -216,20 +276,25 @@ export function OfficeClient({ inviteCode }: OfficeClientProps) {
         prefs: mediaPrefs,
         name: trimmed,
         avatarId,
+        teamId: teamId || null,
+        isAnonymous,
       });
     } catch (err) {
       const raw = err instanceof Error ? err.message : "Could not connect";
       const isFull = raw.toLowerCase().includes("maxclients") || raw.toLowerCase().includes("full");
+      const cap = resolved.maxPeople ?? 30;
       const friendly = raw.includes("blocked")
         ? "You have been removed from this office."
         : raw.includes("invalid_invite")
           ? "This invite link is no longer valid."
-          : isFull
-            ? "This office is full (15 people maximum). Please try again in a few minutes."
-            : raw;
+          : raw.includes("team_forbidden")
+            ? "That team is invite-only. Pick an open team or use a valid team invite link."
+            : isFull
+              ? `This office is full (${cap} people maximum). Please try again in a few minutes.`
+              : raw;
       setPhase({ kind: "error", message: friendly, isFull });
     }
-  }, [resolved, name, avatarId, inviteCode, mediaPrefs]);
+  }, [resolved, name, avatarId, teamId, teamSlugFromUrl, teamTokenFromUrl, inviteCode, mediaPrefs]);
 
   function join(e: React.FormEvent) {
     e.preventDefault();
@@ -337,6 +402,9 @@ export function OfficeClient({ inviteCode }: OfficeClientProps) {
           prefs={phase.prefs}
           selfName={phase.name}
           selfAvatarId={phase.avatarId}
+          selfTeamId={phase.teamId}
+          isAnonymous={phase.isAnonymous}
+          teams={resolved.teams ?? []}
           officeName={resolved.name}
           isDemo={resolved.isDemo}
           onLeft={onLeft}
@@ -346,6 +414,11 @@ export function OfficeClient({ inviteCode }: OfficeClientProps) {
       </>
     );
   }
+
+  const teams = resolved.teams ?? [];
+  const showQuickJoin =
+    Boolean(resolved.rememberedMember) && !editingRemembered && phase.kind === "form";
+  const rememberedTeam = teams.find((t) => t.id === (teamId || resolved.rememberedMember?.teamId));
 
   return (
     <>
@@ -361,7 +434,9 @@ export function OfficeClient({ inviteCode }: OfficeClientProps) {
             )}
           </div>
           <p className="mt-1 text-sm text-muted">
-            Pick your name and avatar, check your mic and camera, then walk in.
+            {showQuickJoin
+              ? "Welcome back — your profile is saved for this office."
+              : "Pick your name and avatar, check your mic and camera, then walk in."}
           </p>
         </div>
         {phase.kind === "error" && (
@@ -373,54 +448,130 @@ export function OfficeClient({ inviteCode }: OfficeClientProps) {
             {phase.message}
           </div>
         )}
+        {restrictedTeamNotice && (
+          <p
+            role="status"
+            className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs"
+          >
+            {restrictedTeamNotice}
+          </p>
+        )}
         {phase.kind === "left" && (
           <p role="status" className="rounded-lg border border-current/30 p-3 text-sm">
             You left the office.
           </p>
         )}
-        <form onSubmit={join} className="grid gap-6 md:grid-cols-2">
-          <div className="flex flex-col gap-4">
-            <label className="flex flex-col gap-1 text-sm">
-              Your name
-              <input
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                maxLength={MAX_NAME_LENGTH}
-                required
-                className="rounded border border-current/30 bg-transparent px-3 py-2 text-base"
-              />
-            </label>
-            <fieldset className="flex flex-wrap gap-2">
-              <legend className="mb-1 text-sm">Avatar</legend>
-              {Array.from({ length: AVATAR_COUNT }, (_, i) => (
-                <label
-                  key={i}
-                  className={`cursor-pointer rounded border p-1 ${
-                    avatarId === i ? "border-accent ring-2 ring-accent" : "border-current/20"
-                  }`}
+
+        {showQuickJoin ? (
+          <div data-testid="quick-join-card" className="grid gap-6 md:grid-cols-[1fr_1.1fr]">
+            <div className="flex flex-col justify-between gap-5 rounded-xl border border-current/20 p-5">
+              <div className="flex items-center gap-4">
+                <div className="flex h-16 w-16 items-center justify-center rounded-xl border border-current/15 bg-current/5">
+                  <AvatarPreview id={avatarId} size={52} />
+                </div>
+                <div>
+                  <p className="text-lg font-semibold">{name}</p>
+                  {rememberedTeam && (
+                    <span className="mt-1 inline-flex items-center gap-1.5 rounded-full border border-current/15 px-2.5 py-0.5 text-xs">
+                      <span
+                        className="h-2 w-2 rounded-full"
+                        style={{ backgroundColor: rememberedTeam.color }}
+                      />
+                      {rememberedTeam.name}
+                    </span>
+                  )}
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  data-testid="quick-join-button"
+                  onClick={() => void performJoin()}
+                  className="flex-1 rounded-lg bg-accent px-4 py-2.5 text-sm font-medium text-white hover:opacity-90"
                 >
-                  <input
-                    type="radio"
-                    name="avatar"
-                    className="sr-only"
-                    checked={avatarId === i}
-                    onChange={() => setAvatarId(i)}
-                    aria-label={`Avatar ${i + 1}`}
-                  />
-                  <AvatarPreview id={i} />
-                </label>
-              ))}
-            </fieldset>
-            <button
-              type="submit"
-              disabled={phase.kind === "connecting" || name.trim() === ""}
-              className="mt-2 rounded bg-accent px-4 py-2.5 font-medium text-white disabled:opacity-50"
-            >
-              {phase.kind === "connecting" ? "Connecting…" : "Enter"}
-            </button>
+                  Join as {name}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingRemembered(true)}
+                  className="rounded-lg border border-current/25 px-4 py-2.5 text-sm hover:bg-current/5"
+                >
+                  Edit
+                </button>
+              </div>
+            </div>
+            <DeviceCheck value={mediaPrefs} onChange={setMediaPrefs} />
           </div>
-          <DeviceCheck value={mediaPrefs} onChange={setMediaPrefs} />
-        </form>
+        ) : (
+          <form onSubmit={join} className="grid gap-6 md:grid-cols-2">
+            <div className="flex flex-col gap-4">
+              <label className="flex flex-col gap-1 text-sm">
+                Your name
+                <input
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  maxLength={MAX_NAME_LENGTH}
+                  required
+                  className="rounded border border-current/30 bg-transparent px-3 py-2 text-base"
+                />
+              </label>
+              <fieldset className="flex flex-wrap gap-2">
+                <legend className="mb-1 text-sm">Avatar</legend>
+                {Array.from({ length: AVATAR_COUNT }, (_, i) => (
+                  <label
+                    key={i}
+                    className={`cursor-pointer rounded border p-1 ${
+                      avatarId === i ? "border-accent ring-2 ring-accent" : "border-current/20"
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="avatar"
+                      className="sr-only"
+                      checked={avatarId === i}
+                      onChange={() => setAvatarId(i)}
+                      aria-label={`Avatar ${i + 1}`}
+                    />
+                    <AvatarPreview id={i} />
+                  </label>
+                ))}
+              </fieldset>
+              {teams.length > 0 && (
+                <label className="flex flex-col gap-1 text-sm">
+                  Team
+                  <select
+                    value={teamId}
+                    onChange={(e) => setTeamId(e.target.value)}
+                    className="rounded border border-current/30 bg-bg px-3 py-2 text-sm text-fg"
+                  >
+                    <option value="">No team (spawn at reception)</option>
+                    {teams
+                      .filter(
+                        (t) =>
+                          t.accessMode === "everyone" ||
+                          (Boolean(teamTokenFromUrl) && t.slug === teamSlugFromUrl) ||
+                          t.id === resolved.rememberedMember?.teamId,
+                      )
+                      .map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                          {t.accessMode === "team_only" ? " (Invite)" : ""}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+              )}
+              <button
+                type="submit"
+                disabled={phase.kind === "connecting" || name.trim() === ""}
+                className="mt-2 rounded bg-accent px-4 py-2.5 font-medium text-white disabled:opacity-50"
+              >
+                {phase.kind === "connecting" ? "Connecting…" : "Enter"}
+              </button>
+            </div>
+            <DeviceCheck value={mediaPrefs} onChange={setMediaPrefs} />
+          </form>
+        )}
       </main>
     </>
   );
@@ -430,8 +581,11 @@ function Office({
   room,
   bus,
   prefs,
-  selfName,
-  selfAvatarId,
+  selfName: initialSelfName,
+  selfAvatarId: initialSelfAvatarId,
+  selfTeamId: initialSelfTeamId,
+  isAnonymous,
+  teams,
   officeName,
   isDemo,
   onLeft,
@@ -443,6 +597,9 @@ function Office({
   prefs: InitialMediaPrefs;
   selfName: string;
   selfAvatarId: number;
+  selfTeamId: string | null;
+  isAnonymous: boolean;
+  teams: PublicTeamInfo[];
   officeName: string;
   isDemo: boolean;
   onLeft: () => void;
@@ -458,6 +615,11 @@ function Office({
   const [hud, setHud] = useState<HudInfo | null>(null);
   const [media, setMedia] = useState<MediaSnapshot>(EMPTY_MEDIA);
   const [panelOpen, setPanelOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [selfName, setSelfName] = useState(initialSelfName);
+  const [selfAvatarId, setSelfAvatarId] = useState(initialSelfAvatarId);
+  const [selfTeamId, setSelfTeamId] = useState<string | null>(initialSelfTeamId);
   const [status, setStatus] = useState<Status>("free");
   const [officeMessages, setOfficeMessages] = useState<ChatRecord[]>([]);
   const [areaMessages, setAreaMessages] = useState<ChatRecord[]>([]);
@@ -574,7 +736,18 @@ function Office({
       }
     });
     const offError = room.onMessage(MSG.error, (err: ServerErrorPayload) => {
-      if (err.scope === "chat" || err.scope === "room") setChatError(err.message);
+      if (err.code === "team_forbidden") {
+        setProfileError(err.message);
+      } else if (err.scope === "chat" || err.scope === "room") {
+        setChatError(err.message);
+      }
+    });
+    const offProfile = room.onMessage(MSG.profileUpdated, (u: ProfileUpdatedPayload) => {
+      setSelfName(u.name);
+      setSelfAvatarId(u.avatarId);
+      setSelfTeamId(u.teamId);
+      setProfileError(null);
+      setProfileOpen(false);
     });
     const offRemoved = room.onMessage(MSG.removed, (p: RemovedPayload) => {
       kickedRef.current = true;
@@ -619,6 +792,7 @@ function Office({
       offHistory();
       offChatNew();
       offError();
+      offProfile();
       offRemoved();
       offIdle();
       game?.destroy(true);
@@ -855,6 +1029,26 @@ function Office({
         onRemovePerson={removePerson}
       />
 
+      <ProfileModal
+        key={profileOpen ? `${selfName}-${selfAvatarId}-${selfTeamId ?? ""}` : "closed"}
+        open={profileOpen}
+        onClose={() => {
+          setProfileError(null);
+          setProfileOpen(false);
+        }}
+        name={selfName}
+        avatarId={selfAvatarId}
+        teamId={selfTeamId}
+        teams={teams}
+        isAnonymous={isAnonymous}
+        isOwner={selfIsOwner}
+        error={profileError}
+        onSave={(next) => {
+          setProfileError(null);
+          room.send(MSG.profileUpdate, next);
+        }}
+      />
+
       {/* Bottom controls */}
       <div className="pointer-events-auto absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-xl border border-white/15 bg-zinc-900/85 px-3 py-2 text-xs text-white shadow-lg backdrop-blur">
         <button
@@ -928,6 +1122,14 @@ function Office({
           }`}
         >
           Chat
+        </button>
+        <button
+          type="button"
+          data-testid="profile-toggle"
+          onClick={() => setProfileOpen(true)}
+          className="rounded-lg bg-white/15 px-3 py-2 font-medium text-white hover:bg-white/25"
+        >
+          Profile
         </button>
         <button
           type="button"
