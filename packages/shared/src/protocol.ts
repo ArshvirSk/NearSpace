@@ -151,6 +151,11 @@ export const ownerAssignTeamSchema = z.object({
   teamId: z.string().min(1).max(64).nullable(),
 });
 
+export const ownerSpeakerSetSchema = z.object({
+  sessionId: z.string().min(1).max(64),
+  isSpeaker: z.boolean(),
+});
+
 /** Message names, so client and server cannot drift apart. */
 export const MSG = {
   move: "move",
@@ -170,6 +175,7 @@ export const MSG = {
   ownerTeamDelete: "owner:team:delete",
   ownerSlotUpdate: "owner:slot:update",
   ownerAssignTeam: "owner:assign:team",
+  ownerSpeakerSet: "owner:speaker:set",
   officeConfig: "office:config",
   profileUpdate: "profile:update",
   profileUpdated: "profile:updated",
@@ -223,13 +229,15 @@ export interface MediaTokenPayload {
   areaId: string;
   identity: string;
   expiresAt: number;
+  /** False for non-speaker listeners inside a Town Hall. */
+  canPublish?: boolean;
 }
 
 export interface ShareGrantedPayload {
   areaId: string;
 }
 
-export type ShareDenyReason = "area_busy" | "media_unavailable";
+export type ShareDenyReason = "area_busy" | "media_unavailable" | "not_speaker" | "focus_zone";
 
 export interface ShareDeniedPayload {
   areaId: string;
@@ -244,6 +252,7 @@ export type ServerErrorCode =
   | "rate_limited"
   | "forbidden"
   | "team_forbidden"
+  | "focus_zone"
   | "chat_failed";
 
 export interface ServerErrorPayload {
@@ -286,6 +295,7 @@ export type OwnerTeamUpdateMessage = z.infer<typeof ownerTeamUpdateSchema>;
 export type OwnerTeamDeleteMessage = z.infer<typeof ownerTeamDeleteSchema>;
 export type OwnerSlotUpdateMessage = z.infer<typeof ownerSlotUpdateSchema>;
 export type OwnerAssignTeamMessage = z.infer<typeof ownerAssignTeamSchema>;
+export type OwnerSpeakerSetMessage = z.infer<typeof ownerSpeakerSetSchema>;
 export type Status = z.infer<typeof statusSchema>;
 export type Direction = z.infer<typeof directionSchema>;
 export type TemplateId = z.infer<typeof templateIdSchema>;

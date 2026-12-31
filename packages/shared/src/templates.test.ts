@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   TEMPLATE_DEFINITIONS,
+  canEnterSlot,
+  effectiveAreaAt,
   findTeamSpawnPoint,
   isBoxBlocked,
   officeMap,
@@ -55,6 +57,18 @@ describe("templates & slots", () => {
     const spawn = findTeamSpawnPoint(resolved, "t-eng", officeMap.spawn);
     expect(spawn).toEqual({ x: s1.spawnX, y: s1.spawnY });
     expect(findTeamSpawnPoint(resolved, "unknown", officeMap.spawn)).toEqual(officeMap.spawn);
+
+    // Phase D: closed team_only access rules & isolated areaId
+    expect(canEnterSlot(s1, { isOwner: false, teamId: null })).toBe(false);
+    expect(canEnterSlot(s1, { isOwner: false, teamId: "t-eng" })).toBe(true);
+    expect(canEnterSlot(s1, { isOwner: true, teamId: null })).toBe(true);
+    expect(effectiveAreaAt(officeMap, resolved, s1.spawnX, s1.spawnY).areaId).toBe("team-1");
+
+    const focusSlot = resolved.find((s) => s.id === "focus-1")!;
+    expect(effectiveAreaAt(officeMap, resolved, focusSlot.spawnX, focusSlot.spawnY)).toMatchObject({
+      areaId: "focus-1",
+      spaceType: "focus",
+    });
   });
 
   it("slugifies team names safely", () => {

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { TEMPLATE_MAX_PEOPLE, TILE_SIZE } from "./constants";
+import { areaAt, type OfficeMap } from "./map";
 import type { AccessMode, PublicTeamInfo, TemplateId } from "./protocol";
 
 export const spaceTypeSchema = z.enum([
@@ -263,4 +264,52 @@ export function slugifyTeamName(name: string): string {
     .replace(/^-+|-+$/g, "")
     .slice(0, 32);
   return base || "team";
+}
+
+/** Finds the resolved template slot containing (x, y), if any. */
+export function slotAt(slots: ResolvedSlot[], x: number, y: number): ResolvedSlot | null {
+  for (const s of slots) {
+    if (x >= s.x && x < s.x + s.width && y >= s.y && y < s.y + s.height) {
+      return s;
+    }
+  }
+  return null;
+}
+
+/** Returns whether a person may physically enter a slot (server & client enforced). */
+export function canEnterSlot(
+  slot: ResolvedSlot | null,
+  ctx: { isOwner: boolean; teamId: string | null },
+): boolean {
+  if (!slot) return true;
+  if (!slot.isClosed || slot.accessMode !== "team_only") return true;
+  if (ctx.isOwner) return true;
+  return Boolean(slot.teamId && ctx.teamId && slot.teamId === ctx.teamId);
+}
+
+/**
+ * Computes the effective LiveKit/chat areaId at (x, y) given live template slots.
+ * - Focus zones, Town Halls, private meeting rooms, and closed team areas each get their own areaId.
+ * - Open team areas, lounge, cafeteria, and reception share the `"open"` floor.
+ */
+export function effectiveAreaAt(
+  map: OfficeMap,
+  slots: ResolvedSlot[],
+  x: number,
+  y: number,
+): { areaId: string; spaceType: SpaceType | "open"; slot: ResolvedSlot | null } {
+  const s = slotAt(slots, x, y);
+  if (s) {
+    if (s.spaceType === "focus" || s.spaceType === "town_hall") {
+      return { areaId: s.id, spaceType: s.spaceType, slot: s };
+    }
+    if (s.areaId !== "open") {
+      return { areaId: s.areaId, spaceType: s.spaceType, slot: s };
+    }
+    if (s.isClosed) {
+      return { areaId: s.id, spaceType: s.spaceType, slot: s };
+    }
+    return { areaId: "open", spaceType: s.spaceType, slot: s };
+  }
+  return { areaId: areaAt(map, x, y), spaceType: "open", slot: null };
 }
