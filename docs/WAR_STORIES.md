@@ -53,3 +53,12 @@ Format: **Bug** → **Cause** → **Fix**.
 - **Bug:** Opening a newly created office (`/o/dzqhBbHiZd`) returned `404` ("This invite link is invalid").
   **Cause:** PostgREST returned `42501 permission denied for table offices` because the migration revoked default grants from `anon`/`authenticated` without explicitly granting privileges to `service_role`, and `SupabaseDataStore` swallowed the error code as `null`.
   **Fix:** added `grant select, insert, update, delete ... to service_role;` for `offices`, `messages`, and `blocked_users` in the migration, and logged Supabase error codes (never payloads or secrets) in `store.ts`.
+
+## Phase 5
+
+- **Bug:** Google OAuth callback succeeded on `localhost:3000/dashboard` and then returned **HTTP ERROR 431** (Request Header Fields Too Large).
+  **Cause:** browsers share cookies across all ports on `localhost`; stale cookies plus chunked `@supabase/ssr` Google OAuth cookies exceeded Node's 16 KB header limit.
+  **Fix:** clearing `localhost` cookies resolved it immediately (documented for local dev).
+- **Bug:** Playwright `getByRole("alert")` in `states.spec.ts` failed strict mode with 2 matches.
+  **Cause:** Next.js renders its own hidden `#__next-route-announcer__` with `role="alert"`.
+  **Fix:** scope the locator to `page.getByRole("main").getByRole("alert")`.

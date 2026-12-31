@@ -37,4 +37,10 @@ Phase 3 adds private-room media isolation (`Meeting room A`, `Meeting room B`, w
 
 Routes: `/signin` (owner), `/dashboard` (owner offices & invite reset), `/o/[inviteCode]` (guest entry with anonymous sign-in), `/play` (local dev without Supabase).
 
+## Phase 5: reconnect, limits and error states
+
+- Drops under 30 seconds auto-reconnect via Colyseus (`allowReconnection`), restore position and area, and re-acquire the LiveKit media token.
+- 10 minutes without keyboard, pointer, wheel, move, chat, or status activity triggers an idle disconnect with a **Rejoin** button.
+- Designed states for loading, permission denied, reconnecting, office full (15 max), invalid link, removed by owner, idle disconnect, media unavailable, and small screen (< 768 px).
+
 See `docs/` for the product, technical and protocol docs.
