@@ -1,0 +1,266 @@
+import { z } from "zod";
+import { TEMPLATE_MAX_PEOPLE, TILE_SIZE } from "./constants";
+import type { AccessMode, PublicTeamInfo, TemplateId } from "./protocol";
+
+export const spaceTypeSchema = z.enum([
+  "team",
+  "meeting_small",
+  "meeting_large",
+  "focus",
+  "lounge",
+  "cafeteria",
+  "town_hall",
+  "reception",
+]);
+export type SpaceType = z.infer<typeof spaceTypeSchema>;
+
+export const hexColorSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/);
+
+export const slotOverrideSchema = z.object({
+  slotId: z.string().min(1).max(48),
+  name: z.string().trim().min(1).max(48).optional(),
+  spaceType: spaceTypeSchema.optional(),
+  color: hexColorSchema.optional(),
+  teamId: z.string().min(1).max(64).nullable().optional(),
+  isClosed: z.boolean().optional(),
+  accessMode: z.enum(["everyone", "team_only"]).optional(),
+});
+export type SlotOverride = z.infer<typeof slotOverrideSchema>;
+
+export const layoutConfigSchema = z.object({
+  slots: z.record(z.string().min(1).max(48), slotOverrideSchema).default({}),
+});
+export type LayoutConfig = z.infer<typeof layoutConfigSchema>;
+
+export interface SlotDefinition {
+  id: string;
+  defaultName: string;
+  defaultType: SpaceType;
+  defaultColor: string;
+  /** Default areaId on the map ("open" or a private room id). */
+  areaId: string;
+  isClosedByDefault: boolean;
+  editable: boolean;
+  /** Bounds in map pixels (32 px tiles). */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** Safe walkable spawn point inside the slot (px). */
+  spawnX: number;
+  spawnY: number;
+}
+
+export interface TemplateDefinition {
+  id: TemplateId;
+  name: string;
+  summary: string;
+  maxPeople: number;
+  teamSlotCount: number;
+  defaultTeams: { name: string; color: string; slotId: string }[];
+  slots: SlotDefinition[];
+}
+
+export interface ResolvedSlot extends SlotDefinition {
+  name: string;
+  spaceType: SpaceType;
+  color: string;
+  teamId: string | null;
+  isClosed: boolean;
+  accessMode: AccessMode;
+}
+
+const T = TILE_SIZE;
+const slotRect = (
+  id: string,
+  defaultName: string,
+  defaultType: SpaceType,
+  defaultColor: string,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  spawnTx: number,
+  spawnTy: number,
+  opts: { areaId?: string; isClosedByDefault?: boolean; editable?: boolean } = {},
+): SlotDefinition => ({
+  id,
+  defaultName,
+  defaultType,
+  defaultColor,
+  areaId: opts.areaId ?? "open",
+  isClosedByDefault: opts.isClosedByDefault ?? false,
+  editable: opts.editable ?? true,
+  x: x0 * T,
+  y: y0 * T,
+  width: (x1 - x0 + 1) * T,
+  height: (y1 - y0 + 1) * T,
+  spawnX: (spawnTx + 0.5) * T,
+  spawnY: (spawnTy + 0.5) * T,
+});
+
+const COMPANY_SLOTS: SlotDefinition[] = [
+  slotRect("team-1", "Engineering", "team", "#2f6fed", 1, 1, 13, 12, 7, 10),
+  slotRect("team-2", "Design", "team", "#c66527", 15, 1, 27, 12, 21, 10),
+  slotRect("team-3", "Product", "team", "#3d5d82", 1, 16, 13, 25, 7, 25),
+  slotRect("focus-1", "Focus Zone", "focus", "#409c62", 30, 16, 36, 22, 32, 18),
+  slotRect("meeting-a", "Meeting room A", "meeting_small", "#1d4ed8", 30, 1, 36, 8, 33, 7, {
+    areaId: "room-a",
+    isClosedByDefault: true,
+  }),
+  slotRect("meeting-b", "Meeting room B", "meeting_large", "#1d4ed8", 38, 1, 46, 8, 42, 7, {
+    areaId: "room-b",
+    isClosedByDefault: true,
+  }),
+  slotRect("cafe-1", "Cafeteria", "cafeteria", "#947738", 38, 16, 46, 23, 41, 19),
+  slotRect("lounge-1", "Lounge", "lounge", "#c66527", 30, 24, 46, 30, 34, 24),
+  slotRect("reception", "Reception", "reception", "#5b4128", 15, 22, 27, 30, 23, 27, {
+    editable: false,
+  }),
+];
+
+const STUDIO_SLOTS: SlotDefinition[] = [
+  slotRect("team-1", "Engineering", "team", "#2f6fed", 1, 1, 13, 12, 7, 10),
+  slotRect("team-2", "Design", "team", "#c66527", 15, 1, 27, 12, 21, 10),
+  slotRect("meeting-a", "Meeting room A", "meeting_small", "#1d4ed8", 30, 1, 36, 8, 33, 7, {
+    areaId: "room-a",
+    isClosedByDefault: true,
+  }),
+  slotRect("lounge-1", "Lounge", "lounge", "#c66527", 30, 24, 46, 30, 34, 24),
+  slotRect("reception", "Reception", "reception", "#5b4128", 15, 22, 27, 30, 23, 27, {
+    editable: false,
+  }),
+];
+
+const CAMPUS_SLOTS: SlotDefinition[] = [
+  slotRect("team-1", "Engineering", "team", "#2f6fed", 1, 1, 13, 12, 7, 10),
+  slotRect("team-2", "Design", "team", "#c66527", 15, 1, 27, 12, 21, 10),
+  slotRect("team-3", "Product", "team", "#3d5d82", 1, 16, 13, 25, 7, 25),
+  slotRect("team-4", "Operations", "team", "#409c62", 30, 16, 36, 22, 32, 18),
+  slotRect("team-5", "Growth", "team", "#947738", 38, 16, 46, 23, 41, 19),
+  slotRect("team-6", "People & HR", "team", "#7c3aed", 1, 26, 13, 30, 7, 27),
+  slotRect("team-7", "Sales", "team", "#0ea5e9", 15, 13, 27, 19, 21, 15),
+  slotRect("team-8", "Support", "team", "#ec4899", 29, 10, 46, 15, 34, 13),
+  slotRect("town-hall", "Town Hall", "town_hall", "#b45309", 30, 24, 46, 30, 34, 24),
+  slotRect("meeting-a", "Meeting room A", "meeting_small", "#1d4ed8", 30, 1, 36, 8, 33, 7, {
+    areaId: "room-a",
+    isClosedByDefault: true,
+  }),
+  slotRect("meeting-b", "Meeting room B", "meeting_large", "#1d4ed8", 38, 1, 46, 8, 42, 7, {
+    areaId: "room-b",
+    isClosedByDefault: true,
+  }),
+  slotRect("reception", "Reception", "reception", "#5b4128", 15, 22, 27, 30, 23, 27, {
+    editable: false,
+  }),
+];
+
+export const TEMPLATE_DEFINITIONS: Record<TemplateId, TemplateDefinition> = {
+  studio: {
+    id: "studio",
+    name: "Studio",
+    summary: "2 team areas, 1 meeting room, lounge & reception — up to 10 people.",
+    maxPeople: TEMPLATE_MAX_PEOPLE.studio,
+    teamSlotCount: 2,
+    defaultTeams: [
+      { name: "Engineering", color: "#2f6fed", slotId: "team-1" },
+      { name: "Design", color: "#c66527", slotId: "team-2" },
+    ],
+    slots: STUDIO_SLOTS,
+  },
+  company: {
+    id: "company",
+    name: "Company floor",
+    summary: "4–6 flexible areas, 2 meeting rooms, focus zone, cafeteria & lounge — up to 30.",
+    maxPeople: TEMPLATE_MAX_PEOPLE.company,
+    teamSlotCount: 4,
+    defaultTeams: [
+      { name: "Engineering", color: "#2f6fed", slotId: "team-1" },
+      { name: "Design", color: "#c66527", slotId: "team-2" },
+      { name: "Product", color: "#3d5d82", slotId: "team-3" },
+      { name: "Operations", color: "#409c62", slotId: "focus-1" },
+    ],
+    slots: COMPANY_SLOTS,
+  },
+  campus: {
+    id: "campus",
+    name: "Campus",
+    summary: "8 team areas, Town Hall event space & 2 meeting rooms — up to 40 people.",
+    maxPeople: TEMPLATE_MAX_PEOPLE.campus,
+    teamSlotCount: 8,
+    defaultTeams: [
+      { name: "Engineering", color: "#2f6fed", slotId: "team-1" },
+      { name: "Design", color: "#c66527", slotId: "team-2" },
+      { name: "Product", color: "#3d5d82", slotId: "team-3" },
+      { name: "Operations", color: "#409c62", slotId: "team-4" },
+      { name: "Growth", color: "#947738", slotId: "team-5" },
+      { name: "People & HR", color: "#7c3aed", slotId: "team-6" },
+      { name: "Sales", color: "#0ea5e9", slotId: "team-7" },
+      { name: "Support", color: "#ec4899", slotId: "team-8" },
+    ],
+    slots: CAMPUS_SLOTS,
+  },
+};
+
+export const EMPTY_LAYOUT_CONFIG: LayoutConfig = { slots: {} };
+
+/** Safely parses a raw JSONB `layout_config` into a validated `LayoutConfig`. */
+export function parseLayoutConfig(raw: unknown): LayoutConfig {
+  const parsed = layoutConfigSchema.safeParse(raw);
+  return parsed.success ? parsed.data : { slots: {} };
+}
+
+/** Merges fixed template slots with owner overrides and team assignments. */
+export function resolveOfficeSlots(
+  templateId: TemplateId,
+  layoutConfig: LayoutConfig | null | undefined,
+  teams: PublicTeamInfo[],
+): ResolvedSlot[] {
+  const tpl = TEMPLATE_DEFINITIONS[templateId] ?? TEMPLATE_DEFINITIONS.company;
+  const overrides = layoutConfig?.slots ?? {};
+  const teamById = new Map(teams.map((t) => [t.id, t]));
+  const teamBySlug = new Map(teams.map((t) => [t.slug, t]));
+
+  return tpl.slots.map((slot) => {
+    const ov = overrides[slot.id];
+    // Auto-match default teams by slug if no explicit slot override was set yet.
+    const defaultMatch =
+      ov?.teamId !== undefined ? null : (teamBySlug.get(slugifyTeamName(slot.defaultName)) ?? null);
+    const assignedTeamId =
+      ov?.teamId !== undefined ? ov.teamId : defaultMatch ? defaultMatch.id : null;
+    const assignedTeam = assignedTeamId ? (teamById.get(assignedTeamId) ?? null) : null;
+
+    return {
+      ...slot,
+      name: ov?.name ?? assignedTeam?.name ?? slot.defaultName,
+      spaceType: ov?.spaceType ?? slot.defaultType,
+      color: ov?.color ?? assignedTeam?.color ?? slot.defaultColor,
+      teamId: assignedTeam ? assignedTeam.id : null,
+      isClosed: ov?.isClosed ?? assignedTeam?.isClosed ?? slot.isClosedByDefault,
+      accessMode: ov?.accessMode ?? assignedTeam?.accessMode ?? "everyone",
+    };
+  });
+}
+
+/** Finds the spawn point for a member's assigned team slot, or falls back to reception. */
+export function findTeamSpawnPoint(
+  slots: ResolvedSlot[],
+  teamId: string | null | undefined,
+  fallback: { x: number; y: number },
+): { x: number; y: number } {
+  if (!teamId) return fallback;
+  const slot = slots.find((s) => s.teamId === teamId);
+  if (!slot) return fallback;
+  return { x: slot.spawnX, y: slot.spawnY };
+}
+
+/** Creates a fixed, URL-safe team slug from a team name. */
+export function slugifyTeamName(name: string): string {
+  const base = name
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 32);
+  return base || "team";
+}

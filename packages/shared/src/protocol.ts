@@ -6,8 +6,10 @@ import {
   MAX_NAME_LENGTH,
   OFFICE_NAME_MAX_LENGTH,
   TEAM_INVITE_TOKEN_REGEX,
+  TEAM_NAME_MAX_LENGTH,
   TEAM_SLUG_REGEX,
 } from "./constants";
+import type { LayoutConfig } from "./templates";
 
 export const directionSchema = z.enum(["up", "down", "left", "right"]);
 export const statusSchema = z.enum(["free", "busy", "away"]);
@@ -96,6 +98,59 @@ export const ownerRemoveSchema = z.object({
   sessionId: z.string().min(1).max(64),
 });
 
+export const ownerTeamCreateSchema = z.object({
+  name: z.string().trim().min(1).max(TEAM_NAME_MAX_LENGTH),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  isClosed: z.boolean().optional(),
+  accessMode: accessModeSchema.optional(),
+  slotId: z.string().min(1).max(48).nullable().optional(),
+});
+
+export const ownerTeamUpdateSchema = z.object({
+  teamId: z.string().min(1).max(64),
+  name: z.string().trim().min(1).max(TEAM_NAME_MAX_LENGTH).optional(),
+  color: z
+    .string()
+    .regex(/^#[0-9a-fA-F]{6}$/)
+    .optional(),
+  isClosed: z.boolean().optional(),
+  accessMode: accessModeSchema.optional(),
+  slotId: z.string().min(1).max(48).nullable().optional(),
+});
+
+export const ownerTeamDeleteSchema = z.object({
+  teamId: z.string().min(1).max(64),
+});
+
+export const ownerSlotUpdateSchema = z.object({
+  slotId: z.string().min(1).max(48),
+  name: z.string().trim().min(1).max(48).optional(),
+  spaceType: z
+    .enum([
+      "team",
+      "meeting_small",
+      "meeting_large",
+      "focus",
+      "lounge",
+      "cafeteria",
+      "town_hall",
+      "reception",
+    ])
+    .optional(),
+  color: z
+    .string()
+    .regex(/^#[0-9a-fA-F]{6}$/)
+    .optional(),
+  teamId: z.string().min(1).max(64).nullable().optional(),
+  isClosed: z.boolean().optional(),
+  accessMode: accessModeSchema.optional(),
+});
+
+export const ownerAssignTeamSchema = z.object({
+  sessionId: z.string().min(1).max(64),
+  teamId: z.string().min(1).max(64).nullable(),
+});
+
 /** Message names, so client and server cannot drift apart. */
 export const MSG = {
   move: "move",
@@ -110,6 +165,12 @@ export const MSG = {
   shareGranted: "share:granted",
   shareDenied: "share:denied",
   ownerRemove: "owner:remove",
+  ownerTeamCreate: "owner:team:create",
+  ownerTeamUpdate: "owner:team:update",
+  ownerTeamDelete: "owner:team:delete",
+  ownerSlotUpdate: "owner:slot:update",
+  ownerAssignTeam: "owner:assign:team",
+  officeConfig: "office:config",
   profileUpdate: "profile:update",
   profileUpdated: "profile:updated",
   removed: "removed",
@@ -117,6 +178,13 @@ export const MSG = {
   activity: "activity",
   error: "error",
 } as const;
+
+export interface OfficeConfigPayload {
+  templateId: TemplateId;
+  floorTheme: FloorTheme;
+  teams: PublicTeamInfo[];
+  layoutConfig: LayoutConfig;
+}
 
 export interface ProfileUpdatedPayload {
   name: string;
@@ -213,6 +281,11 @@ export type MoveMessage = z.infer<typeof moveMessageSchema>;
 export type StatusMessage = z.infer<typeof statusMessageSchema>;
 export type ChatMessage = z.infer<typeof chatMessageSchema>;
 export type OwnerRemoveMessage = z.infer<typeof ownerRemoveSchema>;
+export type OwnerTeamCreateMessage = z.infer<typeof ownerTeamCreateSchema>;
+export type OwnerTeamUpdateMessage = z.infer<typeof ownerTeamUpdateSchema>;
+export type OwnerTeamDeleteMessage = z.infer<typeof ownerTeamDeleteSchema>;
+export type OwnerSlotUpdateMessage = z.infer<typeof ownerSlotUpdateSchema>;
+export type OwnerAssignTeamMessage = z.infer<typeof ownerAssignTeamSchema>;
 export type Status = z.infer<typeof statusSchema>;
 export type Direction = z.infer<typeof directionSchema>;
 export type TemplateId = z.infer<typeof templateIdSchema>;
