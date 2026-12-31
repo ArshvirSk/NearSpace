@@ -3,12 +3,25 @@ import { expect, test, type Browser, type Page } from "@playwright/test";
 async function enter(browser: Browser, name: string, avatar: number) {
   const context = await browser.newContext({ viewport: { width: 1100, height: 700 } });
   const page = await context.newPage();
-  await page.goto("/play");
+  await page.goto("/o/demo");
   await page.getByLabel("Your name").fill(name);
   await page.getByLabel(`Avatar ${avatar}`, { exact: true }).check({ force: true });
   await page.getByRole("button", { name: "Enter" }).click();
   await expect(page.getByTestId("hud")).toHaveAttribute("data-x", /\d+/, { timeout: 20_000 });
   return page;
+}
+
+async function leaveCleanly(page: Page) {
+  const leaveBtn = page.getByRole("button", { name: "Leave" });
+  if (await leaveBtn.isVisible().catch(() => false)) {
+    await leaveBtn.click().catch(() => {});
+    const confirm = page.getByTestId("leave-confirm-button");
+    if (await confirm.isVisible().catch(() => false)) {
+      await confirm.click().catch(() => {});
+    }
+    await page.waitForTimeout(150);
+  }
+  await page.context().close();
 }
 
 const hud = async (page: Page) => {
@@ -37,7 +50,7 @@ test("device check explains missing/blocked media and still lets you enter", asy
       configurable: true,
     });
   });
-  await page.goto("/play");
+  await page.goto("/o/demo");
   await expect(page.getByTestId("device-error")).toContainText(/blocked|allow/i);
   await page.getByLabel("Your name").fill("NoCam");
   await page.getByRole("button", { name: "Enter" }).click();
@@ -81,8 +94,11 @@ test("two people see each other move, proximity updates, and walls hold", async 
       .toBeLessThan(4);
     expect(Math.abs(bSeesBefore.y - endA.y)).toBeGreaterThan(60);
 
-    // Walk left into the outer wall for 8 seconds: the box must stay inside the map
-    // and proximity must disconnect once beyond 200 px.
+    // Step back down to the clear south corridor, then walk left into the outer wall for 8 seconds:
+    // the box must stay inside the map and proximity must disconnect once beyond 200 px.
+    await a.keyboard.down("s");
+    await a.waitForTimeout(700);
+    await a.keyboard.up("s");
     await a.keyboard.down("a");
     await a.waitForTimeout(8000);
     await a.keyboard.up("a");
@@ -95,8 +111,8 @@ test("two people see each other move, proximity updates, and walls hold", async 
     await a.screenshot({ path: testInfo.outputPath("office-far.png") });
     await testInfo.attach("office-far", { path: testInfo.outputPath("office-far.png") });
   } finally {
-    await a.context().close();
-    await b.context().close();
+    await leaveCleanly(a);
+    await leaveCleanly(b);
   }
 });
 
@@ -137,8 +153,8 @@ test("private room isolates audience from open floor", async ({ browser }, testI
       path: testInfo.outputPath("office-private-room.png"),
     });
   } finally {
-    await a.context().close();
-    await b.context().close();
+    await leaveCleanly(a);
+    await leaveCleanly(b);
   }
 });
 
@@ -168,7 +184,7 @@ test("chat sends messages without moving avatar and busy blocks proximity", asyn
     await expect(a.getByTestId("audience")).toContainText("Busy");
     await expect(b.getByTestId("audience")).toContainText("No one nearby", { timeout: 3000 });
   } finally {
-    await a.context().close();
-    await b.context().close();
+    await leaveCleanly(a);
+    await leaveCleanly(b);
   }
 });

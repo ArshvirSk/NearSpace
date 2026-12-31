@@ -122,5 +122,8 @@ test.describe("v3 Phase 2: design system, screens & responsive HUD layouts", () 
     await page.getByTestId("react-toggle").click();
     await page.getByRole("button", { name: "Wave" }).click();
     await expect(page.getByTestId("toast")).toContainText("Wave");
+
+    await page.getByRole("button", { name: "Leave" }).click();
+    await page.getByTestId("leave-confirm-button").click();
   });
 });

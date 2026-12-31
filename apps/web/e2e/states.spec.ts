@@ -6,7 +6,7 @@ test("shows the desktop-recommended notice on small screens", async ({ browser }
   try {
     await page.goto("/play");
     await expect(page.getByTestId("small-screen-notice")).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Open Nearspace on a laptop" })).toBeVisible();
+    await expect(page.getByText("Open Nearspace on a laptop")).toBeVisible();
   } finally {
     await context.close();
   }

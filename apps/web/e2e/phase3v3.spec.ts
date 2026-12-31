@@ -63,5 +63,8 @@ test.describe("v3 Phase 3: calm maps, team props & zero-seam zoom", () => {
     await testInfo.attach("phase3-full-slate", {
       path: testInfo.outputPath("phase3-full-slate.png"),
     });
+
+    await page.getByRole("button", { name: "Leave" }).click();
+    await page.getByTestId("leave-confirm-button").click();
   });
 });

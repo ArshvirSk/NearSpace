@@ -66,6 +66,16 @@ test.describe("v3 Phase 4: characters, synced gestures, status props & social ac
         path: testInfo.outputPath("phase4-engineering-emote.png"),
       });
     } finally {
+      for (const p of [a, b]) {
+        const leaveBtn = p.getByRole("button", { name: "Leave" });
+        if (await leaveBtn.isVisible().catch(() => false)) {
+          await leaveBtn.click().catch(() => {});
+          const confirm = p.getByTestId("leave-confirm-button");
+          if (await confirm.isVisible().catch(() => false)) {
+            await confirm.click().catch(() => {});
+          }
+        }
+      }
       await ctxA.close();
       await ctxB.close();
     }
