@@ -21,6 +21,8 @@ export type PlayerState = SchemaType<typeof PlayerState>;
 export const OfficeState = schema(
   {
     players: t.map(PlayerState),
+    /** Maps areaId ("open", "room-a", "room-b") -> sessionId of the active screen sharer. */
+    shares: t.map("string"),
   },
   "OfficeState",
 );

@@ -34,6 +34,10 @@ export const MSG = {
   move: "move",
   moveCorrect: "move:correct",
   mediaToken: "media:token",
+  shareRequest: "share:request",
+  shareStop: "share:stop",
+  shareGranted: "share:granted",
+  shareDenied: "share:denied",
   error: "error",
 } as const;
 
@@ -53,6 +57,19 @@ export interface MediaTokenPayload {
   expiresAt: number;
 }
 
+export interface ShareGrantedPayload {
+  areaId: string;
+}
+
+export type ShareDenyReason = "area_busy" | "media_unavailable";
+
+export interface ShareDeniedPayload {
+  areaId: string;
+  reason: ShareDenyReason;
+  holderSessionId?: string;
+  holderName?: string;
+}
+
 export type ServerErrorCode = "media_unavailable" | "quota_exceeded" | "rate_limited";
 
 export interface ServerErrorPayload {
@@ -62,6 +79,7 @@ export interface ServerErrorPayload {
 }
 
 export const mediaTokenRequestSchema = z.object({}).optional();
+export const emptyMessageSchema = z.object({}).optional();
 
 export type JoinOptions = z.infer<typeof joinOptionsSchema>;
 export type MoveMessage = z.infer<typeof moveMessageSchema>;
