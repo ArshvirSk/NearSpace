@@ -2,7 +2,7 @@ import { MEDIA_TOKEN_TTL_S, livekitRoomName } from "@nearspace/shared";
 import { TokenVerifier } from "livekit-server-sdk";
 import { describe, expect, it } from "vitest";
 import { livekitConfigFromEnv, parseServerEnv } from "./env";
-import { LiveKitMediaService, MediaServiceError, livekitHttpUrl } from "./media";
+import { LiveKitMediaService, livekitHttpUrl, type MediaServiceError } from "./media";
 
 describe("env", () => {
   it("treats missing or non-ws LiveKit config as unconfigured", () => {
