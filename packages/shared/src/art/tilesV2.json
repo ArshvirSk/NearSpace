@@ -1,7 +1,7 @@
 {
   "tileSize": 32,
   "cols": 16,
-  "rows": 7,
+  "rows": 8,
   "avatarCount": 14,
   "avatarFrames": 4,
   "index": {
@@ -115,6 +115,12 @@
     "RUG_GOLD_BL": 107,
     "RUG_GOLD_BM": 108,
     "RUG_GOLD_BR": 109,
-    "LAMP_STAND": 110
+    "LAMP_STAND": 110,
+    "DESK_DUAL_MON": 111,
+    "DESK_TABLET": 112,
+    "PROP_SERVER_RACK": 113,
+    "PROP_EASEL": 114,
+    "PROP_KANBAN": 115,
+    "PROP_WATER_COOLER": 116
   }
 }

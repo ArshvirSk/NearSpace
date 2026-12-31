@@ -240,40 +240,184 @@ const P = {
   shadowSoft: hex("#3a2d1f", 34),
 };
 
-// ---------- Floor generators (3 themes) ----------
+// ---------- Calm floor generators (3 themes — zero brick, zero harsh seams) ----------
 function floorPlanks(base, alt, seam, knot) {
   const s = new Sprite16();
   s.rect(0, 0, 16, 16, hex(base));
-  for (let y = 0; y < 16; y += 4) {
-    if ((y / 4) % 2 === 1) s.rect(0, y, 16, 4, hex(alt));
-    s.hline(0, y + 3, 16, hex(seam));
-  }
-  // Staggered plank joints
-  s.vline(7, 0, 3, hex(seam));
-  s.vline(13, 4, 3, hex(seam));
-  s.vline(4, 8, 3, hex(seam));
-  s.vline(10, 12, 3, hex(seam));
-  // Subtle wood grain dots
-  s.set(3, 1, hex(knot));
-  s.set(9, 5, hex(knot));
-  s.set(12, 9, hex(knot));
-  s.set(2, 13, hex(knot));
+  // Wide 8px calm Scandinavian oak planks (not 4px bricks!)
+  s.rect(0, 8, 16, 8, hex(alt));
+  s.hline(0, 7, 16, hex(seam));
+  s.hline(0, 15, 16, hex(seam));
+  // Subtle staggered plank end-joint
+  s.vline(11, 0, 7, hex(seam));
+  s.vline(4, 8, 7, hex(seam));
+  // Very subtle wood grain highlights
+  s.hline(2, 3, 4, hex(knot));
+  s.hline(9, 11, 5, hex(knot));
   return s;
 }
 
 function floorStone(base, alt, grout, speck) {
   const s = new Sprite16();
   s.rect(0, 0, 16, 16, hex(base));
-  s.rect(0, 0, 8, 8, hex(alt));
-  s.rect(8, 8, 8, 8, hex(alt));
-  s.hline(0, 7, 16, hex(grout));
+  s.rect(1, 1, 14, 14, hex(alt));
+  // Hairline perimeter grout
   s.hline(0, 15, 16, hex(grout));
-  s.vline(7, 0, 16, hex(grout));
   s.vline(15, 0, 16, hex(grout));
-  s.set(2, 2, hex(speck));
-  s.set(11, 4, hex(speck));
-  s.set(5, 11, hex(speck));
-  s.set(13, 13, hex(speck));
+  // Ultra-subtle stone/carpet texture flecks
+  s.set(4, 5, hex(speck));
+  s.set(11, 10, hex(speck));
+  return s;
+}
+
+function floorCarpet(base, weave, fleck) {
+  const s = new Sprite16();
+  s.rect(0, 0, 16, 16, hex(base));
+  for (let y = 0; y < 16; y += 4) {
+    for (let x = y % 8 === 0 ? 0 : 2; x < 16; x += 4) {
+      s.set(x, y, hex(weave));
+    }
+  }
+  s.set(3, 7, hex(fleck));
+  s.set(12, 13, hex(fleck));
+  return s;
+}
+
+// ---------- Team-specific workstation overlays & props (16×16 Kenney-compatible palette) ----------
+function dualMonitorOverlay() {
+  const s = new Sprite16();
+  // Left & right monitor stands
+  s.rect(3, 6, 3, 2, P.charcoal);
+  s.rect(10, 6, 3, 2, P.charcoal);
+  // Dual dark bezels
+  s.rect(1, 1, 6, 5, P.dark);
+  s.rect(2, 2, 4, 3, P.screenBg);
+  s.hline(2, 2, 3, P.screenGreen);
+  s.hline(2, 3, 4, P.screenBlue);
+  s.rect(9, 1, 6, 5, P.dark);
+  s.rect(10, 2, 4, 3, P.screenBg);
+  s.hline(10, 2, 4, P.screenBlue);
+  s.hline(10, 4, 3, P.amber);
+  // Mechanical keyboard + mouse
+  s.rect(4, 9, 7, 2, P.charcoal);
+  s.hline(5, 9, 5, P.metalLight);
+  s.rect(12, 9, 2, 2, P.white);
+  return s;
+}
+
+function designTabletOverlay() {
+  const s = new Sprite16();
+  // Drawing tablet + colorful UI mockup
+  s.rect(2, 2, 9, 7, P.dark);
+  s.rect(3, 3, 7, 5, P.white);
+  s.rect(4, 4, 3, 2, P.rust);
+  s.rect(7, 4, 2, 3, P.screenBlue);
+  s.hline(4, 7, 5, P.amber);
+  // Stylus + color swatch fan
+  s.vline(12, 3, 5, P.charcoal);
+  s.set(12, 2, P.rust);
+  s.rect(13, 8, 2, 2, P.sage);
+  s.rect(11, 10, 2, 2, P.amber);
+  return s;
+}
+
+function officeSwivelChair(dir) {
+  const s = new Sprite16();
+  // Soft shadow underneath chair
+  s.rect(3, 12, 10, 3, P.shadowSoft);
+  if (dir === "u") {
+    // Tucked slightly upward toward the desk edge!
+    s.rect(4, 1, 8, 6, P.charcoal);
+    s.rect(5, 2, 6, 4, hex("#526072"));
+    // Curved backrest
+    s.rect(3, 6, 10, 4, P.dark);
+    s.rect(4, 7, 8, 2, hex("#3e4a59"));
+    // Armrests
+    s.rect(3, 2, 1, 5, P.dark);
+    s.rect(12, 2, 1, 5, P.dark);
+    // Caster base peeking below
+    s.hline(5, 11, 6, P.gray);
+  } else if (dir === "d") {
+    s.rect(3, 3, 10, 4, P.dark);
+    s.rect(4, 4, 8, 2, hex("#3e4a59"));
+    s.rect(4, 7, 8, 5, P.charcoal);
+    s.rect(5, 7, 6, 4, hex("#526072"));
+    s.rect(3, 7, 1, 4, P.dark);
+    s.rect(12, 7, 1, 4, P.dark);
+  } else if (dir === "r") {
+    s.rect(3, 3, 4, 10, P.dark);
+    s.rect(7, 4, 6, 8, P.charcoal);
+    s.rect(7, 5, 5, 6, hex("#526072"));
+  } else {
+    s.rect(9, 3, 4, 10, P.dark);
+    s.rect(3, 4, 6, 8, P.charcoal);
+    s.rect(4, 5, 5, 6, hex("#526072"));
+  }
+  return s;
+}
+
+function serverRackTile() {
+  const s = new Sprite16();
+  s.rect(2, 13, 12, 2, P.shadow);
+  s.rect(3, 1, 10, 13, P.dark);
+  s.rect(4, 2, 8, 11, hex("#2b323c"));
+  for (const ry of [3, 6, 9]) {
+    s.hline(5, ry, 6, P.charcoal);
+    s.set(5, ry + 1, P.screenGreen);
+    s.set(7, ry + 1, P.screenBlue);
+    s.set(10, ry + 1, P.amber);
+  }
+  s.hline(3, 1, 10, P.gray);
+  return s;
+}
+
+function designEaselTile() {
+  const s = new Sprite16();
+  s.rect(3, 13, 10, 2, P.shadow);
+  // Wooden tripod legs
+  s.vline(4, 9, 5, P.woodDark);
+  s.vline(11, 9, 5, P.woodDark);
+  s.vline(8, 1, 13, P.woodMid);
+  // Canvas frame with colorful layout sketch
+  s.rect(3, 2, 10, 8, P.woodDark);
+  s.rect(4, 3, 8, 6, P.white);
+  s.rect(5, 4, 3, 2, P.rust);
+  s.rect(9, 4, 2, 4, P.screenBlue);
+  s.hline(5, 7, 3, P.sage);
+  return s;
+}
+
+function kanbanBoardTile() {
+  const s = new Sprite16();
+  s.rect(2, 13, 12, 2, P.shadow);
+  // Rolling metal frame
+  s.vline(2, 2, 12, P.gray);
+  s.vline(13, 2, 12, P.gray);
+  s.hline(2, 12, 12, P.charcoal);
+  // Whiteboard surface with 3 kanban columns
+  s.rect(3, 2, 10, 9, P.white);
+  s.rect(4, 3, 2, 2, P.amber);
+  s.rect(4, 6, 2, 2, P.amber);
+  s.rect(7, 3, 2, 2, P.screenBlue);
+  s.rect(7, 6, 2, 2, P.rust);
+  s.rect(10, 3, 2, 2, P.sage);
+  s.rect(10, 6, 2, 2, P.sage);
+  return s;
+}
+
+function waterCoolerTile() {
+  const s = new Sprite16();
+  s.rect(4, 13, 8, 2, P.shadow);
+  // White dispenser body
+  s.rect(4, 6, 8, 8, P.white);
+  s.hline(4, 6, 8, P.metalLight);
+  s.rect(5, 8, 6, 2, P.silver);
+  s.set(6, 9, P.screenBlue);
+  s.set(9, 9, P.rust);
+  // Translucent blue water jug on top
+  s.rect(5, 1, 6, 5, hex("#7cc4ea"));
+  s.rect(6, 2, 4, 3, hex("#b6e3fa"));
+  s.hline(6, 1, 4, hex("#e3f5ff"));
   return s;
 }
 
@@ -599,25 +743,17 @@ function flatRug(baseHex, borderHex, patternHex, corner) {
   const s = new Sprite16();
   const base = hex(baseHex);
   const border = hex(borderHex);
-  const pat = hex(patternHex);
-  const fringe = P.wallFace;
+  const pat = hex(patternHex, 95);
   s.rect(0, 0, 16, 16, base);
   if (corner.includes("t")) s.hline(0, 0, 16, border);
   if (corner.includes("b")) s.hline(0, 15, 16, border);
-  if (corner.includes("l")) {
-    s.vline(0, 0, 16, fringe);
-    s.vline(1, 0, 16, border);
+  if (corner.includes("l")) s.vline(0, 0, 16, border);
+  if (corner.includes("r")) s.vline(15, 0, 16, border);
+  // Subtle woven linen texture instead of loud polka dots
+  for (let y = 2; y < 14; y += 4) {
+    s.hline(2, y, 4, pat);
+    s.hline(9, y + 2, 4, pat);
   }
-  if (corner.includes("r")) {
-    s.vline(15, 0, 16, fringe);
-    s.vline(14, 0, 16, border);
-  }
-  // Inner subtle diamond motif
-  s.rect(4, 4, 2, 2, pat);
-  s.rect(10, 4, 2, 2, pat);
-  s.rect(4, 10, 2, 2, pat);
-  s.rect(10, 10, 2, 2, pat);
-  s.rect(7, 7, 2, 2, pat);
   return s;
 }
 
@@ -701,16 +837,16 @@ function softShadowBottom() {
 
 // ---------- Build Tileset (ordered atlas: 32×32 tiles, 16 columns) ----------
 const TILES = {
-  // Row 0: Floors (3 themes × 2 variations) + divider + mat + shadow
-  FLOOR_WARM_A: floorPlanks("#c8a480", "#be9872", "#a87e55", "#d2b28f"),
-  FLOOR_WARM_B: floorPlanks("#c5a07b", "#bb956f", "#a57b52", "#cfa985"),
-  FLOOR_SLATE_A: floorStone("#b9bfc4", "#aeb5bb", "#98a0a8", "#cfd4d8"),
-  FLOOR_SLATE_B: floorStone("#b4bac0", "#a9b0b6", "#949ca4", "#c8cdd2"),
-  FLOOR_STUDIO_A: floorStone("#e2dfd8", "#dad6ce", "#c6c1b7", "#eceae4"),
-  FLOOR_STUDIO_B: floorStone("#dfdCD5", "#d7d3cb", "#c2bdb3", "#e8e5df"),
-  FLOOR_CAFE: floorStone("#d9ccb8", "#cbbca4", "#b5a48b", "#e6dac6"),
-  FLOOR_MEETING_WARM: floorStone("#d7dfea", "#cdd7e4", "#b5c2d4", "#e4eaf2"),
-  FLOOR_FOCUS: floorStone("#d6dde0", "#cbd4d8", "#b4c0c6", "#e4eaec"),
+  // Row 0: Calm floors (3 themes × 2 variations — warm oak, matte slate, studio linen) + divider + mat + shadow
+  FLOOR_WARM_A: floorPlanks("#e3d4bc", "#ddd0b8", "#d2c0a3", "#eadcc6"),
+  FLOOR_WARM_B: floorPlanks("#e0d1b9", "#dad0b6", "#cfc0a3", "#e8dac4"),
+  FLOOR_SLATE_A: floorStone("#c8ced6", "#c3c9d1", "#b7bec7", "#d3d8df"),
+  FLOOR_SLATE_B: floorStone("#c5cbd3", "#c0c6ce", "#b4bbc4", "#cfd5dc"),
+  FLOOR_STUDIO_A: floorStone("#eae6de", "#e6e2da", "#dbd6cc", "#f1eee8"),
+  FLOOR_STUDIO_B: floorStone("#e7e3db", "#e3dfd7", "#d8d3c9", "#eeebe5"),
+  FLOOR_CAFE: floorStone("#e5dac8", "#e0d4c0", "#d3c5ae", "#efe6d7"),
+  FLOOR_MEETING_WARM: floorCarpet("#dce3ec", "#d2dbe6", "#e6ecf3"),
+  FLOOR_FOCUS: floorCarpet("#d8e3dd", "#cddad3", "#e3ece7"),
   DIVIDER_BLUE: lowDividerH("#2f6fed"),
   DIVIDER_SAGE: lowDividerH("#4ba86d"),
   DIVIDER_RUST: lowDividerH("#c66527"),
@@ -766,10 +902,10 @@ const TILES = {
   DESK_FRONT_L: kenneyTile(0, 1),
   DESK_FRONT_M: kenneyTile(1, 1),
   DESK_FRONT_R: kenneyTile(2, 1),
-  CHAIR_MOD_D: kenneyTile(0, 8),
-  CHAIR_MOD_U: kenneyTile(1, 8),
-  CHAIR_MOD_R: kenneyTile(2, 8),
-  CHAIR_MOD_L: kenneyTile(3, 8),
+  CHAIR_MOD_D: officeSwivelChair("d"),
+  CHAIR_MOD_U: officeSwivelChair("u"),
+  CHAIR_MOD_R: officeSwivelChair("r"),
+  CHAIR_MOD_L: officeSwivelChair("l"),
   CHAIR_WOOD_D: kenneyTile(0, 3),
   CHAIR_WOOD_U: kenneyTile(1, 3),
   CHAIR_WOOD_R: kenneyTile(2, 3),
@@ -799,43 +935,50 @@ const TILES = {
   COUNTER_FRONT_L: kenneyTile(0, 13),
   COUNTER_FRONT_M: kenneyTile(1, 13),
   COUNTER_FRONT_R: kenneyTile(2, 13),
-  RUG_RUST_L: flatRug("#c97a4b", "#8f4e2a", "#df9e72", "tl"),
-  RUG_RUST_M: flatRug("#c97a4b", "#8f4e2a", "#df9e72", "t"),
-  RUG_RUST_R: flatRug("#c97a4b", "#8f4e2a", "#df9e72", "tr"),
-  RUG_RUST_ML: flatRug("#c97a4b", "#8f4e2a", "#df9e72", "l"),
-  RUG_RUST_MM: flatRug("#c97a4b", "#8f4e2a", "#df9e72", ""),
-  RUG_RUST_MR: flatRug("#c97a4b", "#8f4e2a", "#df9e72", "r"),
-  RUG_RUST_BL: flatRug("#c97a4b", "#8f4e2a", "#df9e72", "bl"),
-  RUG_RUST_BM: flatRug("#c97a4b", "#8f4e2a", "#df9e72", "b"),
-  RUG_RUST_BR: flatRug("#c97a4b", "#8f4e2a", "#df9e72", "br"),
-  RUG_GREEN_L: flatRug("#5f9e7e", "#3b6e55", "#86bfa1", "tl"),
-  RUG_GREEN_M: flatRug("#5f9e7e", "#3b6e55", "#86bfa1", "t"),
-  RUG_GREEN_R: flatRug("#5f9e7e", "#3b6e55", "#86bfa1", "tr"),
-  RUG_GREEN_ML: flatRug("#5f9e7e", "#3b6e55", "#86bfa1", "l"),
-  RUG_GREEN_MM: flatRug("#5f9e7e", "#3b6e55", "#86bfa1", ""),
-  RUG_GREEN_MR: flatRug("#5f9e7e", "#3b6e55", "#86bfa1", "r"),
-  RUG_GREEN_BL: flatRug("#5f9e7e", "#3b6e55", "#86bfa1", "bl"),
-  RUG_GREEN_BM: flatRug("#5f9e7e", "#3b6e55", "#86bfa1", "b"),
-  RUG_GREEN_BR: flatRug("#5f9e7e", "#3b6e55", "#86bfa1", "br"),
-  RUG_BLUE_L: flatRug("#6288b4", "#3d5d82", "#88add6", "tl"),
-  RUG_BLUE_M: flatRug("#6288b4", "#3d5d82", "#88add6", "t"),
-  RUG_BLUE_R: flatRug("#6288b4", "#3d5d82", "#88add6", "tr"),
-  RUG_BLUE_ML: flatRug("#6288b4", "#3d5d82", "#88add6", "l"),
-  RUG_BLUE_MM: flatRug("#6288b4", "#3d5d82", "#88add6", ""),
-  RUG_BLUE_MR: flatRug("#6288b4", "#3d5d82", "#88add6", "r"),
-  RUG_BLUE_BL: flatRug("#6288b4", "#3d5d82", "#88add6", "bl"),
-  RUG_BLUE_BM: flatRug("#6288b4", "#3d5d82", "#88add6", "b"),
-  RUG_BLUE_BR: flatRug("#6288b4", "#3d5d82", "#88add6", "br"),
-  RUG_GOLD_L: flatRug("#c9a962", "#947738", "#e2c88c", "tl"),
-  RUG_GOLD_M: flatRug("#c9a962", "#947738", "#e2c88c", "t"),
-  RUG_GOLD_R: flatRug("#c9a962", "#947738", "#e2c88c", "tr"),
-  RUG_GOLD_ML: flatRug("#c9a962", "#947738", "#e2c88c", "l"),
-  RUG_GOLD_MM: flatRug("#c9a962", "#947738", "#e2c88c", ""),
-  RUG_GOLD_MR: flatRug("#c9a962", "#947738", "#e2c88c", "r"),
-  RUG_GOLD_BL: flatRug("#c9a962", "#947738", "#e2c88c", "bl"),
-  RUG_GOLD_BM: flatRug("#c9a962", "#947738", "#e2c88c", "b"),
-  RUG_GOLD_BR: flatRug("#c9a962", "#947738", "#e2c88c", "br"),
+  RUG_RUST_L: flatRug("#d49b76", "#b27652", "#e4b89a", "tl"),
+  RUG_RUST_M: flatRug("#d49b76", "#b27652", "#e4b89a", "t"),
+  RUG_RUST_R: flatRug("#d49b76", "#b27652", "#e4b89a", "tr"),
+  RUG_RUST_ML: flatRug("#d49b76", "#b27652", "#e4b89a", "l"),
+  RUG_RUST_MM: flatRug("#d49b76", "#b27652", "#e4b89a", ""),
+  RUG_RUST_MR: flatRug("#d49b76", "#b27652", "#e4b89a", "r"),
+  RUG_RUST_BL: flatRug("#d49b76", "#b27652", "#e4b89a", "bl"),
+  RUG_RUST_BM: flatRug("#d49b76", "#b27652", "#e4b89a", "b"),
+  RUG_RUST_BR: flatRug("#d49b76", "#b27652", "#e4b89a", "br"),
+  RUG_GREEN_L: flatRug("#8bb59e", "#639079", "#a9cbb8", "tl"),
+  RUG_GREEN_M: flatRug("#8bb59e", "#639079", "#a9cbb8", "t"),
+  RUG_GREEN_R: flatRug("#8bb59e", "#639079", "#a9cbb8", "tr"),
+  RUG_GREEN_ML: flatRug("#8bb59e", "#639079", "#a9cbb8", "l"),
+  RUG_GREEN_MM: flatRug("#8bb59e", "#639079", "#a9cbb8", ""),
+  RUG_GREEN_MR: flatRug("#8bb59e", "#639079", "#a9cbb8", "r"),
+  RUG_GREEN_BL: flatRug("#8bb59e", "#639079", "#a9cbb8", "bl"),
+  RUG_GREEN_BM: flatRug("#8bb59e", "#639079", "#a9cbb8", "b"),
+  RUG_GREEN_BR: flatRug("#8bb59e", "#639079", "#a9cbb8", "br"),
+  RUG_BLUE_L: flatRug("#8da8c8", "#6784a7", "#adc3dc", "tl"),
+  RUG_BLUE_M: flatRug("#8da8c8", "#6784a7", "#adc3dc", "t"),
+  RUG_BLUE_R: flatRug("#8da8c8", "#6784a7", "#adc3dc", "tr"),
+  RUG_BLUE_ML: flatRug("#8da8c8", "#6784a7", "#adc3dc", "l"),
+  RUG_BLUE_MM: flatRug("#8da8c8", "#6784a7", "#adc3dc", ""),
+  RUG_BLUE_MR: flatRug("#8da8c8", "#6784a7", "#adc3dc", "r"),
+  RUG_BLUE_BL: flatRug("#8da8c8", "#6784a7", "#adc3dc", "bl"),
+  RUG_BLUE_BM: flatRug("#8da8c8", "#6784a7", "#adc3dc", "b"),
+  RUG_BLUE_BR: flatRug("#8da8c8", "#6784a7", "#adc3dc", "br"),
+  RUG_GOLD_L: flatRug("#d8c28c", "#b59d65", "#e7d7ad", "tl"),
+  RUG_GOLD_M: flatRug("#d8c28c", "#b59d65", "#e7d7ad", "t"),
+  RUG_GOLD_R: flatRug("#d8c28c", "#b59d65", "#e7d7ad", "tr"),
+  RUG_GOLD_ML: flatRug("#d8c28c", "#b59d65", "#e7d7ad", "l"),
+  RUG_GOLD_MM: flatRug("#d8c28c", "#b59d65", "#e7d7ad", ""),
+  RUG_GOLD_MR: flatRug("#d8c28c", "#b59d65", "#e7d7ad", "r"),
+  RUG_GOLD_BL: flatRug("#d8c28c", "#b59d65", "#e7d7ad", "bl"),
+  RUG_GOLD_BM: flatRug("#d8c28c", "#b59d65", "#e7d7ad", "b"),
+  RUG_GOLD_BR: flatRug("#d8c28c", "#b59d65", "#e7d7ad", "br"),
   LAMP_STAND: floorLamp(),
+  // Row 5: Team-specific workstations & props (v3)
+  DESK_DUAL_MON: makeDeskWith(0, 0, dualMonitorOverlay()),
+  DESK_TABLET: makeDeskWith(1, 0, designTabletOverlay()),
+  PROP_SERVER_RACK: serverRackTile(),
+  PROP_EASEL: designEaselTile(),
+  PROP_KANBAN: kanbanBoardTile(),
+  PROP_WATER_COOLER: waterCoolerTile(),
 };
 
 const tileNames = Object.keys(TILES);
