@@ -64,6 +64,8 @@ export const MSG = {
   shareDenied: "share:denied",
   ownerRemove: "owner:remove",
   removed: "removed",
+  idle: "idle",
+  activity: "activity",
   error: "error",
 } as const;
 
@@ -123,6 +125,10 @@ export interface ServerErrorPayload {
 }
 
 export interface RemovedPayload {
+  reason: string;
+}
+
+export interface IdlePayload {
   reason: string;
 }
 
