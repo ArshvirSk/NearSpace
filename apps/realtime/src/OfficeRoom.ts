@@ -181,7 +181,7 @@ export function createOfficeRoom(
     private objectCooldowns = new Map<string, number>();
     private objectLockTimers = new Map<string, ReturnType<typeof setTimeout>>();
     private heldItemTimers = new Map<string, ReturnType<typeof setTimeout>>();
-    private petHappyUntil = 0;
+    private petHappyUntilById = new Map<string, number>();
     private tokenLimiter = new RateLimiter(MEDIA_TOKEN_RATE_MAX, MEDIA_TOKEN_RATE_WINDOW_MS);
     private chatLimiter = new RateLimiter(CHAT_RATE_MAX, CHAT_RATE_WINDOW_MS);
     /** Tracks which LiveKit area each session currently holds a token for, so we can evict on leave. */
@@ -389,18 +389,9 @@ export function createOfficeRoom(
       }
       this.initMapObjects();
 
-      // Gentle server-driven Office Pet AI (wanders near its lounge home, occasionally naps)
+      // Gentle server-driven Office Pets AI (each pet wanders near its home tile, occasionally naps/idles)
       this.clock.setInterval(() => {
-        const pet = this.state.objects.get("pet-mochi");
         const map = this.currentMap();
-        const home = map.objects.find((o) => o.id === "pet-mochi");
-        if (!pet || !home) return;
-        if (Date.now() < this.petHappyUntil) return;
-        if (Math.random() < 0.28) {
-          pet.mood = "sleep";
-          return;
-        }
-        pet.mood = "walk";
         const dirs = [
           [32, 0],
           [-32, 0],
@@ -411,14 +402,31 @@ export function createOfficeRoom(
           [32, -32],
           [-32, -32],
         ] as const;
-        for (let tries = 0; tries < 6; tries++) {
-          const [dx, dy] = dirs[Math.floor(Math.random() * dirs.length)]!;
-          const nx = pet.x + dx;
-          const ny = pet.y + dy;
-          if (Math.hypot(nx - home.x, ny - home.y) <= 135 && !isBoxBlocked(map, nx, ny)) {
-            pet.x = nx;
-            pet.y = ny;
-            break;
+        const now = Date.now();
+        for (const home of map.objects) {
+          if (home.kind !== "pet") continue;
+          const pet = this.state.objects.get(home.id);
+          if (!pet) continue;
+          if (now < (this.petHappyUntilById.get(home.id) ?? 0)) continue;
+          const roll = Math.random();
+          if (roll < 0.24) {
+            pet.mood = "sleep";
+            continue;
+          }
+          if (roll < 0.44) {
+            pet.mood = "idle";
+            continue;
+          }
+          pet.mood = "walk";
+          for (let tries = 0; tries < 6; tries++) {
+            const [dx, dy] = dirs[Math.floor(Math.random() * dirs.length)]!;
+            const nx = pet.x + dx;
+            const ny = pet.y + dy;
+            if (Math.hypot(nx - home.x, ny - home.y) <= 135 && !isBoxBlocked(map, nx, ny)) {
+              pet.x = nx;
+              pet.y = ny;
+              break;
+            }
           }
         }
       }, 2800);
@@ -1280,7 +1288,7 @@ export function createOfficeRoom(
         } else if (def.kind === "pet" && action === "pet") {
           st.mood = "happy";
           st.seq += 1;
-          this.petHappyUntil = Date.now() + 4000;
+          this.petHappyUntilById.set(objectId, Date.now() + 4000);
         } else if (def.kind === "water_cooler" && action === "sip") {
           player.heldItem = "water";
           st.seq += 1;

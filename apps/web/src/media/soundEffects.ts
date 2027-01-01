@@ -201,11 +201,62 @@ class OfficeSoundEngine {
     osc.stop(t + 0.04);
   }
 
-  /** Soft happy chirp when petting Mochi the office cat. */
-  playPetChirp() {
+  /** Species-specific soft happy sound when petting an office animal. */
+  playPetChirp(species: "cat" | "dog" | "bird" | "bunny" = "cat") {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const t = ctx.currentTime;
+    if (species === "dog") {
+      // Gentle playful puppy yip (two quick rising barks)
+      for (let i = 0; i < 2; i++) {
+        const start = t + i * 0.13;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(340, start);
+        osc.frequency.exponentialRampToValueAtTime(580, start + 0.05);
+        osc.frequency.exponentialRampToValueAtTime(280, start + 0.1);
+        gain.gain.setValueAtTime(0.06, start);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.11);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.12);
+      }
+      return;
+    }
+    if (species === "bird") {
+      // Bright cheerful budgie double tweet
+      for (let i = 0; i < 2; i++) {
+        const start = t + i * 0.1;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(1400, start);
+        osc.frequency.exponentialRampToValueAtTime(2200, start + 0.05);
+        osc.frequency.exponentialRampToValueAtTime(1650, start + 0.085);
+        gain.gain.setValueAtTime(0.045, start);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.09);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.095);
+      }
+      return;
+    }
+    if (species === "bunny") {
+      // Soft high bunny squeak
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(880, t);
+      osc.frequency.exponentialRampToValueAtTime(1240, t + 0.08);
+      gain.gain.setValueAtTime(0.04, t);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.11);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.12);
+      return;
+    }
+    // Cat: soft upward chirp
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = "sine";

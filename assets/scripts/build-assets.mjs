@@ -1261,6 +1261,418 @@ AVATARS.forEach((a, ai) => {
   });
 });
 
+// ---------- 4 Animated Office Pets (16×16 → integer 2× = 32×32) ----------
+// Rows: 0=cat (Mochi), 1=dog (Biscuit), 2=bird (Pip), 3=bunny (Clover)
+// Cols: 0=idle0, 1=idle1, 2=walkR0, 3=walkR1, 4=walkL0, 5=walkL1, 6=sleep, 7=happy
+const PET_SPECIES = ["cat", "dog", "bird", "bunny"];
+const PET_FRAMES = 8;
+
+function flipH(sprite) {
+  const out = new Sprite16();
+  for (let y = 0; y < 16; y++) {
+    for (let x = 0; x < 16; x++) {
+      const i = (y * 16 + x) * 4;
+      const d = (y * 16 + (15 - x)) * 4;
+      out.px[d] = sprite.px[i];
+      out.px[d + 1] = sprite.px[i + 1];
+      out.px[d + 2] = sprite.px[i + 2];
+      out.px[d + 3] = sprite.px[i + 3];
+    }
+  }
+  return out;
+}
+
+function drawPet(species, frame) {
+  if (frame === 4) return flipH(drawPet(species, 2));
+  if (frame === 5) return flipH(drawPet(species, 3));
+
+  const s = new Sprite16();
+  const shadow = hex("#3a2d1f", 72);
+  const eye = hex("#1e1815");
+  const pink = hex("#f48fb1");
+  const white = hex("#fff8ee");
+
+  const isIdle1 = frame === 1;
+  const isWalk = frame === 2 || frame === 3;
+  const step = frame === 3 ? 1 : 0;
+  const isSleep = frame === 6;
+  const isHappy = frame === 7;
+  const hopY = isHappy ? -2 : 0;
+
+  if (species === "cat") {
+    const fur = hex("#e58a2e");
+    const furHi = hex("#f5aa4c");
+    const stripe = hex("#b05a19");
+    const cream = hex("#fae2c0");
+
+    s.rect(3, 13, 10, 2, shadow);
+    if (isSleep) {
+      // Curled ginger tabby loaf
+      s.rect(3, 9, 10, 5, fur);
+      s.rect(4, 10, 8, 3, furHi);
+      s.rect(5, 9, 2, 2, stripe);
+      s.rect(8, 9, 2, 2, stripe);
+      // Tucked head
+      s.rect(9, 8, 4, 4, fur);
+      s.set(9, 7, stripe);
+      s.set(12, 7, stripe);
+      s.rect(10, 10, 2, 1, eye); // closed eyes
+      // Curled tail around front
+      s.rect(3, 12, 4, 2, stripe);
+      return s;
+    }
+
+    if (isWalk) {
+      // Side-profile walking right
+      s.rect(3, 8, 8, 4, fur);
+      s.rect(4, 8, 6, 2, furHi);
+      s.set(5, 8, stripe);
+      s.set(7, 8, stripe);
+      // Legs alternating
+      s.rect(4 + step, 12, 2, 2, fur);
+      s.rect(8 - step, 12, 2, 2, cream);
+      // Head facing right
+      s.rect(9, 5, 5, 5, fur);
+      s.rect(10, 6, 3, 3, furHi);
+      s.rect(9, 3, 2, 2, stripe);
+      s.rect(12, 3, 2, 2, stripe);
+      s.set(10, 4, pink);
+      s.set(12, 7, eye);
+      s.set(13, 8, pink);
+      // Swishing tail behind
+      s.rect(1, 6 + step, 2, 3, stripe);
+      s.set(2, 5 + step, furHi);
+      return s;
+    }
+
+    // Front sitting (idle0, idle1, happy)
+    const y = hopY;
+    s.rect(4, 8 + y, 8, 5, fur);
+    s.rect(5, 9 + y, 6, 4, furHi);
+    s.rect(6, 10 + y, 4, 3, cream);
+    s.rect(5, 13 + y, 2, 1, cream);
+    s.rect(9, 13 + y, 2, 1, cream);
+    // Head
+    s.rect(4, 4 + y, 8, 5, fur);
+    s.rect(5, 5 + y, 6, 3, furHi);
+    s.set(7, 4 + y, stripe);
+    s.set(8, 4 + y, stripe);
+    // Ears
+    s.rect(4, 2 + y, 2, 2, stripe);
+    s.rect(10, 2 + y, 2, 2, stripe);
+    s.set(5, 3 + y, pink);
+    s.set(10, 3 + y, pink);
+    // Eyes
+    if (isHappy) {
+      s.rect(5, 6 + y, 2, 1, eye);
+      s.rect(9, 6 + y, 2, 1, eye);
+    } else if (isIdle1) {
+      s.rect(6, 7 + y, 1, 1, eye);
+      s.rect(9, 7 + y, 1, 1, eye);
+    } else {
+      s.set(6, 6 + y, eye);
+      s.set(9, 6 + y, eye);
+    }
+    s.set(7, 7 + y, pink);
+    s.set(8, 7 + y, pink);
+    // Tail swishing
+    const tx = isIdle1 || isHappy ? 13 : 12;
+    s.rect(12, 10 + y, 2, 3, stripe);
+    s.rect(tx, 7 + y, 2, 3, fur);
+    return s;
+  }
+
+  if (species === "dog") {
+    // Biscuit — golden corgi pup
+    const coat = hex("#d88b3a");
+    const coatHi = hex("#eeb05c");
+    const dark = hex("#8f531d");
+    const collar = hex("#d94646");
+
+    s.rect(3, 13, 10, 2, shadow);
+    if (isSleep) {
+      s.rect(3, 9, 10, 5, coat);
+      s.rect(4, 10, 7, 3, coatHi);
+      s.rect(9, 8, 4, 4, coat);
+      s.rect(10, 10, 3, 2, white);
+      s.rect(10, 9, 2, 1, eye);
+      s.rect(9, 7, 2, 2, dark);
+      return s;
+    }
+
+    if (isWalk) {
+      s.rect(3, 8, 8, 4, coat);
+      s.rect(4, 8, 6, 2, coatHi);
+      s.rect(9, 10, 2, 2, white); // chest
+      s.rect(9, 9, 2, 1, collar);
+      // Short corgi legs
+      s.rect(4 + step, 12, 2, 2, white);
+      s.rect(8 - step, 12, 2, 2, white);
+      // Head
+      s.rect(9, 5, 5, 5, coat);
+      s.rect(11, 7, 3, 3, white);
+      s.rect(9, 3, 2, 3, dark); // perky ear
+      s.rect(11, 3, 2, 2, coatHi);
+      s.set(11, 6, eye);
+      s.set(13, 8, eye); // nose
+      // Little wagging nub tail
+      s.rect(2, 7 + step, 2, 2, white);
+      return s;
+    }
+
+    const y = hopY;
+    s.rect(4, 8 + y, 8, 5, coat);
+    s.rect(5, 9 + y, 6, 4, white); // fluffy white chest
+    s.rect(5, 8 + y, 6, 1, collar);
+    s.rect(5, 13 + y, 2, 1, white);
+    s.rect(9, 13 + y, 2, 1, white);
+    // Head
+    s.rect(4, 4 + y, 8, 5, coat);
+    s.rect(5, 5 + y, 6, 3, coatHi);
+    s.rect(6, 6 + y, 4, 3, white); // muzzle
+    // Big corgi ears
+    s.rect(3, 2 + y, 3, 3, dark);
+    s.rect(10, 2 + y, 3, 3, dark);
+    s.set(4, 3 + y, pink);
+    s.set(11, 3 + y, pink);
+    // Eyes + nose + happy tongue
+    s.set(6, 6 + y, eye);
+    s.set(9, 6 + y, eye);
+    s.rect(7, 7 + y, 2, 1, eye);
+    if (isHappy || isIdle1) {
+      s.rect(7, 8 + y, 2, 1, pink);
+    }
+    return s;
+  }
+
+  if (species === "bird") {
+    // Pip — plump emerald & sunny-yellow budgie
+    const green = hex("#2fa866");
+    const greenDk = hex("#1f7848");
+    const yellow = hex("#f6d55c");
+    const beak = hex("#e58a2e");
+
+    s.rect(5, 13, 6, 2, shadow);
+    if (isSleep) {
+      // Fluffed sleeping ball
+      s.rect(4, 8, 8, 5, green);
+      s.rect(5, 7, 6, 3, yellow);
+      s.rect(5, 10, 6, 2, greenDk);
+      s.rect(7, 9, 2, 1, eye);
+      s.rect(6, 13, 1, 1, beak);
+      s.rect(9, 13, 1, 1, beak);
+      return s;
+    }
+
+    if (isWalk) {
+      const hop = step === 0 ? 0 : -1;
+      s.rect(5, 7 + hop, 6, 5, green);
+      s.rect(6, 8 + hop, 4, 3, greenDk); // wing
+      s.rect(7, 4 + hop, 5, 4, yellow);
+      s.set(10, 5 + hop, eye);
+      s.rect(12, 6 + hop, 2, 1, beak);
+      // Tail feathers
+      s.rect(2, 10 + hop, 3, 2, greenDk);
+      // Feet
+      s.rect(6 + step, 12, 1, 2, beak);
+      s.rect(9 - step, 12, 1, 2, beak);
+      return s;
+    }
+
+    const y = hopY;
+    s.rect(5, 7 + y, 6, 5, green);
+    s.rect(4, 8 + y, 1, 3, greenDk);
+    s.rect(11, 8 + y, 1, 3, greenDk);
+    if (isHappy) {
+      // Fluttering wings out!
+      s.rect(2, 6 + y, 3, 2, green);
+      s.rect(11, 6 + y, 3, 2, green);
+    }
+    // Yellow head
+    s.rect(5, 4 + y, 6, 4, yellow);
+    if (isIdle1) {
+      s.set(6, 5 + y, eye);
+      s.set(9, 6 + y, eye);
+    } else {
+      s.set(6, 5 + y, eye);
+      s.set(9, 5 + y, eye);
+    }
+    s.rect(7, 6 + y, 2, 1, beak);
+    // Feet
+    s.rect(6, 12 + y, 1, 2, beak);
+    s.rect(9, 12 + y, 1, 2, beak);
+    return s;
+  }
+
+  // Clover — cream & cocoa lop-eared bunny
+  const body = hex("#f4ede1");
+  const shade = hex("#d9ccb8");
+  const cocoa = hex("#8a6246");
+
+  s.rect(4, 13, 8, 2, shadow);
+  if (isSleep) {
+    s.rect(4, 9, 8, 5, body);
+    s.rect(5, 10, 6, 3, shade);
+    s.rect(3, 11, 2, 2, white); // cotton tail
+    s.rect(9, 8, 3, 4, cocoa); // floppy ear
+    s.rect(10, 10, 2, 1, eye);
+    return s;
+  }
+
+  if (isWalk) {
+    const hop = step === 0 ? 0 : -2;
+    s.rect(4, 8 + hop, 7, 4, body);
+    s.rect(5, 9 + hop, 5, 2, shade);
+    s.rect(2, 9 + hop, 2, 2, white); // cotton tail
+    s.rect(9, 5 + hop, 4, 4, body);
+    s.rect(8, 2 + hop, 2, 4, cocoa); // tall ear
+    s.set(11, 6 + hop, eye);
+    s.set(12, 7 + hop, pink);
+    s.rect(5 + step, 12 + hop, 2, 2, shade);
+    s.rect(9 - step, 12 + hop, 2, 2, body);
+    return s;
+  }
+
+  const y = hopY;
+  s.rect(5, 8 + y, 6, 5, body);
+  s.rect(6, 9 + y, 4, 3, white);
+  s.rect(5, 13 + y, 2, 1, shade);
+  s.rect(9, 13 + y, 2, 1, shade);
+  // Head
+  s.rect(5, 4 + y, 6, 5, body);
+  // Long ears (one twitches on idle1, both perk on happy)
+  s.rect(5, 1 + y, 2, 4, cocoa);
+  s.rect(9, (isIdle1 ? 2 : 1) + y, 2, 4, cocoa);
+  s.set(6, 2 + y, pink);
+  s.set(9, (isIdle1 ? 3 : 2) + y, pink);
+  s.set(6, 6 + y, eye);
+  s.set(9, 6 + y, eye);
+  s.rect(7, 7 + y, 2, 1, pink);
+  return s;
+}
+
+const petW = PET_FRAMES * TILE_PX;
+const petH = PET_SPECIES.length * TILE_PX;
+const petBuf = Buffer.alloc(petW * petH * 4);
+PET_SPECIES.forEach((species, row) => {
+  for (let f = 0; f < PET_FRAMES; f++) {
+    drawPet(species, f).blitInto(petBuf, petW, f, row, 2);
+  }
+});
+
+// ---------- 4 Interactive Props (16×16 → integer 2× = 32×32) ----------
+// Cols: 0=tv, 1=speaker, 2=arcade, 3=gong
+const PROP_KINDS = ["tv", "speaker", "arcade", "gong"];
+
+function drawProp(kind) {
+  const s = new Sprite16();
+  const shadow = hex("#3a2d1f", 72);
+
+  if (kind === "tv") {
+    const bezel = hex("#262930");
+    const frameHi = hex("#3d424d");
+    const screen = hex("#254e70");
+    const screenHi = hex("#4fa3d1");
+    const led = hex("#34d399");
+    s.rect(3, 14, 10, 2, shadow);
+    s.rect(1, 2, 14, 10, bezel);
+    s.rect(1, 2, 14, 1, frameHi);
+    s.rect(2, 3, 12, 8, screen);
+    // Subtle screen highlight + UI card bars
+    s.rect(3, 4, 5, 3, screenHi);
+    s.rect(9, 4, 4, 2, hex("#67c3f0"));
+    s.rect(3, 8, 10, 2, hex("#1d3b56"));
+    s.set(13, 11, led);
+    // Stand
+    s.rect(6, 12, 4, 2, bezel);
+    s.rect(4, 13, 8, 1, frameHi);
+    return s;
+  }
+
+  if (kind === "speaker") {
+    const wood = hex("#7a5436");
+    const woodHi = hex("#9a6d48");
+    const grill = hex("#2d3138");
+    const cone = hex("#4b525e");
+    const coneCenter = hex("#1d2026");
+    const led = hex("#10b981");
+    s.rect(3, 14, 10, 2, shadow);
+    s.rect(3, 2, 10, 12, wood);
+    s.rect(3, 2, 10, 1, woodHi);
+    s.rect(4, 3, 8, 10, grill);
+    // Tweeter
+    s.rect(6, 4, 4, 3, cone);
+    s.rect(7, 5, 2, 1, coneCenter);
+    // Woofer
+    s.rect(5, 8, 6, 4, cone);
+    s.rect(7, 9, 2, 2, coneCenter);
+    // Power LED
+    s.set(11, 3, led);
+    return s;
+  }
+
+  if (kind === "arcade") {
+    const cab = hex("#342c66");
+    const cabHi = hex("#4c418f");
+    const trim = hex("#ec4899");
+    const crt = hex("#164e63");
+    const crtHi = hex("#22d3ee");
+    const deck = hex("#1e1b38");
+    s.rect(2, 14, 12, 2, shadow);
+    s.rect(2, 1, 12, 14, cab);
+    s.rect(2, 1, 12, 1, cabHi);
+    // Lit marquee
+    s.rect(3, 2, 10, 2, trim);
+    s.rect(5, 2, 6, 1, hex("#fde047"));
+    // CRT screen
+    s.rect(3, 5, 10, 5, crt);
+    s.rect(4, 6, 8, 3, crtHi);
+    s.set(6, 7, hex("#f43f5e"));
+    s.set(9, 7, hex("#fde047"));
+    // Control deck + joystick + buttons
+    s.rect(2, 10, 12, 2, deck);
+    s.set(4, 9, hex("#ef4444"));
+    s.set(4, 10, hex("#e5e7eb"));
+    s.set(9, 10, hex("#facc15"));
+    s.set(11, 10, hex("#22c55e"));
+    // Coin door
+    s.rect(6, 12, 4, 2, hex("#231f42"));
+    s.set(7, 13, hex("#f97316"));
+    return s;
+  }
+
+  // Celebration Gong
+  const frame = hex("#6b3f21");
+  const frameHi = hex("#8f5932");
+  const brassDk = hex("#b45309");
+  const brass = hex("#f59e0b");
+  const brassHi = hex("#fde68a");
+  const cord = hex("#dc2626");
+  s.rect(2, 14, 12, 2, shadow);
+  // Top crossbar & pillars
+  s.rect(1, 2, 14, 2, frame);
+  s.rect(1, 2, 14, 1, frameHi);
+  s.rect(2, 4, 2, 11, frame);
+  s.rect(12, 4, 2, 11, frame);
+  // Red cords
+  s.set(5, 4, cord);
+  s.set(10, 4, cord);
+  // Brass gong disc
+  s.rect(5, 5, 6, 8, brassDk);
+  s.rect(4, 6, 8, 6, brassDk);
+  s.rect(5, 6, 6, 6, brass);
+  s.rect(6, 7, 4, 4, brassHi);
+  s.rect(7, 8, 2, 2, brass);
+  return s;
+}
+
+const propW = PROP_KINDS.length * TILE_PX;
+const propH = TILE_PX;
+const propBuf = Buffer.alloc(propW * propH * 4);
+PROP_KINDS.forEach((kind, col) => {
+  drawProp(kind).blitInto(propBuf, propW, col, 0, 2);
+});
+
 mkdirSync(OUT_DIR, { recursive: true });
 const rebuildTiles = process.argv.includes("--rebuild-tiles");
 const tileAtlasOut = resolve(OUT_DIR, "office-tiles.png");
@@ -1274,6 +1686,8 @@ if (rebuildTiles) {
   );
 }
 writeFileSync(resolve(OUT_DIR, "avatars.png"), encodePng(avW, avH, avBuf));
+writeFileSync(resolve(OUT_DIR, "pets.png"), encodePng(petW, petH, petBuf));
+writeFileSync(resolve(OUT_DIR, "props.png"), encodePng(propW, propH, propBuf));
 writeFileSync(
   TILES_META_OUT,
   JSON.stringify(
@@ -1295,6 +1709,8 @@ writeFileSync(
         raise_hand: [12],
         dance: [13, 14, 15],
       },
+      petSpecies: PET_SPECIES,
+      petFrames: PET_FRAMES,
       index: tileIndex,
     },
     null,
@@ -1302,5 +1718,5 @@ writeFileSync(
   ) + "\n",
 );
 console.log(
-  `Built ${tileNames.length} v2 tiles (${ATLAS_COLS}x${ATLAS_ROWS}) and ${AVATARS.length} avatars (${FRAMES} frames × 4 dirs; ${avW}x${avH})`,
+  `Built ${tileNames.length} v2 tiles (${ATLAS_COLS}x${ATLAS_ROWS}), ${AVATARS.length} avatars (${FRAMES} frames × 4 dirs; ${avW}x${avH}), ${PET_SPECIES.length} pets (${petW}x${petH}), and ${PROP_KINDS.length} props (${propW}x${propH})`,
 );

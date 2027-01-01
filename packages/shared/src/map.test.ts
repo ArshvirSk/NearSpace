@@ -222,4 +222,18 @@ describe("assets", () => {
     expect(height).toBe(AVATAR_COUNT * 4 * 32);
     expect(Math.max(width, height)).toBeLessThanOrEqual(2048);
   });
+
+  it("pets and props sheets match expected sprite dimensions", () => {
+    const petsPng = readFileSync(
+      fileURLToPath(new URL("../../../apps/web/public/assets/pets.png", import.meta.url)),
+    );
+    expect(petsPng.readUInt32BE(16)).toBe(8 * 32);
+    expect(petsPng.readUInt32BE(20)).toBe(4 * 32);
+
+    const propsPng = readFileSync(
+      fileURLToPath(new URL("../../../apps/web/public/assets/props.png", import.meta.url)),
+    );
+    expect(propsPng.readUInt32BE(16)).toBe(4 * 32);
+    expect(propsPng.readUInt32BE(20)).toBe(32);
+  });
 });

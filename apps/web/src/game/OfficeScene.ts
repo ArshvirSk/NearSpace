@@ -10,7 +10,10 @@ import {
   MOVE_SEND_HZ,
   MSG,
   OBJECT_SPECS,
+  PET_FRAMES,
+  PET_SPECIES_ORDER,
   PLAYER_SPEED,
+  PROP_FRAME,
   TILE_SIZE,
   areaAt,
   canEnterSlot,
@@ -22,6 +25,8 @@ import {
   nearestObject,
   nearestSeat,
   objectAt,
+  petRowForId,
+  petSpeciesForId,
   resolveOfficeSlots,
   seatAt,
   slotAt,
@@ -197,9 +202,10 @@ export class OfficeScene extends Phaser.Scene {
   private lastObjectSeq = new Map<string, number>();
   private plantSprites: { img: Phaser.GameObjects.Image; phase: number }[] = [];
   private lastSelfSeatId = "";
-  private petSprite?: Phaser.GameObjects.Image;
-  private petBubble?: Phaser.GameObjects.Text;
-  private petPos: Vec2 = { x: 0, y: 0 };
+  private petSprites = new Map<string, Phaser.GameObjects.Sprite>();
+  private petBubbles = new Map<string, Phaser.GameObjects.Text>();
+  private petPos = new Map<string, Vec2>();
+  private petFacing = new Map<string, "left" | "right">();
   private spotlightTex?: Phaser.Textures.CanvasTexture;
   private spotlightImg?: Phaser.GameObjects.Image;
   private spotlightEnabled = true;
@@ -249,6 +255,14 @@ export class OfficeScene extends Phaser.Scene {
       frameHeight: TILE_SIZE,
     });
     this.load.spritesheet("avatarsV2", ASSETS.avatars, {
+      frameWidth: TILE_SIZE,
+      frameHeight: TILE_SIZE,
+    });
+    this.load.spritesheet("pets", ASSETS.pets, {
+      frameWidth: TILE_SIZE,
+      frameHeight: TILE_SIZE,
+    });
+    this.load.spritesheet("props", ASSETS.props, {
       frameWidth: TILE_SIZE,
       frameHeight: TILE_SIZE,
     });
@@ -548,6 +562,28 @@ export class OfficeScene extends Phaser.Scene {
         }
       }
     }
+
+    // 7b. Register animated states for all office pet species (cat, dog, bird, bunny)
+    PET_SPECIES_ORDER.forEach((species, row) => {
+      const base = row * PET_FRAMES;
+      const defs: [string, number[], number][] = [
+        [`pet-${species}-idle`, [base + 0, base + 1], 1.6],
+        [`pet-${species}-walk-right`, [base + 2, base + 3], 6],
+        [`pet-${species}-walk-left`, [base + 4, base + 5], 6],
+        [`pet-${species}-sleep`, [base + 6], 1],
+        [`pet-${species}-happy`, [base + 7, base + 0], 5],
+      ];
+      for (const [key, frames, frameRate] of defs) {
+        if (!this.anims.exists(key)) {
+          this.anims.create({
+            key,
+            frames: frames.map((frame) => ({ key: "pets", frame })),
+            frameRate,
+            repeat: -1,
+          });
+        }
+      }
+    });
 
     // 8. Labelled local audio bot for solo demo visitors (zero LiveKit minutes)
     if (this.isDemo) {
@@ -1367,43 +1403,16 @@ export class OfficeScene extends Phaser.Scene {
         const glow = this.add.circle(obj.x, obj.y + 4, 46, 0xfef08a, 0.24).setDepth(2);
         this.lampGlows.set(obj.id, glow);
       } else if (obj.kind === "pet") {
-        if (!this.textures.exists("pet-mochi")) {
-          const tex = this.textures.createCanvas("pet-mochi", 24, 24);
-          if (tex) {
-            const c = tex.getContext();
-            c.imageSmoothingEnabled = false;
-            c.fillStyle = "rgba(0,0,0,0.22)";
-            c.fillRect(4, 19, 16, 3);
-            c.fillStyle = "#d97706";
-            c.fillRect(5, 11, 14, 9);
-            c.fillStyle = "#f59e0b";
-            c.fillRect(6, 12, 12, 7);
-            c.fillStyle = "#b45309";
-            c.fillRect(8, 12, 2, 3);
-            c.fillRect(13, 12, 2, 3);
-            c.fillStyle = "#f59e0b";
-            c.fillRect(6, 5, 12, 8);
-            c.fillStyle = "#d97706";
-            c.fillRect(6, 2, 3, 4);
-            c.fillRect(15, 2, 3, 4);
-            c.fillStyle = "#fde68a";
-            c.fillRect(7, 3, 1, 2);
-            c.fillRect(16, 3, 1, 2);
-            c.fillStyle = "#18181b";
-            c.fillRect(8, 8, 2, 2);
-            c.fillRect(14, 8, 2, 2);
-            c.fillStyle = "#f472b6";
-            c.fillRect(11, 10, 2, 1);
-            c.fillStyle = "#d97706";
-            c.fillRect(18, 10, 3, 5);
-            c.fillRect(20, 8, 2, 3);
-            tex.refresh();
-          }
-        }
-        this.petPos = { x: obj.x, y: obj.y };
-        this.petSprite = this.add.image(obj.x, obj.y, "pet-mochi").setDepth(obj.y);
-        this.petBubble = this.add
-          .text(obj.x, obj.y - 16, "", {
+        const row = petRowForId(obj.id);
+        const species = petSpeciesForId(obj.id);
+        const startFrame = row * PET_FRAMES;
+        this.petPos.set(obj.id, { x: obj.x, y: obj.y });
+        this.petFacing.set(obj.id, "right");
+        const sp = this.add.sprite(obj.x, obj.y, "pets", startFrame).setDepth(obj.y);
+        if (!this.reducedMotion) sp.play(`pet-${species}-idle`);
+        this.petSprites.set(obj.id, sp);
+        const bubble = this.add
+          .text(obj.x, obj.y - 18, "", {
             fontFamily: "system-ui, sans-serif",
             fontSize: "10px",
             fontStyle: "bold",
@@ -1415,40 +1424,11 @@ export class OfficeScene extends Phaser.Scene {
           .setOrigin(0.5, 1)
           .setVisible(false)
           .setDepth(2020);
+        this.petBubbles.set(obj.id, bubble);
       } else if (obj.kind === "tv") {
-        if (!this.textures.exists("prop-tv")) {
-          const tex = this.textures.createCanvas("prop-tv", 28, 22);
-          if (tex) {
-            const c = tex.getContext();
-            c.fillStyle = "#18181b";
-            c.fillRect(0, 0, 28, 18);
-            c.fillStyle = "#38bdf8";
-            c.fillRect(2, 2, 24, 14);
-            c.fillStyle = "#0ea5e9";
-            c.fillRect(4, 4, 12, 6);
-            c.fillStyle = "#27272a";
-            c.fillRect(10, 18, 8, 4);
-            tex.refresh();
-          }
-        }
-        this.add.image(obj.x, obj.y, "prop-tv").setDepth(obj.y + 8);
+        this.add.image(obj.x, obj.y, "props", PROP_FRAME.tv).setDepth(obj.y + 8);
       } else if (obj.kind === "speaker") {
-        if (!this.textures.exists("prop-speaker")) {
-          const tex = this.textures.createCanvas("prop-speaker", 20, 24);
-          if (tex) {
-            const c = tex.getContext();
-            c.fillStyle = "#27272a";
-            c.fillRect(2, 2, 16, 20);
-            c.fillStyle = "#52525b";
-            c.fillRect(6, 5, 8, 6);
-            c.fillStyle = "#3f3f46";
-            c.fillRect(5, 13, 10, 7);
-            c.fillStyle = "#10b981";
-            c.fillRect(9, 15, 2, 2);
-            tex.refresh();
-          }
-        }
-        this.add.image(obj.x, obj.y, "prop-speaker").setDepth(obj.y + 4);
+        this.add.image(obj.x, obj.y, "props", PROP_FRAME.speaker).setDepth(obj.y + 4);
         const noteTxt = this.add
           .text(obj.x, obj.y - 16, "🎵", { fontSize: "11px", resolution: 2 })
           .setOrigin(0.5, 1)
@@ -1456,45 +1436,9 @@ export class OfficeScene extends Phaser.Scene {
           .setDepth(2015);
         this.speakerBubbles.set(obj.id, noteTxt);
       } else if (obj.kind === "arcade") {
-        if (!this.textures.exists("prop-arcade")) {
-          const tex = this.textures.createCanvas("prop-arcade", 24, 28);
-          if (tex) {
-            const c = tex.getContext();
-            c.fillStyle = "#312e81";
-            c.fillRect(2, 2, 20, 24);
-            c.fillStyle = "#ec4899";
-            c.fillRect(4, 3, 16, 3);
-            c.fillStyle = "#22d3ee";
-            c.fillRect(4, 7, 16, 9);
-            c.fillStyle = "#facc15";
-            c.fillRect(6, 18, 3, 3);
-            c.fillStyle = "#ef4444";
-            c.fillRect(14, 18, 3, 3);
-            tex.refresh();
-          }
-        }
-        this.add.image(obj.x, obj.y, "prop-arcade").setDepth(obj.y + 4);
+        this.add.image(obj.x, obj.y, "props", PROP_FRAME.arcade).setDepth(obj.y + 4);
       } else if (obj.kind === "gong") {
-        if (!this.textures.exists("prop-gong")) {
-          const tex = this.textures.createCanvas("prop-gong", 26, 26);
-          if (tex) {
-            const c = tex.getContext();
-            c.fillStyle = "#78350f";
-            c.fillRect(2, 2, 3, 22);
-            c.fillRect(21, 2, 3, 22);
-            c.fillRect(2, 2, 22, 3);
-            c.fillStyle = "#f59e0b";
-            c.beginPath();
-            c.arc(13, 14, 7, 0, Math.PI * 2);
-            c.fill();
-            c.fillStyle = "#fef08a";
-            c.beginPath();
-            c.arc(13, 14, 3, 0, Math.PI * 2);
-            c.fill();
-            tex.refresh();
-          }
-        }
-        this.add.image(obj.x, obj.y, "prop-gong").setDepth(obj.y + 4);
+        this.add.image(obj.x, obj.y, "props", PROP_FRAME.gong).setDepth(obj.y + 4);
       }
     }
   }
@@ -1541,17 +1485,20 @@ export class OfficeScene extends Phaser.Scene {
   }
 
   private findObjectUnderPoint(wx: number, wy: number): MapObjectDef | null {
-    // Pet is mobile: only hit-test its live position, never its static spawn tile (prevents ghost hover).
-    const petDef = this.activeMap().objects.find((o) => o.id === "pet-mochi");
-    if (petDef && this.petSprite && Math.hypot(wx - this.petPos.x, wy - this.petPos.y) <= 22) {
-      return {
-        ...petDef,
-        x: this.petPos.x,
-        y: this.petPos.y,
-        approachX: this.petPos.x,
-        approachY: this.petPos.y,
-      };
+    // Pets are mobile: only hit-test their live positions, never their static spawn tiles (prevents ghost hover).
+    let bestPet: MapObjectDef | null = null;
+    let bestDist = 22;
+    for (const obj of this.activeMap().objects) {
+      if (obj.kind !== "pet") continue;
+      const pos = this.petPos.get(obj.id);
+      if (!pos || !this.petSprites.has(obj.id)) continue;
+      const d = Math.hypot(wx - pos.x, wy - pos.y);
+      if (d <= bestDist) {
+        bestDist = d;
+        bestPet = { ...obj, x: pos.x, y: pos.y, approachX: pos.x, approachY: pos.y };
+      }
     }
+    if (bestPet) return bestPet;
     const hit = objectAt(this.activeMap(), wx, wy, 22);
     return hit && hit.kind !== "pet" ? hit : null;
   }
@@ -1619,7 +1566,7 @@ export class OfficeScene extends Phaser.Scene {
           else if (st.kind === "water_cooler") soundEngine.playWaterPour();
           else if (st.kind === "snack_shelf") soundEngine.playMunch();
           else if (st.kind === "lamp") soundEngine.playSwitch();
-          else if (st.kind === "pet") soundEngine.playPetChirp();
+          else if (st.kind === "pet") soundEngine.playPetChirp(petSpeciesForId(id));
         }
       }
       this.lastObjectSeq.set(id, st.seq);
@@ -1646,26 +1593,56 @@ export class OfficeScene extends Phaser.Scene {
             maxSpeakerVol = Math.max(maxSpeakerVol, 1 - d / 220);
           }
         }
-      } else if (st.kind === "pet" && this.petSprite && this.petBubble) {
+      } else if (st.kind === "pet") {
+        const sp = this.petSprites.get(id);
+        const bubble = this.petBubbles.get(id);
+        const pos = this.petPos.get(id);
+        if (!sp || !bubble || !pos) continue;
         const k = 1 - Math.exp(-dt * 2.8);
-        this.petPos.x += (st.x - this.petPos.x) * k;
-        this.petPos.y += (st.y - this.petPos.y) * k;
+        const dx = (st.x - pos.x) * k;
+        const dy = (st.y - pos.y) * k;
+        pos.x += dx;
+        pos.y += dy;
+        const isMoving = Math.hypot(st.x - pos.x, st.y - pos.y) > 1.5;
+        if (Math.abs(dx) > 0.08) {
+          this.petFacing.set(id, dx < 0 ? "left" : "right");
+        }
+        const species = petSpeciesForId(id);
+        const row = petRowForId(id);
+        const base = row * PET_FRAMES;
+        const facing = this.petFacing.get(id) ?? "right";
+
+        if (this.reducedMotion) {
+          sp.stop();
+          const staticFrame =
+            st.mood === "sleep" ? base + 6 : st.mood === "happy" ? base + 7 : base + 0;
+          sp.setFrame(staticFrame);
+        } else if (st.mood === "happy") {
+          sp.play({ key: `pet-${species}-happy`, repeat: -1 }, true);
+        } else if (st.mood === "sleep") {
+          sp.play({ key: `pet-${species}-sleep`, repeat: -1 }, true);
+        } else if (isMoving) {
+          sp.play({ key: `pet-${species}-walk-${facing}`, repeat: -1 }, true);
+        } else {
+          sp.play({ key: `pet-${species}-idle`, repeat: -1 }, true);
+        }
+
         const hop =
           !this.reducedMotion && st.mood === "happy" ? Math.abs(Math.sin(time * 0.014)) * -5 : 0;
-        this.petSprite.setPosition(this.petPos.x, this.petPos.y + hop).setDepth(this.petPos.y);
+        sp.setPosition(pos.x, pos.y + hop).setDepth(pos.y);
         if (st.mood === "happy") {
-          this.petBubble
+          bubble
             .setText("❤️")
-            .setPosition(this.petPos.x, this.petPos.y - 16 + hop)
+            .setPosition(pos.x, pos.y - 18 + hop)
             .setVisible(true);
         } else if (st.mood === "sleep") {
           const bob = this.reducedMotion ? 0 : Math.sin(time * 0.004) * 2;
-          this.petBubble
+          bubble
             .setText("Zzz")
-            .setPosition(this.petPos.x + 6, this.petPos.y - 14 + bob)
+            .setPosition(pos.x + 6, pos.y - 16 + bob)
             .setVisible(true);
         } else {
-          this.petBubble.setVisible(false);
+          bubble.setVisible(false);
         }
       }
     }
@@ -1913,11 +1890,14 @@ export class OfficeScene extends Phaser.Scene {
       const st = this.room.state.objects.get(obj.id);
       const spec = OBJECT_SPECS[obj.kind];
       const busy = Boolean(st?.lockedBy && st.lockedBy !== this.room.sessionId);
+      const petName = obj.label.split(" ")[0] || "Pet";
       const tipText = busy
         ? `In use by ${st?.lockedByName || "someone"}`
         : obj.kind === "lamp"
           ? `${obj.label} (${st?.toggled ? "On" : "Off"}) · E`
-          : `${spec.actions[0]?.label ?? obj.label} · E`;
+          : obj.kind === "pet"
+            ? `Pet ${petName} · E`
+            : `${spec.actions[0]?.label ?? obj.label} · E`;
       this.seatHoverRing
         .setPosition(obj.x, obj.y)
         .setFillStyle(busy ? 0xf59e0b : 0x10b981, 0.16)
@@ -2131,19 +2111,18 @@ export class OfficeScene extends Phaser.Scene {
           this.room.send(MSG.seatLeave, {});
         } else {
           const map = this.activeMap();
-          const petDef = map.objects.find((o) => o.id === "pet-mochi");
-          const petCandidate =
-            petDef &&
-            this.petSprite &&
-            Math.hypot(this.petPos.x - this.pos.x, this.petPos.y - this.pos.y) <= 76
-              ? {
-                  ...petDef,
-                  x: this.petPos.x,
-                  y: this.petPos.y,
-                  approachX: this.petPos.x,
-                  approachY: this.petPos.y,
-                }
-              : null;
+          let petCandidate: MapObjectDef | null = null;
+          let petBestDist = 76;
+          for (const o of map.objects) {
+            if (o.kind !== "pet") continue;
+            const pos = this.petPos.get(o.id);
+            if (!pos || !this.petSprites.has(o.id)) continue;
+            const d = Math.hypot(pos.x - this.pos.x, pos.y - this.pos.y);
+            if (d <= petBestDist) {
+              petBestDist = d;
+              petCandidate = { ...o, x: pos.x, y: pos.y, approachX: pos.x, approachY: pos.y };
+            }
+          }
           const rawStatic = nearestObject(map, this.pos.x, this.pos.y, 76);
           const staticCandidate = rawStatic && rawStatic.kind !== "pet" ? rawStatic : null;
           const closestObj =

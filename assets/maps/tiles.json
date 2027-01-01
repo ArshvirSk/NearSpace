@@ -41,6 +41,13 @@
       15
     ]
   },
+  "petSpecies": [
+    "cat",
+    "dog",
+    "bird",
+    "bunny"
+  ],
+  "petFrames": 8,
   "index": {
     "FLOOR_WARM_A": 0,
     "FLOOR_WARM_B": 1,
