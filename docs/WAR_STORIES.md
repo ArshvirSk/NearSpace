@@ -125,3 +125,17 @@ Format: **Bug** → **Cause** → **Fix**.
 - **Bug:** Next.js route announcer announced `"Open Nearspace on a laptop"` on desktop viewports.
   **Cause:** `SmallScreenGuard` used an `<h1>` element hidden via `md:hidden`, which was still the first `<h1>` in the DOM.
   **Fix:** changed `SmallScreenGuard`'s heading to a `<p>` and updated `document.title` inside `OfficeClient` to `${officeName} · Nearspace`.
+
+## v3.1 Part A
+
+- **Bug:** Next.js showed a `"1 Issue"` hydration error badge on `/dashboard` and `/dashboard/new`, and `ThemeToggle` briefly showed two selected pills (`Light` and `Auto`).
+  **Cause:** `ThemeProvider` read `window.localStorage` inside a `useState` initializer, producing different initial state between SSR (`"system"`) and client (`"light"`/`"dark"`).
+  **Fix:** switched `ThemeProvider` to `useSyncExternalStore(subscribeTheme, readStoredTheme, () => "system")`, eliminating the hydration mismatch and ensuring strictly one button is selected.
+
+- **Bug:** Playwright E2E tests polluted the real Supabase `messages` and `office_members` tables.
+  **Cause:** `playwright.config.ts` reused the local dev servers pointed at `.env` / `.env.local`.
+  **Fix:** added `NEARSPACE_TEST_DB=1` (in-memory store) to `apps/realtime/src/index.ts`, configurable `distDir` (`NEXT_DIST_DIR=".next-test"`) to `apps/web/next.config.ts`, and pointed `playwright.config.ts` at isolated ports (`3001` / `2568`) with empty Supabase env vars.
+
+- **Bug:** dynamically closed team areas only drew a thin outline rectangle instead of real walls and a door, and `ManageOfficeModal` (`390px`) overlapped the `SelfViewTile`.
+  **Cause:** `OfficeScene.renderSlotSigns` drew an outline rectangle for `isClosed` open-floor slots, and `SelfViewTile` only shifted `352px` left.
+  **Fix:** rendered real glass walls (`GLASS_H`/`GLASS_V`) and an animated sliding door (`dynamicDoors`) around closed slots, baked floor + decor into a single contiguous `CanvasTexture` to eliminate fractional-zoom tile seams, removed `…` truncation from `Minimap`, and passed `rightOffsetPx={manageOpen ? 420 : panelOpen ? 344 : 16}` to `SelfViewTile`.
