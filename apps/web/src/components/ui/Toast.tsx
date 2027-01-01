@@ -30,7 +30,7 @@ export function ToastStack({
   if (toasts.length === 0) return null;
   const posClass =
     position === "bottom-center"
-      ? "fixed bottom-20 left-1/2 -translate-x-1/2 items-center"
+      ? "absolute bottom-20 left-1/2 -translate-x-1/2 items-center"
       : "fixed right-4 top-14 items-end";
   return (
     <div
