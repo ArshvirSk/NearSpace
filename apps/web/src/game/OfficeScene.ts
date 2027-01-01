@@ -52,6 +52,11 @@ import {
   type Vec2,
 } from "@nearspace/shared";
 import type { GameBus, MapContextTarget } from "./events";
+import {
+  InteractableHighlight,
+  type HighlightSpritePart,
+  type HighlightTarget,
+} from "./InteractableHighlight";
 import { soundEngine } from "@/media/soundEffects";
 
 export interface SceneData {
@@ -197,7 +202,11 @@ export class OfficeScene extends Phaser.Scene {
   private pendingObjectAction: { objectId: string; action: string } | null = null;
   private hoveredSeat: SeatDef | null = null;
   private hoveredObject: MapObjectDef | null = null;
-  private seatHoverRing!: Phaser.GameObjects.Arc;
+  private hoveredColor = 0x10b981;
+  private wallsLayerData: number[] = [];
+  private furnitureLayerData: number[] = [];
+  private chairsLayerData: number[] = [];
+  private interactableHighlight!: InteractableHighlight;
   private seatHoverTip!: Phaser.GameObjects.Text;
   private monitorGlows = new Map<string, Phaser.GameObjects.Rectangle>();
   private lampGlows = new Map<string, Phaser.GameObjects.Image>();
@@ -210,7 +219,9 @@ export class OfficeScene extends Phaser.Scene {
     phase: number;
   }[] = [];
   private speakerBubbles = new Map<string, Phaser.GameObjects.Text>();
+  private tvSprites = new Map<string, Phaser.GameObjects.Sprite>();
   private speakerSprites = new Map<string, Phaser.GameObjects.Sprite>();
+  private arcadeSprites = new Map<string, Phaser.GameObjects.Sprite>();
   private gongSprites = new Map<string, Phaser.GameObjects.Sprite>();
   private lastObjectSeq = new Map<string, number>();
   private plantSprites: { img: Phaser.GameObjects.Image; phase: number }[] = [];
@@ -398,6 +409,7 @@ export class OfficeScene extends Phaser.Scene {
     };
 
     const wallsData = getTileLayer(mapJson, "walls") ?? [];
+    this.wallsLayerData = wallsData;
     const glassVGid = tileId("GLASS_V") + 1;
     const wallCapGid = tileId("WALL_CAP") + 1;
     for (let ty = 0; ty < H; ty++) {
@@ -423,6 +435,7 @@ export class OfficeScene extends Phaser.Scene {
     }
 
     const furnitureData = getTileLayer(mapJson, "furniture") ?? [];
+    this.furnitureLayerData = furnitureData;
     const serverRackGid = tileId("PROP_SERVER_RACK") + 1;
     const dividerSet = new Set([
       tileId("DIVIDER_BLUE") + 1,
@@ -483,6 +496,7 @@ export class OfficeScene extends Phaser.Scene {
 
     // 4. Non-blocking chairs (rendered slightly behind avatars standing on the seat)
     const chairsData = getTileLayer(mapJson, "chairs") ?? [];
+    this.chairsLayerData = chairsData;
     const chairMap = new Map<number, { dir: Direction; isDesk: boolean }>([
       [tileId("CHAIR_MOD_U") + 1, { dir: "up", isDesk: true }],
       [tileId("CHAIR_MOD_D") + 1, { dir: "down", isDesk: true }],
@@ -558,12 +572,9 @@ export class OfficeScene extends Phaser.Scene {
     // 6. Crisp, unclipped zone & room signs (live-updatable when owner edits teams or slots)
     this.renderSlotSigns();
 
-    // 6b. Seat hover highlight & tooltip ("Take seat" / "Press E to stand" / "Seat taken")
-    this.seatHoverRing = this.add
-      .circle(0, 0, 14, 0x2f6fed, 0.16)
-      .setStrokeStyle(2, 0x2f6fed, 0.9)
-      .setVisible(false)
-      .setDepth(1900);
+    // 6b. Unified interactable highlight (silhouette / multi-tile / sub-rect) & tooltip
+    this.interactableHighlight = new InteractableHighlight(this);
+    this.interactableHighlight.setReducedMotion(this.reducedMotion);
     this.seatHoverTip = this.add
       .text(0, 0, "Take seat", {
         fontFamily: "system-ui, sans-serif",
@@ -1549,6 +1560,7 @@ export class OfficeScene extends Phaser.Scene {
           .setScale(0.75)
           .setDepth(obj.y + 8);
         if (!this.reducedMotion) tv.play("prop-tv");
+        this.tvSprites.set(obj.id, tv);
       } else if (obj.kind === "speaker") {
         const spk = this.add
           .sprite(obj.x, obj.y, "props", PROP_ROW.speaker * PROP_FRAMES)
@@ -1567,6 +1579,7 @@ export class OfficeScene extends Phaser.Scene {
           .setScale(0.75)
           .setDepth(obj.y + 4);
         if (!this.reducedMotion) arc.play("prop-arcade");
+        this.arcadeSprites.set(obj.id, arc);
         const arcGlow = this.add
           .image(obj.x, obj.y + 2, "arcade-glow")
           .setBlendMode(Phaser.BlendModes.ADD)
@@ -1872,6 +1885,23 @@ export class OfficeScene extends Phaser.Scene {
       }
     }
     soundEngine.setSpeakerProximity(maxSpeakerVol);
+
+    // Keep active hover highlight synced with pulsing sub-rects and animated pets/props
+    if (this.hoveredObject) {
+      const k = this.hoveredObject.kind;
+      if (k === "pet" || k === "tv" || k === "speaker" || k === "arcade" || k === "gong") {
+        const target = this.buildObjectHighlightTarget(this.hoveredObject, this.hoveredColor);
+        if (target) this.interactableHighlight.show(target, time);
+        if (k === "pet") {
+          const sp = this.petSprites.get(this.hoveredObject.id);
+          if (sp) this.seatHoverTip.setPosition(sp.x, sp.y - 18);
+        }
+      } else {
+        this.interactableHighlight.update(time);
+      }
+    } else {
+      this.interactableHighlight.update(time);
+    }
   }
 
   private handleRightClick(pointer: Phaser.Input.Pointer) {
@@ -2100,11 +2130,178 @@ export class OfficeScene extends Phaser.Scene {
     this.spotlightTex.refresh();
   }
 
+  private buildObjectHighlightTarget(obj: MapObjectDef, color: number): HighlightTarget | null {
+    const map = this.activeMap();
+    const W = map.tilesWide;
+    const tx = Math.floor(obj.x / TILE_SIZE);
+    const ty = Math.floor(obj.y / TILE_SIZE);
+
+    if (obj.kind === "coffee_machine") {
+      return {
+        mode: "sub-rect",
+        color,
+        rect: { x: obj.x - 9, y: obj.y - 13, w: 18, h: 16 },
+        depth: (ty + 1) * TILE_SIZE + 4,
+      };
+    }
+    if (obj.kind === "snack_shelf") {
+      return {
+        mode: "sub-rect",
+        color,
+        rect: { x: obj.x - 11, y: obj.y - 8, w: 22, h: 16 },
+        depth: (ty + 1) * TILE_SIZE + 4,
+      };
+    }
+    if (obj.kind === "whiteboard") {
+      const wbLGid = tileId("WALL_WHITEBOARD_L") + 1;
+      const wbRGid = tileId("WALL_WHITEBOARD_R") + 1;
+      const leftTx = Math.max(0, Math.round(obj.x / TILE_SIZE) - 1);
+      const parts: HighlightSpritePart[] = [];
+      for (const cx of [leftTx, leftTx + 1]) {
+        const gid = this.wallsLayerData[ty * W + cx] ?? 0;
+        if (gid === wbLGid || gid === wbRGid) {
+          parts.push({
+            textureKey: "tilesV2",
+            frame: gid - 1,
+            x: cx * TILE_SIZE + 16,
+            y: ty * TILE_SIZE + 16,
+            depth: (ty + 1) * TILE_SIZE,
+          });
+        }
+      }
+      if (parts.length > 0) return { mode: "multi-tile", color, parts };
+    }
+    if (obj.kind === "pet") {
+      const sp = this.petSprites.get(obj.id);
+      if (sp) {
+        return {
+          mode: "silhouette",
+          color,
+          part: {
+            textureKey: "pets",
+            frame: sp.frame.name,
+            x: sp.x,
+            y: sp.y,
+            scale: sp.scaleX,
+            depth: sp.depth,
+          },
+        };
+      }
+    }
+    const animatedProp =
+      obj.kind === "tv"
+        ? this.tvSprites.get(obj.id)
+        : obj.kind === "speaker"
+          ? this.speakerSprites.get(obj.id)
+          : obj.kind === "arcade"
+            ? this.arcadeSprites.get(obj.id)
+            : obj.kind === "gong"
+              ? this.gongSprites.get(obj.id)
+              : undefined;
+    if (animatedProp) {
+      return {
+        mode: "silhouette",
+        color,
+        part: {
+          textureKey: "props",
+          frame: animatedProp.frame.name,
+          x: animatedProp.x,
+          y: animatedProp.y,
+          scale: animatedProp.scaleX,
+          depth: animatedProp.depth,
+        },
+      };
+    }
+    const fg = this.furnitureLayerData[ty * W + tx] ?? 0;
+    if (fg > 0) {
+      return {
+        mode: "silhouette",
+        color,
+        part: {
+          textureKey: "tilesV2",
+          frame: fg - 1,
+          x: tx * TILE_SIZE + 16,
+          y: ty * TILE_SIZE + 16,
+          depth: (ty + 1) * TILE_SIZE,
+        },
+      };
+    }
+    return {
+      mode: "sub-rect",
+      color,
+      rect: { x: obj.x - 12, y: obj.y - 12, w: 24, h: 24 },
+      depth: obj.y + 4,
+    };
+  }
+
+  private buildSeatHighlightTarget(seat: SeatDef, color: number): HighlightTarget {
+    const map = this.activeMap();
+    const W = map.tilesWide;
+    const tx = Math.floor(seat.x / TILE_SIZE);
+    const ty = Math.floor(seat.y / TILE_SIZE);
+
+    if (seat.kind === "sofa") {
+      const sofaSet = new Set([
+        tileId("SOFA_RUST_L") + 1,
+        tileId("SOFA_RUST_M") + 1,
+        tileId("SOFA_RUST_R") + 1,
+        tileId("SOFA_GREEN_L") + 1,
+        tileId("SOFA_GREEN_M") + 1,
+        tileId("SOFA_GREEN_R") + 1,
+      ]);
+      // Scan contiguous horizontal sofa tiles so the outline wraps the entire sofa seamlessly
+      let startX = tx;
+      while (startX > 0 && sofaSet.has(this.furnitureLayerData[ty * W + (startX - 1)] ?? 0)) {
+        startX -= 1;
+      }
+      let endX = tx;
+      while (endX + 1 < W && sofaSet.has(this.furnitureLayerData[ty * W + (endX + 1)] ?? 0)) {
+        endX += 1;
+      }
+      const parts: HighlightSpritePart[] = [];
+      for (let cx = startX; cx <= endX; cx++) {
+        const gid = this.furnitureLayerData[ty * W + cx] ?? 0;
+        if (sofaSet.has(gid)) {
+          parts.push({
+            textureKey: "tilesV2",
+            frame: gid - 1,
+            x: cx * TILE_SIZE + 16,
+            y: ty * TILE_SIZE + 16,
+            depth: ty * TILE_SIZE + 14,
+          });
+        }
+      }
+      if (parts.length > 0) return { mode: "multi-tile", color, parts };
+    }
+
+    const chairGid = this.chairsLayerData[ty * W + tx] ?? 0;
+    if (chairGid > 0) {
+      return {
+        mode: "silhouette",
+        color,
+        part: {
+          textureKey: "tilesV2",
+          frame: chairGid - 1,
+          x: tx * TILE_SIZE + 16,
+          y: ty * TILE_SIZE + 16,
+          depth: ty * TILE_SIZE + 6,
+        },
+      };
+    }
+
+    return {
+      mode: "sub-rect",
+      color,
+      rect: { x: seat.x - 12, y: seat.y - 12, w: 24, h: 24 },
+      depth: ty * TILE_SIZE + 8,
+    };
+  }
+
   private updateSeatHover(pointer: Phaser.Input.Pointer) {
     if (this.manageMode) {
       this.hoveredSeat = null;
       this.hoveredObject = null;
-      this.seatHoverRing.setVisible(false);
+      this.interactableHighlight.clear();
       this.seatHoverTip.setVisible(false);
       return;
     }
@@ -2123,11 +2320,11 @@ export class OfficeScene extends Phaser.Scene {
           : obj.kind === "pet"
             ? `Pet ${petName} · E`
             : `${spec.actions[0]?.label ?? obj.label} · E`;
-      this.seatHoverRing
-        .setPosition(obj.x, obj.y)
-        .setFillStyle(busy ? 0xf59e0b : 0x10b981, 0.16)
-        .setStrokeStyle(2, busy ? 0xf59e0b : 0x10b981, 0.9)
-        .setVisible(true);
+      const color = busy ? 0xf59e0b : 0x10b981;
+      this.hoveredColor = color;
+      const target = this.buildObjectHighlightTarget(obj, color);
+      if (target) this.interactableHighlight.show(target, this.time.now);
+      else this.interactableHighlight.clear();
       this.seatHoverTip
         .setText(tipText)
         .setPosition(obj.x, obj.y - 18)
@@ -2138,18 +2335,15 @@ export class OfficeScene extends Phaser.Scene {
     const seat = seatAt(this.activeMap(), pointer.worldX, pointer.worldY, 18);
     this.hoveredSeat = seat;
     if (!seat) {
-      this.seatHoverRing.setVisible(false);
+      this.interactableHighlight.clear();
       this.seatHoverTip.setVisible(false);
       if (!this.isDraggingCamera) this.input.setDefaultCursor("default");
       return;
     }
     const occupantId = this.room.state.seats.get(seat.id);
     if (occupantId === this.room.sessionId) {
-      this.seatHoverRing
-        .setPosition(seat.x, seat.y)
-        .setFillStyle(0x10b981, 0.16)
-        .setStrokeStyle(2, 0x10b981, 0.9)
-        .setVisible(true);
+      this.hoveredColor = 0x10b981;
+      this.interactableHighlight.show(this.buildSeatHighlightTarget(seat, 0x10b981), this.time.now);
       this.seatHoverTip
         .setText("Press E to stand")
         .setPosition(seat.x, seat.y - 18)
@@ -2157,22 +2351,16 @@ export class OfficeScene extends Phaser.Scene {
       this.input.setDefaultCursor("pointer");
     } else if (occupantId) {
       const occName = this.room.state.players.get(occupantId)?.name;
-      this.seatHoverRing
-        .setPosition(seat.x, seat.y)
-        .setFillStyle(0xf59e0b, 0.16)
-        .setStrokeStyle(2, 0xf59e0b, 0.9)
-        .setVisible(true);
+      this.hoveredColor = 0xf59e0b;
+      this.interactableHighlight.show(this.buildSeatHighlightTarget(seat, 0xf59e0b), this.time.now);
       this.seatHoverTip
         .setText(occName ? `Taken by ${occName}` : "Seat taken")
         .setPosition(seat.x, seat.y - 18)
         .setVisible(true);
       this.input.setDefaultCursor("not-allowed");
     } else {
-      this.seatHoverRing
-        .setPosition(seat.x, seat.y)
-        .setFillStyle(0x2f6fed, 0.16)
-        .setStrokeStyle(2, 0x2f6fed, 0.9)
-        .setVisible(true);
+      this.hoveredColor = 0x2f6fed;
+      this.interactableHighlight.show(this.buildSeatHighlightTarget(seat, 0x2f6fed), this.time.now);
       this.seatHoverTip
         .setText("Take seat")
         .setPosition(seat.x, seat.y - 18)
