@@ -2,17 +2,33 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  AlertTriangle,
+  Camera,
+  CameraOff,
+  Mic,
+  MicOff,
+  Pencil,
+  RefreshCw,
+  Volume2,
+} from "lucide-react";
+import {
   classifyMediaError,
   describeMediaError,
   listInputDevices,
+  playSpeakerTestTone,
   stopStream,
   type InitialMediaPrefs,
   type MediaDeviceOption,
 } from "@/media/deviceCheck";
+import { Button, Select } from "@/components/ui";
 
 interface DeviceCheckProps {
   value: InitialMediaPrefs;
   onChange: (next: InitialMediaPrefs) => void;
+  displayName?: string;
+  avatarNode?: React.ReactNode;
+  teamBadge?: React.ReactNode;
+  onEditIdentity?: () => void;
 }
 
 const PROBE_TIMEOUT_MS = 3500;
@@ -37,7 +53,14 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   });
 }
 
-export function DeviceCheck({ value, onChange }: DeviceCheckProps) {
+export function DeviceCheck({
+  value,
+  onChange,
+  displayName,
+  avatarNode,
+  teamBadge,
+  onEditIdentity,
+}: DeviceCheckProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -48,9 +71,11 @@ export function DeviceCheck({ value, onChange }: DeviceCheckProps) {
   const [micReady, setMicReady] = useState(false);
   const [camReady, setCamReady] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
+  const [testingSpeaker, setTestingSpeaker] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [mics, setMics] = useState<MediaDeviceOption[]>([]);
   const [cams, setCams] = useState<MediaDeviceOption[]>([]);
+  const [speakers, setSpeakers] = useState<MediaDeviceOption[]>([]);
   const [attempt, setAttempt] = useState(0);
 
   const valueRef = useRef(value);
@@ -175,10 +200,11 @@ export function DeviceCheck({ value, onChange }: DeviceCheckProps) {
         attachAudioMeter(combined);
       }
 
-      const devs = await listInputDevices().catch(() => ({ mics: [], cams: [] }));
+      const devs = await listInputDevices().catch(() => ({ mics: [], cams: [], speakers: [] }));
       if (!cancelled) {
         setMics(devs.mics);
         setCams(devs.cams);
+        setSpeakers(devs.speakers);
         setChecking(false);
         setErrorMsg(messages.length > 0 ? messages[0]! : null);
         onChange({
@@ -195,158 +221,194 @@ export function DeviceCheck({ value, onChange }: DeviceCheckProps) {
       mountedRef.current = false;
       stopPreview();
     };
-    // Re-probe when user clicks "Try again" or picks a different device.
+    // Re-probe when user clicks "Try again" or picks a different input device.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attempt, value.audioDeviceId, value.videoDeviceId]);
 
   const showVideo = camReady && value.camEnabled;
+  const micActive = micReady && value.micEnabled;
+
+  async function handleTestSpeakers() {
+    setTestingSpeaker(true);
+    await playSpeakerTestTone(value.speakerDeviceId);
+    setTimeout(() => {
+      if (mountedRef.current) setTestingSpeaker(false);
+    }, 550);
+  }
+
+  const camOptions =
+    cams.length > 0
+      ? cams.map((c) => ({ value: c.deviceId, label: c.label }))
+      : [{ value: "", label: checking ? "Checking cameras…" : "Default camera" }];
+
+  const micOptions =
+    mics.length > 0
+      ? mics.map((m) => ({ value: m.deviceId, label: m.label }))
+      : [{ value: "", label: checking ? "Checking microphones…" : "Default microphone" }];
+
+  const speakerOptions =
+    speakers.length > 0
+      ? speakers.map((s) => ({ value: s.deviceId, label: s.label }))
+      : [{ value: "", label: "Default speakers" }];
 
   return (
-    <section
-      aria-label="Microphone and camera check"
-      className="flex flex-col gap-3 rounded-lg border border-current/20 p-4"
-    >
-      <div className="flex items-center justify-between">
-        <h2 className="text-sm font-medium">Check mic and camera</h2>
-        {checking && <span className="text-xs text-muted">Checking…</span>}
-      </div>
-
-      <div className="relative aspect-video w-full overflow-hidden rounded bg-black/80">
-        <video
-          ref={videoRef}
-          autoPlay
-          muted
-          playsInline
-          className={`h-full w-full -scale-x-100 object-cover ${showVideo ? "opacity-100" : "opacity-0"}`}
-        />
-        {!showVideo && (
-          <div className="absolute inset-0 flex items-center justify-center text-xs text-white/75">
-            {camReady ? "Camera off" : "No camera preview"}
+    <section aria-label="Microphone and camera check" className="flex flex-col gap-4">
+      {/* Round Kumospace-style camera/avatar preview */}
+      <div className="flex flex-col items-center gap-2.5">
+        <div className="relative flex flex-col items-center">
+          <div className="relative h-36 w-36 overflow-hidden rounded-full border-2 border-border-strong bg-surface-2 shadow-[var(--shadow-md)]">
+            <video
+              ref={videoRef}
+              autoPlay
+              muted
+              playsInline
+              className={`h-full w-full -scale-x-100 object-cover transition-opacity ${showVideo ? "opacity-100" : "opacity-0"}`}
+            />
+            {!showVideo && (
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-1">
+                {avatarNode ?? <CameraOff className="h-7 w-7 text-muted" aria-hidden />}
+                <span className="text-[11px] font-medium text-muted">
+                  {checking ? "Checking…" : camReady ? "Camera off" : "No camera"}
+                </span>
+              </div>
+            )}
           </div>
-        )}
-        <div className="absolute bottom-2 left-2 flex gap-2 text-[11px]">
-          <span
-            className={`rounded px-2 py-0.5 font-medium ${
-              micReady && value.micEnabled
-                ? "bg-emerald-600 text-white"
-                : "bg-black/70 text-white/80"
-            }`}
-          >
-            {micReady && value.micEnabled ? "Mic ready" : "Mic off"}
-          </span>
-          <span
-            className={`rounded px-2 py-0.5 font-medium ${
-              showVideo ? "bg-emerald-600 text-white" : "bg-black/70 text-white/80"
-            }`}
-          >
-            {showVideo ? "Cam ready" : "Cam off"}
-          </span>
+
+          {/* Floating round Camera & Mic toggles anchored at bottom of preview */}
+          <div className="-mt-5 z-10 flex items-center gap-2 rounded-full border border-border-strong bg-surface-elevated p-1 shadow-[var(--shadow-md)]">
+            <button
+              type="button"
+              aria-label={showVideo ? "Turn camera off" : "Turn camera on"}
+              aria-pressed={showVideo}
+              disabled={!camReady}
+              onClick={() => onChange({ ...value, camEnabled: !value.camEnabled })}
+              className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-full transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-40 ${
+                showVideo
+                  ? "bg-surface-2 text-fg hover:bg-border"
+                  : "bg-danger text-white hover:opacity-90"
+              }`}
+            >
+              {showVideo ? (
+                <Camera className="h-4 w-4" aria-hidden />
+              ) : (
+                <CameraOff className="h-4 w-4" aria-hidden />
+              )}
+            </button>
+            <button
+              type="button"
+              aria-label={micActive ? "Mute microphone" : "Unmute microphone"}
+              aria-pressed={micActive}
+              disabled={!micReady}
+              onClick={() => onChange({ ...value, micEnabled: !value.micEnabled })}
+              className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-full transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-40 ${
+                micActive
+                  ? "bg-surface-2 text-fg hover:bg-border"
+                  : "bg-danger text-white hover:opacity-90"
+              }`}
+            >
+              {micActive ? (
+                <Mic className="h-4 w-4" aria-hidden />
+              ) : (
+                <MicOff className="h-4 w-4" aria-hidden />
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* Name + Team pill + compact Edit control */}
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <span className="text-sm font-semibold text-fg">{displayName?.trim() || "Guest"}</span>
+          {teamBadge}
+          {onEditIdentity && (
+            <button
+              type="button"
+              data-testid="edit-avatar-team-btn"
+              onClick={onEditIdentity}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border-strong bg-surface px-2.5 py-0.5 text-[11px] font-medium text-muted transition hover:bg-surface-2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              <Pencil className="h-3 w-3" aria-hidden />
+              Edit
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Live mic input bar */}
-      <div className="flex items-center gap-2 text-xs text-muted">
-        <span>Mic level</span>
-        <div className="h-2 flex-1 overflow-hidden rounded-full bg-current/15">
-          <div
-            className="h-full rounded-full bg-emerald-500 transition-[width] duration-75"
-            style={{ width: `${micReady && value.micEnabled ? Math.round(micLevel * 100) : 0}%` }}
+      {/* Custom device dropdowns (zero native <select>) */}
+      <div className="space-y-3">
+        <Select
+          label="Camera"
+          testId="join-camera-select"
+          value={value.videoDeviceId ?? camOptions[0]?.value ?? ""}
+          onChange={(v) => onChange({ ...value, videoDeviceId: v || undefined })}
+          leftIcon={<Camera className="h-4 w-4" aria-hidden />}
+          options={camOptions}
+        />
+
+        <div className="space-y-1.5">
+          <Select
+            label="Microphone"
+            testId="join-mic-select"
+            value={value.audioDeviceId ?? micOptions[0]?.value ?? ""}
+            onChange={(v) => onChange({ ...value, audioDeviceId: v || undefined })}
+            leftIcon={<Mic className="h-4 w-4" aria-hidden />}
+            options={micOptions}
           />
+          <div className="flex items-center gap-2 px-0.5 text-[11px] text-muted">
+            <span className="shrink-0">Mic level</span>
+            <div
+              className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-2"
+              aria-label="Microphone input level"
+            >
+              <div
+                className="h-full rounded-full bg-success transition-[width] duration-75"
+                style={{ width: `${micActive ? Math.round(micLevel * 100) : 0}%` }}
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-end gap-2">
+          <Select
+            label="Speakers"
+            testId="join-speaker-select"
+            className="min-w-0 flex-1"
+            value={value.speakerDeviceId ?? speakerOptions[0]?.value ?? ""}
+            onChange={(v) => onChange({ ...value, speakerDeviceId: v || undefined })}
+            leftIcon={<Volume2 className="h-4 w-4" aria-hidden />}
+            options={speakerOptions}
+          />
+          <Button
+            variant="secondary"
+            size="md"
+            data-testid="test-speakers-btn"
+            onClick={() => void handleTestSpeakers()}
+            className="shrink-0"
+          >
+            {testingSpeaker ? "Playing…" : "Test"}
+          </Button>
         </div>
       </div>
 
-      <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          onClick={() => onChange({ ...value, micEnabled: !value.micEnabled })}
-          disabled={!micReady}
-          title={
-            micReady
-              ? undefined
-              : checking
-                ? "Checking microphone availability…"
-                : "Microphone is unavailable or blocked — you can still enter muted."
-          }
-          className={`rounded border px-3 py-1.5 text-xs font-medium disabled:opacity-50 ${
-            micReady && value.micEnabled
-              ? "border-emerald-600 bg-emerald-600 text-white"
-              : "border-current/30"
-          }`}
-        >
-          {micReady && value.micEnabled ? "Mute mic" : "Turn mic on"}
-        </button>
-        <button
-          type="button"
-          onClick={() => onChange({ ...value, camEnabled: !value.camEnabled })}
-          disabled={!camReady}
-          title={
-            camReady
-              ? undefined
-              : checking
-                ? "Checking camera availability…"
-                : "Camera is unavailable or blocked — you can still enter with camera off."
-          }
-          className={`rounded border px-3 py-1.5 text-xs font-medium disabled:opacity-50 ${
-            showVideo ? "border-emerald-600 bg-emerald-600 text-white" : "border-current/30"
-          }`}
-        >
-          {showVideo ? "Turn camera off" : "Turn camera on"}
-        </button>
-      </div>
-
-      {(mics.length > 1 || cams.length > 1) && (
-        <div className="flex flex-col gap-2 text-xs">
-          {mics.length > 1 && (
-            <label className="flex flex-col gap-1">
-              Microphone
-              <select
-                value={value.audioDeviceId ?? ""}
-                onChange={(e) => onChange({ ...value, audioDeviceId: e.target.value || undefined })}
-                className="rounded border border-current/25 bg-transparent px-2 py-1"
-              >
-                <option value="">Default microphone</option>
-                {mics.map((m) => (
-                  <option key={m.deviceId} value={m.deviceId}>
-                    {m.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          {cams.length > 1 && (
-            <label className="flex flex-col gap-1">
-              Camera
-              <select
-                value={value.videoDeviceId ?? ""}
-                onChange={(e) => onChange({ ...value, videoDeviceId: e.target.value || undefined })}
-                className="rounded border border-current/25 bg-transparent px-2 py-1"
-              >
-                <option value="">Default camera</option>
-                {cams.map((c) => (
-                  <option key={c.deviceId} value={c.deviceId}>
-                    {c.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-        </div>
-      )}
-
+      {/* Clear permission error banner */}
       {errorMsg && (
         <div
-          role="alert"
-          data-testid="device-error"
-          className="flex flex-col gap-2 rounded border border-amber-500/50 bg-amber-500/10 p-3 text-xs"
+          role="status"
+          data-testid="media-permission-error"
+          className="flex items-start justify-between gap-3 rounded-[var(--radius-md)] border border-warning/40 bg-warning-soft p-3 text-xs text-fg"
         >
-          <p>{errorMsg}</p>
-          <button
-            type="button"
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
+            <p className="leading-relaxed">{errorMsg}</p>
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
             onClick={() => setAttempt((a) => a + 1)}
-            className="self-start rounded border border-current/30 px-2.5 py-1 font-medium hover:bg-current/10"
+            className="shrink-0"
           >
+            <RefreshCw className="h-3 w-3" aria-hidden />
             Try again
-          </button>
+          </Button>
         </div>
       )}
     </section>

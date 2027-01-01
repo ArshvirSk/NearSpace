@@ -46,7 +46,8 @@ import { ProfileModal } from "@/components/ProfileModal";
 import { ScreenShareView } from "@/components/ScreenShareView";
 import { SmallScreenGuard } from "@/components/SmallScreenGuard";
 import { SelfViewTile, VideoTiles } from "@/components/VideoTiles";
-import { ThemeToggle } from "@/components/ui/ThemeProvider";
+import { ArrowLeft, Users } from "lucide-react";
+import { Badge, Button, Dialog, Input, Select, ThemeToggle, Toggle } from "@/components/ui";
 import { createBus, type GameBus, type HudInfo, type MapContextMenuPayload } from "@/game/events";
 import { MapContextMenu, type ContextMenuItem } from "@/components/MapContextMenu";
 import { getPublicEnv, realtimeHttpBaseUrl } from "@/lib/env";
@@ -151,6 +152,11 @@ export function OfficeClient({ inviteCode }: OfficeClientProps) {
   const [teamSlugFromUrl, setTeamSlugFromUrl] = useState<string | undefined>(undefined);
   const [teamTokenFromUrl, setTeamTokenFromUrl] = useState<string | undefined>(undefined);
   const [editingRemembered, setEditingRemembered] = useState(false);
+  const [skipJoinNextTime, setSkipJoinNextTime] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    return window.localStorage.getItem("nearspace:skipJoin") === "1";
+  });
+  const autoJoinedRef = useRef(false);
   const [restrictedTeamNotice, setRestrictedTeamNotice] = useState<string | null>(null);
   const [mediaPrefs, setMediaPrefs] = useState<InitialMediaPrefs>({
     micEnabled: true,
@@ -318,6 +324,21 @@ export function OfficeClient({ inviteCode }: OfficeClientProps) {
       setPhase({ kind: "error", message: friendly, isFull });
     }
   }, [resolved, name, avatarId, teamId, teamSlugFromUrl, teamTokenFromUrl, inviteCode, mediaPrefs]);
+
+  // Auto-join when a returning member enabled "Skip this page next time"
+  useEffect(() => {
+    if (
+      !autoJoinedRef.current &&
+      skipJoinNextTime &&
+      phase.kind === "form" &&
+      resolved?.rememberedMember &&
+      !resolved.isBlocked &&
+      name.trim().length > 0
+    ) {
+      autoJoinedRef.current = true;
+      void performJoin();
+    }
+  }, [skipJoinNextTime, phase.kind, resolved, name, performJoin]);
 
   function join(e: React.FormEvent) {
     e.preventDefault();
@@ -489,173 +510,200 @@ export function OfficeClient({ inviteCode }: OfficeClientProps) {
     Boolean(resolved.rememberedMember) &&
     !editingRemembered &&
     (phase.kind === "form" || phase.kind === "connecting");
-  const rememberedTeam = teams.find((t) => t.id === (teamId || resolved.rememberedMember?.teamId));
+  const selectedTeam = teams.find((t) => t.id === (teamId || resolved.rememberedMember?.teamId));
+  const availableTeams = teams.filter(
+    (t) =>
+      t.accessMode === "everyone" ||
+      (Boolean(teamTokenFromUrl) && t.slug === teamSlugFromUrl) ||
+      t.id === resolved.rememberedMember?.teamId,
+  );
+
+  function toggleSkipJoin(next: boolean) {
+    setSkipJoinNextTime(next);
+    try {
+      window.localStorage.setItem("nearspace:skipJoin", next ? "1" : "0");
+    } catch {
+      // ignore storage quota errors
+    }
+  }
 
   return (
     <>
       <SmallScreenGuard />
-      <main className="mx-auto flex min-h-screen max-w-4xl flex-col justify-center gap-6 p-6">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <Link href="/" className="text-xs font-medium text-muted hover:text-fg hover:underline">
-              ← Back home
-            </Link>
-            <div className="mt-2 flex items-center gap-2">
-              <h1 className="text-2xl font-semibold tracking-tight">{resolved.name}</h1>
-              {resolved.isDemo && (
-                <span className="rounded-full bg-accent-soft px-2.5 py-0.5 text-xs font-medium text-accent">
-                  Demo
-                </span>
-              )}
+      <div className="flex min-h-screen flex-col bg-bg text-fg">
+        {/* Minimal top bar */}
+        <header className="flex items-center justify-between px-5 py-3.5">
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-muted transition hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" aria-hidden />
+            Back home
+          </Link>
+          <ThemeToggle compact />
+        </header>
+
+        {/* Centred, compact Kumospace-style join flow (no large empty card) */}
+        <main className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-5 pb-10 pt-2">
+          <div className="mb-5 text-center">
+            <div className="inline-flex items-center gap-2">
+              <h1 className="text-xl font-semibold tracking-tight">
+                You&apos;re joining {resolved.name}
+              </h1>
+              {resolved.isDemo && <Badge tone="accent">Demo</Badge>}
             </div>
-            <p className="mt-1 text-sm text-muted">
+            <p className="mt-1 text-xs text-muted">
               {showQuickJoin
-                ? "Welcome back — your profile is saved for this office."
-                : "Pick your name and avatar, check your mic and camera, then walk in."}
+                ? "Welcome back — check your devices or hop straight in."
+                : "Check your audio and video before entering."}
             </p>
           </div>
-          <ThemeToggle compact />
-        </div>
-        {phase.kind === "error" && (
-          <div
-            role="alert"
-            data-testid={phase.isFull ? "office-full" : "join-error"}
-            className="rounded-lg border border-red-500/50 bg-red-500/10 p-3 text-sm"
-          >
-            {phase.message}
-          </div>
-        )}
-        {restrictedTeamNotice && (
-          <p
-            role="status"
-            className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs"
-          >
-            {restrictedTeamNotice}
-          </p>
-        )}
 
-        {showQuickJoin ? (
-          <div data-testid="quick-join-card" className="grid gap-6 md:grid-cols-[1fr_1.1fr]">
-            <div className="flex flex-col justify-between gap-5 rounded-xl border border-current/20 p-5">
-              <div className="flex items-center gap-4">
-                <div className="flex h-16 w-16 items-center justify-center rounded-xl border border-current/15 bg-current/5">
-                  <AvatarPreview id={avatarId} size={52} />
-                </div>
-                <div>
-                  <p className="text-lg font-semibold">{name}</p>
-                  {rememberedTeam && (
-                    <span className="mt-1 inline-flex items-center gap-1.5 rounded-full border border-current/15 px-2.5 py-0.5 text-xs">
-                      <span
-                        className="h-2 w-2 rounded-full"
-                        style={{ backgroundColor: rememberedTeam.color }}
-                      />
-                      {rememberedTeam.name}
-                    </span>
-                  )}
-                </div>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  data-testid="quick-join-button"
-                  disabled={phase.kind === "connecting"}
-                  onClick={() => void performJoin()}
-                  className="flex-1 rounded-lg bg-accent px-4 py-2.5 text-sm font-medium text-white hover:opacity-90 disabled:opacity-60"
-                >
-                  {phase.kind === "connecting" ? "Connecting…" : `Join as ${name}`}
-                </button>
-                <button
-                  type="button"
-                  disabled={phase.kind === "connecting"}
-                  onClick={() => setEditingRemembered(true)}
-                  className="rounded-lg border border-current/25 px-4 py-2.5 text-sm hover:bg-current/5 disabled:opacity-50"
-                >
-                  Edit
-                </button>
-              </div>
+          {phase.kind === "error" && (
+            <div
+              role="alert"
+              data-testid={phase.isFull ? "office-full" : "join-error"}
+              className="mb-4 rounded-[var(--radius-md)] border border-danger/40 bg-danger-soft p-3 text-xs text-fg"
+            >
+              {phase.message}
             </div>
-            <DeviceCheck value={mediaPrefs} onChange={setMediaPrefs} />
-          </div>
-        ) : (
-          <form onSubmit={join} className="grid gap-6 md:grid-cols-2">
-            <div className="flex flex-col gap-4">
-              {editingRemembered && resolved.rememberedMember && (
-                <button
-                  type="button"
-                  onClick={() => setEditingRemembered(false)}
-                  className="self-start text-xs text-muted hover:underline"
-                >
-                  ← Back to Join as {resolved.rememberedMember.displayName}
-                </button>
-              )}
-              <label className="flex flex-col gap-1 text-sm">
-                Your name
-                <input
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  maxLength={MAX_NAME_LENGTH}
-                  required
-                  className="rounded border border-current/30 bg-transparent px-3 py-2 text-base"
-                />
-              </label>
-              <fieldset className="flex flex-wrap gap-2">
-                <legend className="mb-1 text-sm">Avatar</legend>
-                {Array.from({ length: AVATAR_COUNT }, (_, i) => (
-                  <label
-                    key={i}
-                    className={`cursor-pointer rounded border p-1 ${
-                      avatarId === i ? "border-accent ring-2 ring-accent" : "border-current/20"
-                    }`}
-                  >
-                    <input
-                      type="radio"
-                      name="avatar"
-                      className="sr-only"
-                      checked={avatarId === i}
-                      onChange={() => setAvatarId(i)}
-                      aria-label={`Avatar ${i + 1}`}
+          )}
+          {restrictedTeamNotice && (
+            <p
+              role="status"
+              className="mb-4 rounded-[var(--radius-md)] border border-warning/40 bg-warning-soft p-3 text-xs text-fg"
+            >
+              {restrictedTeamNotice}
+            </p>
+          )}
+
+          <form
+            onSubmit={join}
+            data-testid={showQuickJoin ? "quick-join-card" : "join-form"}
+            className="flex flex-col gap-4"
+          >
+            <DeviceCheck
+              value={mediaPrefs}
+              onChange={setMediaPrefs}
+              displayName={name}
+              avatarNode={<AvatarPreview id={avatarId} size={64} />}
+              teamBadge={
+                selectedTeam ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-border-strong bg-surface px-2.5 py-0.5 text-[11px] font-medium text-fg-subtle">
+                    <span
+                      className="h-2 w-2 rounded-full"
+                      style={{ backgroundColor: selectedTeam.color }}
                     />
-                    <AvatarPreview id={i} />
-                  </label>
-                ))}
-              </fieldset>
-              {teams.length > 0 && (
-                <label className="flex flex-col gap-1 text-sm">
-                  Team
-                  <select
-                    value={teamId}
-                    onChange={(e) => setTeamId(e.target.value)}
-                    className="rounded border border-current/30 bg-bg px-3 py-2 text-sm text-fg"
-                  >
-                    <option value="">No team (spawn at reception)</option>
-                    {teams
-                      .filter(
-                        (t) =>
-                          t.accessMode === "everyone" ||
-                          (Boolean(teamTokenFromUrl) && t.slug === teamSlugFromUrl) ||
-                          t.id === resolved.rememberedMember?.teamId,
-                      )
-                      .map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name}
-                          {t.accessMode === "team_only" ? " (Invite)" : ""}
-                        </option>
-                      ))}
-                  </select>
-                </label>
-              )}
-              <button
-                type="submit"
-                disabled={phase.kind === "connecting" || name.trim() === ""}
-                className="mt-2 rounded bg-accent px-4 py-2.5 font-medium text-white disabled:opacity-50"
+                    {selectedTeam.name}
+                  </span>
+                ) : null
+              }
+              onEditIdentity={() => setEditingRemembered(true)}
+            />
+
+            <div>
+              <label
+                htmlFor="join-display-name"
+                className="mb-1.5 block text-xs font-medium text-fg-subtle"
               >
-                {phase.kind === "connecting" ? "Connecting…" : "Enter"}
-              </button>
+                Name
+              </label>
+              <Input
+                id="join-display-name"
+                aria-label="Your name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                maxLength={MAX_NAME_LENGTH}
+                placeholder="Enter your name"
+                required
+              />
             </div>
-            <DeviceCheck value={mediaPrefs} onChange={setMediaPrefs} />
+
+            <div className="rounded-[var(--radius-md)] border border-border bg-surface/70 px-3.5 py-2.5">
+              <Toggle
+                checked={skipJoinNextTime}
+                onChange={toggleSkipJoin}
+                label="Skip this page next time"
+                testId="skip-join-toggle"
+              />
+            </div>
+
+            <Button
+              type="submit"
+              variant="primary"
+              size="lg"
+              data-testid={showQuickJoin ? "quick-join-button" : "join-submit-button"}
+              loading={phase.kind === "connecting"}
+              disabled={phase.kind === "connecting" || name.trim() === ""}
+              className="mt-1 w-full"
+            >
+              {phase.kind === "connecting"
+                ? "Connecting…"
+                : showQuickJoin
+                  ? `Join as ${name}`
+                  : "Join office"}
+            </Button>
           </form>
-        )}
-      </main>
+        </main>
+      </div>
+
+      {/* Compact Edit Avatar & Team dialog */}
+      <Dialog
+        open={editingRemembered}
+        title="Avatar & team"
+        description="Choose how you appear on the floor and where you spawn."
+        onClose={() => setEditingRemembered(false)}
+        testId="edit-identity-dialog"
+      >
+        <div className="flex flex-col gap-4">
+          <fieldset className="grid grid-cols-7 gap-2">
+            <legend className="mb-2 text-xs font-medium text-fg-subtle">Avatar</legend>
+            {Array.from({ length: AVATAR_COUNT }, (_, i) => (
+              <label
+                key={i}
+                className={`flex cursor-pointer items-center justify-center rounded-[var(--radius-md)] border p-1 transition ${
+                  avatarId === i
+                    ? "border-accent bg-accent-soft ring-2 ring-accent"
+                    : "border-border hover:bg-surface-2"
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="avatar"
+                  className="sr-only"
+                  checked={avatarId === i}
+                  onChange={() => setAvatarId(i)}
+                  aria-label={`Avatar ${i + 1}`}
+                />
+                <AvatarPreview id={i} size={36} />
+              </label>
+            ))}
+          </fieldset>
+
+          {availableTeams.length > 0 && (
+            <Select
+              label="Team"
+              testId="join-team-select"
+              value={teamId}
+              onChange={setTeamId}
+              leftIcon={<Users className="h-4 w-4" aria-hidden />}
+              options={[
+                { value: "", label: "No team (spawn at reception)" },
+                ...availableTeams.map((t) => ({
+                  value: t.id,
+                  label: `${t.name}${t.accessMode === "team_only" ? " (Invite)" : ""}`,
+                })),
+              ]}
+            />
+          )}
+
+          <div className="flex justify-end pt-1">
+            <Button variant="primary" onClick={() => setEditingRemembered(false)}>
+              Done
+            </Button>
+          </div>
+        </div>
+      </Dialog>
     </>
   );
 }

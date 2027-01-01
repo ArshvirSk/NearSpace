@@ -5,12 +5,13 @@ export interface InitialMediaPrefs {
   camEnabled: boolean;
   audioDeviceId?: string;
   videoDeviceId?: string;
+  speakerDeviceId?: string;
 }
 
 export interface MediaDeviceOption {
   deviceId: string;
   label: string;
-  kind: "audioinput" | "videoinput";
+  kind: "audioinput" | "videoinput" | "audiooutput";
 }
 
 export function classifyMediaError(err: unknown): MediaPermissionError {
@@ -67,15 +68,18 @@ export function stopStream(stream: MediaStream | null | undefined): void {
 export async function listInputDevices(): Promise<{
   mics: MediaDeviceOption[];
   cams: MediaDeviceOption[];
+  speakers: MediaDeviceOption[];
 }> {
   if (typeof navigator === "undefined" || !navigator.mediaDevices?.enumerateDevices) {
-    return { mics: [], cams: [] };
+    return { mics: [], cams: [], speakers: [] };
   }
   const devices = await navigator.mediaDevices.enumerateDevices();
   const mics: MediaDeviceOption[] = [];
   const cams: MediaDeviceOption[] = [];
+  const speakers: MediaDeviceOption[] = [];
   let micIdx = 1;
   let camIdx = 1;
+  let spkIdx = 1;
   for (const d of devices) {
     if (d.kind === "audioinput") {
       mics.push({
@@ -89,7 +93,50 @@ export async function listInputDevices(): Promise<{
         label: d.label || `Camera ${camIdx++}`,
         kind: "videoinput",
       });
+    } else if (d.kind === "audiooutput") {
+      speakers.push({
+        deviceId: d.deviceId,
+        label: d.label || `Speaker ${spkIdx++}`,
+        kind: "audiooutput",
+      });
     }
   }
-  return { mics, cams };
+  return { mics, cams, speakers };
+}
+
+/** Plays a soft two-note chime through the selected speaker (when supported) to test output. */
+export async function playSpeakerTestTone(sinkId?: string): Promise<void> {
+  if (typeof window === "undefined") return;
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) return;
+  const ctx = new AudioCtx();
+  try {
+    const maybeSink = ctx as AudioContext & { setSinkId?: (id: string) => Promise<void> };
+    if (sinkId && typeof maybeSink.setSinkId === "function") {
+      await maybeSink.setSinkId(sinkId).catch(() => {});
+    }
+    const now = ctx.currentTime;
+    for (const [offset, freq] of [
+      [0, 523.25],
+      [0.14, 659.25],
+    ] as const) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, now + offset);
+      gain.gain.setValueAtTime(0.0001, now + offset);
+      gain.gain.linearRampToValueAtTime(0.12, now + offset + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + offset + 0.28);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(now + offset);
+      osc.stop(now + offset + 0.3);
+    }
+    setTimeout(() => {
+      void ctx.close().catch(() => {});
+    }, 650);
+  } catch {
+    void ctx.close().catch(() => {});
+  }
 }
