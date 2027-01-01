@@ -396,12 +396,12 @@ export class OfficeScene extends Phaser.Scene {
         this.add
           .image(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, "tilesV2", gid - 1)
           .setDepth(ty * TILE_SIZE + 14);
-        // For north-facing chairs, layer the chair's own backrest in front of a seated avatar
-        // (depth ty*32+18 > seat center ty*32+16) so the person sits IN the chair, not over it.
+        // For north-facing chairs, layer the chair's own backrest (32px rows 12..32) in front of
+        // a seated avatar (depth ty*32+18 > seat center ty*32+16) so the person sits IN the chair.
         if (upBackrestGids.has(gid)) {
           this.add
             .image(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, "tilesV2", gid - 1)
-            .setCrop(0, 18, TILE_SIZE, TILE_SIZE - 18)
+            .setCrop(0, 12, TILE_SIZE, TILE_SIZE - 12)
             .setDepth(ty * TILE_SIZE + 18);
         }
       }
@@ -1097,19 +1097,19 @@ export class OfficeScene extends Phaser.Scene {
   }
 
   private placeFigure(f: Figure, x: number, y: number, time = 0) {
-    // Feet sit on (x, y); when seated, tuck lower into the cushion and hide standing legs
-    // so the avatar sits cleanly IN the chair/sofa (with backrest layered in front for UP chairs).
+    // Feet sit on (x, y); when seated, tuck deeper into the seat cushion (rows 2..14) and hide
+    // standing legs so the chair backrest (rows 12..20) wraps behind the avatar's lower back.
     const seated = f.posture === "sit" || f.posture === "type";
-    const seatY = seated ? 2 : 0;
+    const seatY = seated ? -2 : 0;
     if (seated) {
-      f.sprite.setCrop(0, 0, TILE_SIZE, 24);
+      f.sprite.setCrop(0, 0, TILE_SIZE, 22);
     } else {
       f.sprite.setCrop();
     }
     const danceBounce =
       !this.reducedMotion && f.emote === "dance" ? Math.abs(Math.sin(time * 0.012)) * -5 : 0;
     const typeJitter =
-      !this.reducedMotion && f.posture === "type" ? Math.sin(time * 0.025) * 0.7 : 0;
+      !this.reducedMotion && f.posture === "type" ? Math.sin(time * 0.025) * 0.6 : 0;
     f.sprite.setPosition(x + typeJitter, y - 10 + seatY + danceBounce).setDepth(y);
     f.label.setPosition(x, y - 30 + seatY);
     f.statusDot.setPosition(x - f.label.width / 2 - 4, f.label.y - f.label.height / 2);
@@ -1146,10 +1146,30 @@ export class OfficeScene extends Phaser.Scene {
     else if (f.posture === "coffee") prop = "☕";
     else if (f.posture === "type") prop = "⌨️";
     if (prop) {
-      f.propText
-        .setText(prop)
-        .setPosition(x + 11, y - 12 + seatY)
-        .setVisible(true);
+      if (prop === "⌨️") {
+        // Place keyboard directly on the desk in front of the avatar, behind their head.
+        const kbPos =
+          f.dir === "up"
+            ? { px: x, py: y - 26 }
+            : f.dir === "down"
+              ? { px: x, py: y + 6 }
+              : f.dir === "left"
+                ? { px: x - 14, py: y - 10 }
+                : { px: x + 14, py: y - 10 };
+        f.propText
+          .setOrigin(0.5, 0.5)
+          .setDepth(Math.max(1, y - 1))
+          .setText(prop)
+          .setPosition(kbPos.px, kbPos.py)
+          .setVisible(true);
+      } else {
+        f.propText
+          .setOrigin(0, 0.5)
+          .setDepth(2010)
+          .setText(prop)
+          .setPosition(x + 11, y - 12 + seatY)
+          .setVisible(true);
+      }
     } else {
       f.propText.setVisible(false);
     }
