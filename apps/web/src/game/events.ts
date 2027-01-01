@@ -153,6 +153,10 @@ export interface GameEvents {
     slotId?: string;
     slotName?: string;
   };
+  /** Hide/show the local pixel avatar sprite when camera-bubble mode is active. */
+  setHideSelfSprite: boolean;
+  /** Local avatar's projected position in canvas pixels, for rendering the camera bubble. */
+  selfScreenPos: { x: number; y: number; zoom: number };
 }
 
 export type GameBus = Bus<GameEvents>;

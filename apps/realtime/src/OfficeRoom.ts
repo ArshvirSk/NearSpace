@@ -1766,7 +1766,11 @@ export function createOfficeRoom(
     }
 
     private canReadChannel(player: PlayerState, channelId: string): boolean {
-      if (channelId === ANNOUNCEMENTS_CHANNEL_ID || channelId === "ch-general" || channelId === "office") {
+      if (
+        channelId === ANNOUNCEMENTS_CHANNEL_ID ||
+        channelId === "ch-general" ||
+        channelId === "office"
+      ) {
         return true;
       }
       if (channelId.startsWith("ch-team-")) {

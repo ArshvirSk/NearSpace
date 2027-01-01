@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Client, type Room } from "@colyseus/sdk";
 import {
   ASSETS,
@@ -19,7 +20,6 @@ import {
   slotAt,
   type ChatHistoryPayload,
   type ChatRecord,
-  type Emote,
   type FloorTheme,
   type IdlePayload,
   type JoinOptions,
@@ -38,16 +38,34 @@ import {
   type TemplateId,
   type WaveReceivedPayload,
 } from "@nearspace/shared";
-import { ChatPeoplePanel, type PersonItem } from "@/components/ChatPeoplePanel";
 import { DeviceCheck } from "@/components/DeviceCheck";
 import { ManageOfficeModal } from "@/components/ManageOfficeModal";
 import { Minimap } from "@/components/Minimap";
+import { OfficeBottomBar } from "@/components/OfficeBottomBar";
+import { OfficeRightRail } from "@/components/OfficeRightRail";
+import {
+  OfficeSidebar,
+  threadStorageKey,
+  type ActiveThread,
+  type SidebarPerson,
+} from "@/components/OfficeSidebar";
 import { ProfileModal } from "@/components/ProfileModal";
 import { ScreenShareView } from "@/components/ScreenShareView";
 import { SmallScreenGuard } from "@/components/SmallScreenGuard";
 import { SelfViewTile, VideoTiles } from "@/components/VideoTiles";
 import { ArrowLeft, Users } from "lucide-react";
-import { Badge, Button, Dialog, Input, Select, ThemeToggle, Toggle } from "@/components/ui";
+import {
+  Badge,
+  Button,
+  Dialog,
+  Input,
+  Select,
+  ThemeToggle,
+  ToastStack,
+  Toggle,
+  type ToastItem,
+  type ToastTone,
+} from "@/components/ui";
 import { createBus, type GameBus, type HudInfo, type MapContextMenuPayload } from "@/game/events";
 import { MapContextMenu, type ContextMenuItem } from "@/components/MapContextMenu";
 import { getPublicEnv, realtimeHttpBaseUrl } from "@/lib/env";
@@ -55,6 +73,7 @@ import { createBrowserSupabase } from "@/lib/supabase/client";
 import { MediaController, type MediaSnapshot } from "@/media/MediaController";
 import { DemoBotAudio, computeDemoBotVolume } from "@/media/demoBotAudio";
 import type { InitialMediaPrefs } from "@/media/deviceCheck";
+import type { LocalVideoTrack } from "livekit-client";
 
 const MAIN_OFFICE_ID = "main";
 const ACTIVITY_HEARTBEAT_MS = 15_000;
@@ -708,6 +727,64 @@ export function OfficeClient({ inviteCode }: OfficeClientProps) {
   );
 }
 
+function CameraBubble({
+  track,
+  x,
+  y,
+  zoom,
+  name,
+  status,
+}: {
+  track: LocalVideoTrack;
+  x: number;
+  y: number;
+  zoom: number;
+  name: string;
+  status: Status;
+}) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    track.attach(el);
+    return () => {
+      track.detach(el);
+    };
+  }, [track]);
+
+  const size = Math.max(44, Math.min(76, Math.round(44 * zoom)));
+  const ring =
+    status === "busy" ? "ring-danger" : status === "away" ? "ring-warning" : "ring-success";
+
+  return (
+    <div
+      data-testid="camera-bubble"
+      style={{
+        left: `${x}px`,
+        top: `${y}px`,
+        width: `${size}px`,
+        height: `${size}px`,
+      }}
+      className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-1/2"
+    >
+      <div
+        className={`h-full w-full overflow-hidden rounded-full bg-surface shadow-[var(--shadow-md)] ring-2 ${ring}`}
+      >
+        <video
+          ref={videoRef}
+          autoPlay
+          playsInline
+          muted
+          className="h-full w-full -scale-x-100 object-cover"
+        />
+      </div>
+      <span className="absolute -bottom-5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-surface/90 px-2 py-0.5 text-[10px] font-semibold text-fg shadow">
+        {name}
+      </span>
+    </div>
+  );
+}
+
 function Office({
   room,
   bus,
@@ -745,6 +822,7 @@ function Office({
   onRemoved: (reason: string) => void;
   onIdle: (reason: string) => void;
 }) {
+  const router = useRouter();
   const host = useRef<HTMLDivElement>(null);
   const mediaRef = useRef<MediaController | null>(null);
   const botAudioRef = useRef<DemoBotAudio | null>(null);
@@ -753,16 +831,29 @@ function Office({
   const kickedRef = useRef(false);
   const [hud, setHud] = useState<HudInfo | null>(null);
   const [media, setMedia] = useState<MediaSnapshot>(EMPTY_MEDIA);
-  const [panelOpen, setPanelOpen] = useState(false);
-  const [panelTab, setPanelTab] = useState<"chat" | "people">("chat");
-  const [minimapOpen, setMinimapOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [activeThread, setActiveThread] = useState<ActiveThread | null>(null);
+  const activeThreadRef = useRef<ActiveThread | null>(null);
+  const [minimapOpen, setMinimapOpen] = useState(false);
+  const [galleryOpen, setGalleryOpen] = useState(false);
+  const [popoutActive, setPopoutActive] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [manageOpen, setManageOpen] = useState(false);
   const [manageSlotId, setManageSlotId] = useState<string | null>(null);
-  const [micPickerOpen, setMicPickerOpen] = useState(false);
-  const [camPickerOpen, setCamPickerOpen] = useState(false);
-  const [reactOpen, setReactOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [cameraBubbleEnabled, setCameraBubbleEnabled] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    return window.localStorage.getItem("nearspace:cameraBubble") === "1";
+  });
+  const [skipJoinPref, setSkipJoinPref] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    return window.localStorage.getItem("nearspace:skipJoin") === "1";
+  });
+  const [selfScreenPos, setSelfScreenPos] = useState<{
+    x: number;
+    y: number;
+    zoom: number;
+  } | null>(null);
   const [activeWhiteboard, setActiveWhiteboard] = useState<{
     objectId: string;
     label: string;
@@ -844,10 +935,13 @@ function Office({
   const initialPosRef = useRef<{ x: number; y: number } | null>(null);
   const [audioInputs, setAudioInputs] = useState<MediaDeviceInfo[]>([]);
   const [videoInputs, setVideoInputs] = useState<MediaDeviceInfo[]>([]);
+  const [audioOutputs, setAudioOutputs] = useState<MediaDeviceInfo[]>([]);
   const [selectedMicId, setSelectedMicId] = useState<string>(prefs.audioDeviceId ?? "");
   const [selectedCamId, setSelectedCamId] = useState<string>(prefs.videoDeviceId ?? "");
-  const [toast, setToast] = useState<string | null>(null);
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [selectedSpeakerId, setSelectedSpeakerId] = useState<string>(prefs.speakerDeviceId ?? "");
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const toastSeqRef = useRef(1);
+  const deviceToastShownRef = useRef(false);
   const [profileError, setProfileError] = useState<string | null>(null);
   const [selfName, setSelfName] = useState(initialSelfName);
   const [selfAvatarId, setSelfAvatarId] = useState(initialSelfAvatarId);
@@ -857,12 +951,15 @@ function Office({
   const [layoutConfig, setLayoutConfig] = useState<LayoutConfig>(initialLayoutConfig);
   const [status, setStatus] = useState<Status>("free");
   const [floorTheme, setFloorTheme] = useState<FloorTheme>(initialFloorTheme);
-  const [officeMessages, setOfficeMessages] = useState<ChatRecord[]>([]);
-  const [areaMessages, setAreaMessages] = useState<ChatRecord[]>([]);
+  const [messagesByKey, setMessagesByKey] = useState<Record<string, ChatRecord[]>>({});
+  const [unreadByKey, setUnreadByKey] = useState<Record<string, number>>({});
   const [chatError, setChatError] = useState<string | null>(null);
-  const [people, setPeople] = useState<PersonItem[]>([]);
+  const [people, setPeople] = useState<SidebarPerson[]>([]);
+  const [selfUserId, setSelfUserId] = useState<string>("");
+  const selfUserIdRef = useRef<string>("");
+  const currentAreaIdRef = useRef<string>("open");
   const [selfIsOwner, setSelfIsOwner] = useState(false);
-  const [removedSomeone, setRemovedSomeone] = useState(false);
+  const [selfIsAdmin, setSelfIsAdmin] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
   const [reconnectLeftS, setReconnectLeftS] = useState(RECONNECT_WINDOW_S);
   const [botState, setBotState] = useState<{ connected: boolean; volume: number; muted: boolean }>({
@@ -871,11 +968,77 @@ function Office({
     muted: false,
   });
 
-  const showToast = useCallback((message: string) => {
-    setToast(message);
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setToast(null), 2600);
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
+
+  const showToast = useCallback((title: string, description?: string, tone: ToastTone = "info") => {
+    const id = `t_${toastSeqRef.current++}`;
+    setToasts((prev) => [...prev.slice(-3), { id, title, description, tone }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3600);
+  }, []);
+
+  // Keep activeThreadRef synced for unread badge checks inside message listeners.
+  useEffect(() => {
+    activeThreadRef.current = sidebarOpen ? activeThread : null;
+  }, [sidebarOpen, activeThread]);
+
+  // Trigger a resize event when sidebar collapses/expands so Phaser fills the new width smoothly.
+  useEffect(() => {
+    const id = requestAnimationFrame(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    return () => cancelAnimationFrame(id);
+  }, [sidebarOpen]);
+
+  // Hide/show local pixel sprite when camera bubble is active and camera is live.
+  const showCameraBubble = Boolean(
+    cameraBubbleEnabled && media.camEnabled && media.localVideoTrack && selfScreenPos,
+  );
+  useEffect(() => {
+    bus.emit("setHideSelfSprite", showCameraBubble);
+  }, [bus, showCameraBubble]);
+
+  // Confirm active camera & mic via toast once LiveKit connects.
+  useEffect(() => {
+    if (media.connection !== "connected" || deviceToastShownRef.current) return;
+    deviceToastShownRef.current = true;
+    void (async () => {
+      if (typeof navigator === "undefined" || !navigator.mediaDevices?.enumerateDevices) return;
+      try {
+        const list = await navigator.mediaDevices.enumerateDevices();
+        const mics = list.filter((d) => d.kind === "audioinput");
+        const cams = list.filter((d) => d.kind === "videoinput");
+        const spks = list.filter((d) => d.kind === "audiooutput");
+        setAudioInputs(mics);
+        setVideoInputs(cams);
+        setAudioOutputs(spks);
+        const micLabel =
+          (selectedMicId && mics.find((d) => d.deviceId === selectedMicId)?.label) ||
+          mics[0]?.label ||
+          "Default microphone";
+        const camLabel =
+          (selectedCamId && cams.find((d) => d.deviceId === selectedCamId)?.label) ||
+          cams[0]?.label ||
+          "Default camera";
+        const parts: string[] = [];
+        parts.push(media.micEnabled ? `Mic: ${micLabel}` : "Mic: muted");
+        parts.push(media.camEnabled ? `Cam: ${camLabel}` : "Cam: off");
+        showToast("Audio & video ready", parts.join(" · "), "success");
+      } catch {
+        // ignore enumerate error
+      }
+    })();
+  }, [
+    media.connection,
+    media.micEnabled,
+    media.camEnabled,
+    selectedMicId,
+    selectedCamId,
+    showToast,
+  ]);
 
   // Keep live map click-to-select synced with Manage Office side panel.
   useEffect(() => {
@@ -886,7 +1049,6 @@ function Office({
     const offSlot = bus.on("slotClicked", ({ slotId }) => {
       setManageSlotId(slotId);
       setManageOpen(true);
-      setPanelOpen(false);
     });
     const offPerson = bus.on("personClicked", (person) => {
       setSelectedPerson(person);
@@ -962,6 +1124,7 @@ function Office({
     let cancelled = false;
     const offHud = bus.on("hud", (next) => {
       setHud(next);
+      currentAreaIdRef.current = next.areaId;
       const selfP = room.state.players.get(room.sessionId);
       setHandRaised(selfP?.emote === "raise_hand");
       if (isDemo) {
@@ -1010,6 +1173,9 @@ function Office({
     const offOpenArcade = bus.on("openArcade", (info) => {
       setActiveArcade(info);
     });
+    const offSelfScreen = bus.on("selfScreenPos", (pos) => {
+      setSelfScreenPos(pos);
+    });
 
     const handleDrop = () => {
       if (kickedRef.current) return;
@@ -1031,15 +1197,21 @@ function Office({
     room.onLeave(handleLeave);
 
     const offHistory = room.onMessage(MSG.chatHistory, (payload: ChatHistoryPayload) => {
-      if (payload.scope === "office") setOfficeMessages(payload.messages);
-      else setAreaMessages(payload.messages);
+      setMessagesByKey((prev) => ({ ...prev, [payload.areaId]: payload.messages }));
     });
     const offChatNew = room.onMessage(MSG.chatNew, (msg: ChatRecord) => {
       setChatError(null);
-      if (msg.areaId === "office") {
-        setOfficeMessages((prev) => [...prev.slice(-199), msg]);
-      } else {
-        setAreaMessages((prev) => [...prev.slice(-199), msg]);
+      setMessagesByKey((prev) => {
+        const list = prev[msg.areaId] ?? [];
+        if (list.some((m) => m.id === msg.id)) return prev;
+        return { ...prev, [msg.areaId]: [...list.slice(-199), msg] };
+      });
+      const openThread = activeThreadRef.current;
+      const openKey = openThread
+        ? threadStorageKey(openThread, currentAreaIdRef.current, selfUserIdRef.current)
+        : null;
+      if (msg.areaId !== openKey && msg.userId !== selfUserIdRef.current) {
+        setUnreadByKey((prev) => ({ ...prev, [msg.areaId]: (prev[msg.areaId] ?? 0) + 1 }));
       }
     });
     const offError = room.onMessage(MSG.error, (err: ServerErrorPayload) => {
@@ -1104,10 +1276,11 @@ function Office({
     });
 
     const syncPeople = () => {
-      const list: PersonItem[] = [];
+      const list: SidebarPerson[] = [];
       for (const [id, p] of room.state.players.entries()) {
         list.push({
           sessionId: id,
+          userId: p.userId || id,
           name: p.name,
           avatarId: p.avatarId,
           status: p.status,
@@ -1116,10 +1289,17 @@ function Office({
           x: p.x,
           y: p.y,
           isOwner: p.isOwner,
+          isAdmin: p.isAdmin,
           isSpeaker: p.isSpeaker,
           isSelf: id === room.sessionId,
         });
-        if (id === room.sessionId) setSelfIsOwner(p.isOwner);
+        if (id === room.sessionId) {
+          setSelfIsOwner(p.isOwner);
+          setSelfIsAdmin(Boolean(p.isAdmin));
+          const uid = p.userId || id;
+          selfUserIdRef.current = uid;
+          setSelfUserId(uid);
+        }
       }
       setPeople(list);
     };
@@ -1154,6 +1334,7 @@ function Office({
       offOpenWhiteboard();
       offOpenTv();
       offOpenArcade();
+      offSelfScreen();
       offHistory();
       offChatNew();
       offError();
@@ -1199,18 +1380,13 @@ function Office({
     };
   }, [officeName]);
 
-  useEffect(() => {
-    return () => {
-      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    };
-  }, []);
-
   const refreshDevices = useCallback(async () => {
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.enumerateDevices) return;
     try {
       const list = await navigator.mediaDevices.enumerateDevices();
       setAudioInputs(list.filter((d) => d.kind === "audioinput"));
       setVideoInputs(list.filter((d) => d.kind === "videoinput"));
+      setAudioOutputs(list.filter((d) => d.kind === "audiooutput"));
     } catch {
       // Ignore device enumeration failure.
     }
@@ -1244,15 +1420,12 @@ function Office({
           showToast(next ? "Camera on" : "Camera off");
         }
       } else if (key === "c") {
-        setPanelOpen((o) => !o);
+        setSidebarOpen((o) => !o);
       } else if (key === "g") {
         setMinimapOpen((o) => !o);
       } else if (e.key === "?") {
         setShortcutsOpen((o) => !o);
       } else if (e.key === "Escape") {
-        setMicPickerOpen(false);
-        setCamPickerOpen(false);
-        setReactOpen(false);
         setSettingsOpen(false);
         setSelectedPerson(null);
         setShortcutsOpen(false);
@@ -1260,6 +1433,7 @@ function Office({
         setManageOpen(false);
         setConfirmLeave(false);
         setRestrictedPrompt(null);
+        setGalleryOpen(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -1546,8 +1720,16 @@ function Office({
         room.send(MSG.emote, { emote: "wave", targetSessionId: target.sessionId });
         showToast(`Waved at ${target.name}`);
       } else if (actionId === "message") {
-        setPanelTab("chat");
-        setPanelOpen(true);
+        const targetPerson = people.find((p) => p.sessionId === target.sessionId);
+        if (targetPerson) {
+          selectThread({
+            kind: "dm",
+            targetUserId: targetPerson.userId,
+            targetName: targetPerson.name,
+          });
+        } else {
+          setSidebarOpen(true);
+        }
       }
       return;
     }
@@ -1594,13 +1776,88 @@ function Office({
     setBotState((prev) => ({ ...prev, muted: nextMuted }));
   }
 
-  function sendChat(scope: "office" | "area", body: string) {
-    room.send(MSG.chat, { scope, body });
+  function selectThread(next: ActiveThread | null) {
+    setActiveThread(next);
+    setChatError(null);
+    if (!next) return;
+    setSidebarOpen(true);
+    const key = threadStorageKey(next, hud?.areaId ?? "open", selfUserId);
+    setUnreadByKey((prev) => {
+      if (!prev[key]) return prev;
+      const copy = { ...prev };
+      delete copy[key];
+      return copy;
+    });
+    if (next.kind === "nearby") {
+      room.send(MSG.chatLoad, { scope: "area" });
+    } else if (next.kind === "channel") {
+      room.send(MSG.chatLoad, { scope: "channel", channelId: next.channelId });
+    } else {
+      room.send(MSG.chatLoad, { scope: "dm", targetUserId: next.targetUserId });
+    }
+  }
+
+  function sendThreadMessage(thread: ActiveThread, body: string) {
+    if (thread.kind === "nearby") {
+      room.send(MSG.chat, { scope: "area", body });
+    } else if (thread.kind === "channel") {
+      room.send(MSG.chat, { scope: "channel", channelId: thread.channelId, body });
+    } else {
+      room.send(MSG.chat, { scope: "dm", targetUserId: thread.targetUserId, body });
+    }
+  }
+
+  function copyInviteLink() {
+    const url =
+      typeof window !== "undefined" && inviteCode
+        ? `${window.location.origin}/o/${inviteCode}`
+        : typeof window !== "undefined"
+          ? window.location.href
+          : "";
+    if (!url) return;
+    void navigator.clipboard?.writeText(url).then(
+      () => showToast("Invite link copied", url, "success"),
+      () => showToast("Copy invite link", url, "info"),
+    );
+  }
+
+  function togglePopout() {
+    if (typeof document === "undefined") return;
+    const videoEl = document.querySelector<HTMLVideoElement>(
+      '[data-testid="self-view-tile"] video, [data-testid="video-tiles"] video',
+    );
+    if (document.pictureInPictureElement) {
+      void document.exitPictureInPicture().finally(() => setPopoutActive(false));
+      return;
+    }
+    if (videoEl && "requestPictureInPicture" in videoEl) {
+      void videoEl
+        .requestPictureInPicture()
+        .then(() => {
+          setPopoutActive(true);
+          showToast("Popped out video", "Use the PiP window while browsing other tabs.");
+        })
+        .catch(() => {
+          setPopoutActive((p) => !p);
+          showToast(
+            "Pop-out unavailable",
+            "Turn on your camera or connect with someone first.",
+            "warning",
+          );
+        });
+    } else {
+      setPopoutActive((p) => !p);
+      showToast("Turn on camera to pop out video", undefined, "info");
+    }
   }
 
   function removePerson(sessionId: string) {
     room.send(MSG.ownerRemove, { sessionId });
-    setRemovedSomeone(true);
+    showToast(
+      "Person removed",
+      "Reset the invite link in Dashboard to block anonymous guests from returning.",
+      "warning",
+    );
   }
 
   const areaLabelMap = (() => {
@@ -1660,67 +1917,104 @@ function Office({
       : null;
   })();
 
+  const canManage = selfIsOwner || selfIsAdmin;
+
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-zinc-950 text-white">
-      {/* Full-bleed map canvas */}
-      <div className="fixed inset-0">
+    <div className="flex h-screen w-screen overflow-hidden bg-bg text-fg">
+      {/* Collapsible Discord-like left sidebar (docked beside the map, never floating over it) */}
+      <OfficeSidebar
+        open={sidebarOpen}
+        onToggleOpen={() => setSidebarOpen((o) => !o)}
+        officeName={officeName}
+        isDemo={isDemo}
+        zoneName={hud ? hud.zone : "Loading…"}
+        areaId={hud?.areaId ?? "open"}
+        selfUserId={selfUserId}
+        selfName={selfName}
+        selfAvatarId={selfAvatarId}
+        selfStatus={status}
+        selfIsOwner={selfIsOwner}
+        selfIsAdmin={selfIsAdmin}
+        people={people}
+        teams={teams}
+        areaLabelMap={areaLabelMap}
+        activeThread={activeThread}
+        onSelectThread={selectThread}
+        messagesByKey={messagesByKey}
+        unreadByKey={unreadByKey}
+        chatError={chatError}
+        onSendMessage={sendThreadMessage}
+        onChangeStatus={changeStatus}
+        onCopyInvite={copyInviteLink}
+        onOpenProfile={() => setProfileOpen(true)}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
+        onOpenManage={canManage ? () => setManageOpen((o) => !o) : undefined}
+        onOpenDashboard={() => router.push("/dashboard")}
+        onRequestLeave={() => setConfirmLeave(true)}
+        onWalkToPerson={(p) => {
+          bus.emit("walkTo", { x: p.x, y: p.y });
+          showToast(`Walking to ${p.name}`);
+        }}
+        onRemovePerson={removePerson}
+        onAssignTeam={(sessionId, nextTeamId) =>
+          room.send(MSG.ownerAssignTeam, { sessionId, teamId: nextTeamId })
+        }
+        onSetSpeaker={(sessionId, isSpeaker) =>
+          room.send(MSG.ownerSpeakerSet, { sessionId, isSpeaker })
+        }
+      />
+
+      {/* Main map stage — clear of floating panels except toasts and video tiles */}
+      <div className="relative h-full min-w-0 flex-1 overflow-hidden bg-surface-subtle">
         <div ref={host} className="absolute inset-0" data-testid="game" />
 
-        {/* Top-left floating office & area pill (no permanent banner strip) */}
-        <div className="pointer-events-none fixed left-4 top-4 z-20 flex max-w-[min(56vw,460px)] flex-wrap items-center gap-2">
+        {/* Optional circular camera bubble over the local avatar on the floor */}
+        {showCameraBubble && media.localVideoTrack && selfScreenPos && (
+          <CameraBubble
+            track={media.localVideoTrack}
+            x={selfScreenPos.x}
+            y={selfScreenPos.y}
+            zoom={selfScreenPos.zoom}
+            name={selfName}
+            status={status}
+          />
+        )}
+
+        {/* Lightweight top-right media/audience readout & test telemetry anchor */}
+        <div
+          data-testid="hud"
+          data-x={hud?.x ?? ""}
+          data-y={hud?.y ?? ""}
+          data-area={hud?.areaId ?? ""}
+          data-seat={hud?.seatId ?? ""}
+          data-people={hud?.people ?? ""}
+          data-others={JSON.stringify(hud?.others ?? [])}
+          className="pointer-events-none absolute right-3 top-3 z-20 flex items-center gap-2"
+        >
           <div
-            data-testid="hud"
-            data-x={hud?.x ?? ""}
-            data-y={hud?.y ?? ""}
-            data-area={hud?.areaId ?? ""}
-            data-seat={hud?.seatId ?? ""}
-            data-people={hud?.people ?? ""}
-            data-others={JSON.stringify(hud?.others ?? [])}
-            className="pointer-events-auto flex min-w-0 items-center gap-2 rounded-2xl border border-white/15 bg-zinc-900/90 px-3.5 py-2 text-xs shadow-xl backdrop-blur-md"
+            data-testid="audience"
+            className="pointer-events-auto flex items-center gap-2 rounded-full border border-border-strong bg-surface/90 px-3 py-1.5 text-[11px] font-medium text-fg shadow-[var(--shadow-sm)] backdrop-blur-md"
           >
-            <span className="truncate font-semibold text-white">{officeName}</span>
-            <span className="text-white/30" aria-hidden>
-              ·
-            </span>
-            <span className="truncate rounded-md bg-white/10 px-2 py-0.5 text-[11px] font-medium text-white/95">
-              {hud ? hud.zone : "Loading…"}
-            </span>
-            <span className="hidden rounded-md bg-white/10 px-2 py-0.5 text-[11px] text-white/80 sm:inline">
-              {hud ? `${hud.people} here` : "…"}
-            </span>
             <span
               data-testid="media-status"
               title={`Media: ${media.connection}`}
               className={`h-2 w-2 shrink-0 rounded-full ${
                 media.connection === "connected"
-                  ? "bg-emerald-400"
+                  ? "bg-success"
                   : media.connection === "quiet"
-                    ? "bg-teal-300"
+                    ? "bg-accent"
                     : media.connection === "connecting"
-                      ? "bg-amber-300"
-                      : "bg-red-400"
+                      ? "bg-warning"
+                      : "bg-danger"
               }`}
             />
-          </div>
-
-          <div
-            data-testid="audience"
-            className={`pointer-events-auto hidden max-w-xs truncate rounded-full border border-white/10 px-3 py-1.5 text-[11px] font-medium shadow-lg backdrop-blur-md md:inline-block ${
-              media.connection === "quiet"
-                ? "bg-teal-900/85 text-teal-50"
-                : status === "busy"
-                  ? "bg-red-900/85 text-white"
-                  : media.hearYou.length > 0 && media.micEnabled
-                    ? "bg-emerald-800/90 text-white"
-                    : "bg-zinc-900/85 text-white/85"
-            }`}
-          >
-            {hearText}
+            <span className="max-w-52 truncate">{hearText}</span>
           </div>
         </div>
 
         {/* Floating remote video tiles — ONLY rendered when someone else or Demo Bot is connected */}
-        <div className="pointer-events-none fixed left-1/2 top-4 z-20 -translate-x-1/2">
+        <div className="pointer-events-none absolute left-1/2 top-3 z-20 -translate-x-1/2">
           <VideoTiles
             remoteTiles={media.remoteTiles}
             demoBotTile={
@@ -1737,25 +2031,30 @@ function Office({
           />
         </div>
 
-        {/* Movable self-view tile (bottom-right, shifts left past Chat or Manage panel) */}
-        <SelfViewTile
-          selfName={selfName}
-          selfAvatarId={selfAvatarId}
-          micEnabled={media.micEnabled}
-          camEnabled={media.camEnabled}
-          localVideoTrack={media.localVideoTrack}
-          rightOffsetPx={manageOpen ? 420 : panelOpen ? 344 : 16}
-        />
+        {/* Movable self-view tile (hidden if camera bubble replaces it on the floor) */}
+        {!showCameraBubble && (
+          <SelfViewTile
+            selfName={selfName}
+            selfAvatarId={selfAvatarId}
+            micEnabled={media.micEnabled}
+            camEnabled={media.camEnabled}
+            localVideoTrack={media.localVideoTrack}
+            rightOffsetPx={manageOpen ? 420 : minimapOpen ? 280 : 68}
+          />
+        )}
 
-        {/* Floating status banners & toasts */}
-        <div className="pointer-events-none fixed inset-x-0 top-20 z-20 flex flex-col items-center gap-2 px-3">
+        {/* v6 ToastStack for device confirmations & ephemeral feedback */}
+        <ToastStack toasts={toasts} onDismiss={dismissToast} />
+
+        {/* Ephemeral top-centre status chips (reconnecting, demo tutorial, raised hand, knocks) */}
+        <div className="pointer-events-none absolute inset-x-0 top-16 z-20 flex flex-col items-center gap-2 px-3">
           {reconnecting && (
             <div
               role="status"
               data-testid="reconnecting-banner"
-              className="pointer-events-auto flex items-center gap-2 rounded-lg border border-amber-400/60 bg-zinc-900/95 px-4 py-2 text-xs text-amber-100 shadow-lg"
+              className="pointer-events-auto flex items-center gap-2 rounded-[var(--radius-md)] border border-warning/40 bg-surface/95 px-4 py-2 text-xs text-fg shadow-[var(--shadow-md)] backdrop-blur-md"
             >
-              <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-amber-300/30 border-t-amber-300" />
+              <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-warning/30 border-t-warning" />
               <span>
                 Connection lost — reconnecting… ({reconnectLeftS}s left to restore your spot)
               </span>
@@ -1765,11 +2064,9 @@ function Office({
           {showDemoTutorial && (
             <div
               data-testid="demo-tip"
-              className="pointer-events-auto flex items-center gap-3 rounded-xl border border-emerald-400/40 bg-zinc-900/95 px-3.5 py-2 text-xs text-emerald-100 shadow-lg"
+              className="pointer-events-auto flex items-center gap-3 rounded-[var(--radius-md)] border border-accent/35 bg-surface/95 px-3.5 py-2 text-xs text-fg shadow-[var(--shadow-md)] backdrop-blur-md"
             >
-              <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
-                Step {demoStep}/3
-              </span>
+              <Badge tone="accent">Step {demoStep}/3</Badge>
               <span>
                 {demoStep === 1 && (
                   <>
@@ -1784,7 +2081,7 @@ function Office({
                 )}
                 {demoStep === 3 && (
                   <>
-                    Click <strong>Room A</strong> on the minimap or walk through a glass meeting
+                    Open the <strong>Map</strong> on the right rail or walk through a glass meeting
                     room door.
                   </>
                 )}
@@ -1793,7 +2090,7 @@ function Office({
                 type="button"
                 aria-label="Dismiss demo tutorial"
                 onClick={() => setDemoTutorialDismissed(true)}
-                className="rounded px-1.5 py-0.5 text-white/60 hover:bg-white/10 hover:text-white"
+                className="rounded px-1.5 py-0.5 text-muted hover:bg-surface-hover hover:text-fg"
               >
                 ×
               </button>
@@ -1804,20 +2101,21 @@ function Office({
             <div
               role="status"
               data-testid="lower-hand-chip"
-              className="pointer-events-auto flex items-center gap-2 rounded-full border border-amber-400/50 bg-zinc-900/95 px-3.5 py-1.5 text-xs text-amber-100 shadow-xl"
+              className="pointer-events-auto flex items-center gap-2 rounded-full border border-warning/40 bg-surface/95 px-3.5 py-1.5 text-xs text-fg shadow-[var(--shadow-md)] backdrop-blur-md"
             >
               <span>✋ Hand raised</span>
-              <button
-                type="button"
+              <Button
+                size="sm"
+                variant="secondary"
                 onClick={() => {
                   room.send(MSG.emote, { emote: "raise_hand" });
                   setHandRaised(false);
                   showToast("Hand lowered");
                 }}
-                className="rounded-full bg-amber-500/25 px-2.5 py-0.5 text-[11px] font-medium text-amber-100 hover:bg-amber-500/40"
+                className="h-6 rounded-full px-2.5 text-[11px]"
               >
                 Lower hand
-              </button>
+              </Button>
             </div>
           )}
 
@@ -1825,21 +2123,22 @@ function Office({
             <div
               role="status"
               data-testid="following-chip"
-              className="pointer-events-auto flex items-center gap-2 rounded-full border border-accent/40 bg-zinc-900/95 px-3.5 py-1.5 text-xs text-white shadow-xl"
+              className="pointer-events-auto flex items-center gap-2 rounded-full border border-accent/40 bg-surface/95 px-3.5 py-1.5 text-xs text-fg shadow-[var(--shadow-md)] backdrop-blur-md"
             >
               <span>
                 Following <strong>{following.name}</strong>
               </span>
-              <button
-                type="button"
+              <Button
+                size="sm"
+                variant="secondary"
                 onClick={() => {
                   setFollowing(null);
                   bus.emit("followPerson", null);
                 }}
-                className="rounded-full bg-white/15 px-2 py-0.5 text-[11px] hover:bg-white/25"
+                className="h-6 rounded-full px-2.5 text-[11px]"
               >
                 Stop
-              </button>
+              </Button>
             </div>
           )}
 
@@ -1848,39 +2147,38 @@ function Office({
               role="dialog"
               aria-label={`Actions for ${selectedPerson.name}`}
               data-testid="person-menu"
-              className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-2xl border border-white/15 bg-zinc-900/95 px-3.5 py-2 text-xs text-white shadow-2xl backdrop-blur-md"
+              className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-[var(--radius-lg)] border border-border-strong bg-surface/95 px-3.5 py-2 text-xs text-fg shadow-[var(--shadow-lg)] backdrop-blur-md"
             >
               <span className="font-semibold">{selectedPerson.name}</span>
-              <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] capitalize text-white/75">
-                {selectedPerson.status}
-              </span>
+              <Badge tone="neutral">{selectedPerson.status}</Badge>
               <div className="flex items-center gap-1.5">
                 {selectedPersonBlockedSlot ? (
-                  <button
-                    type="button"
+                  <Button
+                    size="sm"
+                    variant="primary"
                     onClick={() => {
                       room.send(MSG.knockRequest, { slotId: selectedPersonBlockedSlot.id });
                       setSelectedPerson(null);
                     }}
-                    className="rounded-lg bg-accent px-2.5 py-1 font-medium text-white hover:opacity-90"
                   >
                     Knock
-                  </button>
+                  </Button>
                 ) : (
                   <>
-                    <button
-                      type="button"
+                    <Button
+                      size="sm"
+                      variant="secondary"
                       onClick={() => {
                         bus.emit("walkTo", { x: selectedPerson.x, y: selectedPerson.y });
                         showToast(`Walking to ${selectedPerson.name}`);
                         setSelectedPerson(null);
                       }}
-                      className="rounded-lg bg-white/15 px-2.5 py-1 font-medium hover:bg-white/25"
                     >
                       Walk to
-                    </button>
-                    <button
-                      type="button"
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
                       onClick={() => {
                         if (following?.sessionId === selectedPerson.sessionId) {
                           setFollowing(null);
@@ -1895,16 +2193,16 @@ function Office({
                         }
                         setSelectedPerson(null);
                       }}
-                      className="rounded-lg bg-white/15 px-2.5 py-1 font-medium hover:bg-white/25"
                     >
                       {following?.sessionId === selectedPerson.sessionId
                         ? "Stop following"
                         : "Follow"}
-                    </button>
+                    </Button>
                   </>
                 )}
-                <button
-                  type="button"
+                <Button
+                  size="sm"
+                  variant="secondary"
                   onClick={() => {
                     room.send(MSG.emote, {
                       emote: "wave",
@@ -1913,27 +2211,33 @@ function Office({
                     showToast(`Waved at ${selectedPerson.name} 👋`);
                     setSelectedPerson(null);
                   }}
-                  className="rounded-lg bg-white/15 px-2.5 py-1 font-medium hover:bg-white/25"
                 >
-                  Wave 👋
-                </button>
-                <button
-                  type="button"
+                  Wave
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
                   onClick={() => {
-                    setManageOpen(false);
-                    setPanelTab("chat");
-                    setPanelOpen(true);
+                    const target = people.find((p) => p.sessionId === selectedPerson.sessionId);
+                    if (target) {
+                      selectThread({
+                        kind: "dm",
+                        targetUserId: target.userId,
+                        targetName: target.name,
+                      });
+                    } else {
+                      setSidebarOpen(true);
+                    }
                     setSelectedPerson(null);
                   }}
-                  className="rounded-lg bg-white/15 px-2.5 py-1 font-medium hover:bg-white/25"
                 >
                   Message
-                </button>
+                </Button>
                 <button
                   type="button"
                   aria-label="Close person menu"
                   onClick={() => setSelectedPerson(null)}
-                  className="rounded px-1.5 py-0.5 text-white/60 hover:bg-white/10"
+                  className="rounded px-1.5 py-0.5 text-muted hover:bg-surface-hover hover:text-fg"
                 >
                   ×
                 </button>
@@ -1945,32 +2249,32 @@ function Office({
             <div
               role="alert"
               data-testid="knock-incoming"
-              className="pointer-events-auto flex items-center gap-3 rounded-xl border border-blue-400/50 bg-zinc-900/95 px-4 py-2.5 text-xs text-white shadow-2xl"
+              className="pointer-events-auto flex items-center gap-3 rounded-[var(--radius-md)] border border-accent/40 bg-surface/95 px-4 py-2.5 text-xs text-fg shadow-[var(--shadow-lg)] backdrop-blur-md"
             >
               <span>
                 <strong>{incomingKnock.fromName}</strong> is knocking on{" "}
                 <strong>{incomingKnock.slotName}</strong>
               </span>
-              <button
-                type="button"
+              <Button
+                size="sm"
+                variant="primary"
                 onClick={() => {
                   room.send(MSG.knockRespond, { knockId: incomingKnock.knockId, admit: true });
                   setIncomingKnock(null);
                 }}
-                className="rounded-lg bg-emerald-600 px-2.5 py-1 font-medium text-white hover:bg-emerald-500"
               >
                 Admit
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
                 onClick={() => {
                   room.send(MSG.knockRespond, { knockId: incomingKnock.knockId, admit: false });
                   setIncomingKnock(null);
                 }}
-                className="rounded-lg border border-white/25 px-2.5 py-1 text-white/80 hover:bg-white/10"
               >
                 Decline
-              </button>
+              </Button>
             </div>
           )}
 
@@ -1978,26 +2282,26 @@ function Office({
             <div
               role="status"
               data-testid="knock-prompt"
-              className="pointer-events-auto flex items-center gap-3 rounded-xl border border-white/20 bg-zinc-900/95 px-4 py-2 text-xs text-white shadow-2xl"
+              className="pointer-events-auto flex items-center gap-3 rounded-[var(--radius-md)] border border-border-strong bg-surface/95 px-4 py-2 text-xs text-fg shadow-[var(--shadow-lg)] backdrop-blur-md"
             >
               <span>
                 <strong>{restrictedPrompt.slotName}</strong> is closed.
               </span>
-              <button
-                type="button"
+              <Button
+                size="sm"
+                variant="primary"
                 onClick={() => {
                   room.send(MSG.knockRequest, { slotId: restrictedPrompt.slotId });
                   setRestrictedPrompt(null);
                 }}
-                className="rounded-lg bg-accent px-3 py-1 font-medium text-white hover:opacity-90"
               >
                 Knock
-              </button>
+              </Button>
               <button
                 type="button"
                 aria-label="Close knock prompt"
                 onClick={() => setRestrictedPrompt(null)}
-                className="rounded px-1.5 py-0.5 text-white/60 hover:bg-white/10"
+                className="rounded px-1.5 py-0.5 text-muted hover:bg-surface-hover"
               >
                 ×
               </button>
@@ -2008,30 +2312,26 @@ function Office({
             <div
               role="alert"
               data-testid="media-error"
-              className="pointer-events-auto flex items-center gap-3 rounded-lg border border-amber-400/50 bg-zinc-900/90 px-3 py-2 text-xs text-amber-100 shadow"
+              className="pointer-events-auto flex items-center gap-3 rounded-[var(--radius-md)] border border-warning/40 bg-surface/95 px-3 py-2 text-xs text-fg shadow-[var(--shadow-md)]"
             >
               <span>{media.errorMessage}</span>
-              <button
-                type="button"
-                onClick={() => mediaRef.current?.retry()}
-                className="rounded border border-white/30 px-2 py-0.5 hover:bg-white/10"
-              >
+              <Button size="sm" variant="secondary" onClick={() => mediaRef.current?.retry()}>
                 Retry
-              </button>
+              </Button>
             </div>
           )}
 
           {media.deviceNotice && (
             <div
               role="alert"
-              className="pointer-events-auto flex max-w-lg items-center gap-2 rounded-lg border border-amber-400/50 bg-zinc-900/90 px-3 py-2 text-xs text-amber-100 shadow"
+              className="pointer-events-auto flex max-w-lg items-center gap-2 rounded-[var(--radius-md)] border border-warning/40 bg-surface/95 px-3 py-2 text-xs text-fg shadow-[var(--shadow-md)]"
             >
               <span>{media.deviceNotice}</span>
               <button
                 type="button"
                 aria-label="Dismiss device notice"
                 onClick={() => mediaRef.current?.dismissDeviceNotice()}
-                className="rounded border border-white/25 px-1.5 py-0.5 text-[10px] hover:bg-white/10"
+                className="rounded px-1.5 py-0.5 text-muted hover:bg-surface-hover"
               >
                 ×
               </button>
@@ -2042,14 +2342,14 @@ function Office({
             <div
               role="alert"
               data-testid="share-error"
-              className="pointer-events-auto flex max-w-lg items-center gap-2 rounded-lg border border-amber-400/50 bg-zinc-900/90 px-3 py-2 text-xs text-amber-100 shadow"
+              className="pointer-events-auto flex max-w-lg items-center gap-2 rounded-[var(--radius-md)] border border-warning/40 bg-surface/95 px-3 py-2 text-xs text-fg shadow-[var(--shadow-md)]"
             >
               <span>{media.shareError}</span>
               <button
                 type="button"
                 aria-label="Dismiss screen share notice"
                 onClick={() => mediaRef.current?.dismissShareError()}
-                className="rounded border border-white/25 px-1.5 py-0.5 text-[10px] hover:bg-white/10"
+                className="rounded px-1.5 py-0.5 text-muted hover:bg-surface-hover"
               >
                 ×
               </button>
@@ -2057,93 +2357,115 @@ function Office({
           )}
 
           {media.audioPlaybackBlocked && media.connection === "connected" && (
-            <button
-              type="button"
+            <Button
+              size="sm"
+              variant="primary"
+              className="pointer-events-auto"
               onClick={() => void mediaRef.current?.startAudio()}
-              className="pointer-events-auto rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-white shadow"
             >
               Enable audio playback
-            </button>
-          )}
-
-          {toast && (
-            <div
-              role="status"
-              data-testid="toast"
-              className="rounded-full border border-white/15 bg-zinc-900/95 px-3.5 py-1.5 text-xs text-white shadow-xl"
-            >
-              {toast}
-            </div>
+            </Button>
           )}
         </div>
 
-        {/* Minimap + compact floating Zoom controls (bottom-left) */}
-        <div className="pointer-events-none fixed bottom-20 left-4 z-20 flex flex-col items-start gap-2">
-          <Minimap
-            open={minimapOpen}
-            onToggle={() => setMinimapOpen((o) => !o)}
-            templateId={templateId}
-            teams={teams}
-            layoutConfig={layoutConfig}
-            selfPos={hud ? { x: hud.x, y: hud.y } : null}
-            people={people}
-            onJumpToSlot={(slot) => {
-              bus.emit("walkTo", { x: slot.spawnX, y: slot.spawnY });
-              showToast(`Walking to ${slot.name}`);
-            }}
-          />
-          <div
-            aria-label="Map zoom and navigation controls"
-            data-testid="map-zoom-controls"
-            className="pointer-events-auto flex items-center gap-0.5 rounded-xl border border-white/15 bg-zinc-900/90 p-1 text-[11px] text-white shadow-xl backdrop-blur-md"
-          >
-            <button
-              type="button"
-              aria-label="Zoom out"
-              onClick={() => bus.emit("setZoom", -0.2)}
-              className="rounded-lg px-2 py-0.5 hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-            >
-              −
-            </button>
-            <button
-              type="button"
-              aria-label="Fit map"
-              onClick={() => bus.emit("setZoom", "fit")}
-              className="rounded-lg px-2 py-0.5 text-white/85 hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-            >
-              {hud?.zoom ? `${hud.zoom.toFixed(1)}×` : "Fit"}
-            </button>
-            <button
-              type="button"
-              aria-label="Zoom in"
-              onClick={() => bus.emit("setZoom", 0.2)}
-              className="rounded-lg px-2 py-0.5 hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-            >
-              +
-            </button>
-            <span className="mx-0.5 h-3.5 w-px bg-white/15" aria-hidden />
-            <button
-              type="button"
-              aria-label="Go to home spot"
-              data-testid="btn-home-spot"
-              onClick={goToHomeSpot}
-              title={homeSpot ? "Walk to your home spot" : "Walk to home / reception"}
-              className="rounded-lg px-2 py-0.5 text-white/90 hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-            >
-              Home
-            </button>
-            <button
-              type="button"
-              aria-label="Find me"
-              data-testid="btn-find-me"
-              onClick={() => bus.emit("findMe", undefined)}
-              title="Center camera on your avatar"
-              className="rounded-lg px-2 py-0.5 text-white/90 hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-            >
-              Find me
-            </button>
+        {/* Minimap popover anchored cleanly beside the right rail when toggled on */}
+        {minimapOpen && (
+          <div className="pointer-events-auto absolute bottom-20 right-16 z-20">
+            <Minimap
+              open={minimapOpen}
+              onToggle={() => setMinimapOpen((o) => !o)}
+              templateId={templateId}
+              teams={teams}
+              layoutConfig={layoutConfig}
+              selfPos={hud ? { x: hud.x, y: hud.y } : null}
+              people={people}
+              onJumpToSlot={(slot) => {
+                bus.emit("walkTo", { x: slot.spawnX, y: slot.spawnY });
+                showToast(`Walking to ${slot.name}`);
+              }}
+            />
           </div>
-        </div>
+        )}
+
+        {/* Slim Right Rail: Edit floor (owner/admin), Map, Home, Find me, Zoom */}
+        <OfficeRightRail
+          canEditFloor={canManage}
+          manageOpen={manageOpen}
+          onToggleManage={() => setManageOpen((o) => !o)}
+          minimapOpen={minimapOpen}
+          onToggleMinimap={() => setMinimapOpen((o) => !o)}
+          onGoHome={goToHomeSpot}
+          onFindMe={() => bus.emit("findMe", undefined)}
+          zoom={hud?.zoom}
+          onZoomIn={() => bus.emit("setZoom", 0.2)}
+          onZoomOut={() => bus.emit("setZoom", -0.2)}
+          onZoomFit={() => bus.emit("setZoom", "fit")}
+        />
+
+        {/* Bottom centre bar (icon over label) + Leave standing apart */}
+        <OfficeBottomBar
+          status={status}
+          onChangeStatus={changeStatus}
+          micEnabled={media.micEnabled}
+          camEnabled={media.camEnabled}
+          canPublish={media.canPublish}
+          mediaConnected={media.connection === "connected"}
+          mediaDisabledReason={mediaDisabledReason ?? undefined}
+          isSharing={media.isSharing}
+          activeShareName={media.activeShare?.name ?? null}
+          activeShareIsSelf={Boolean(media.activeShare?.isSelf)}
+          shareDisabledReason={shareDisabledReason ?? undefined}
+          audioInputs={audioInputs}
+          videoInputs={videoInputs}
+          audioOutputs={audioOutputs}
+          selectedMicId={selectedMicId}
+          selectedCamId={selectedCamId}
+          selectedSpeakerId={selectedSpeakerId}
+          onRefreshDevices={() => void refreshDevices()}
+          onToggleMic={() => {
+            const next = !media.micEnabled;
+            void mediaRef.current?.setMicEnabled(next);
+            showToast(next ? "Microphone on" : "Microphone muted");
+          }}
+          onToggleCam={() => {
+            const next = !media.camEnabled;
+            void mediaRef.current?.setCamEnabled(next);
+            showToast(next ? "Camera on" : "Camera off");
+          }}
+          onSelectMic={(id, label) => {
+            setSelectedMicId(id);
+            void mediaRef.current?.setAudioDevice(id);
+            showToast("Microphone switched", label, "success");
+          }}
+          onSelectCam={(id, label) => {
+            setSelectedCamId(id);
+            void mediaRef.current?.setVideoDevice(id);
+            showToast("Camera switched", label, "success");
+          }}
+          onSelectSpeaker={(id, label) => {
+            setSelectedSpeakerId(id);
+            void mediaRef.current?.setSpeakerDevice(id);
+            showToast("Speakers switched", label, "success");
+          }}
+          onToggleShare={() => {
+            if (media.isSharing) void mediaRef.current?.stopShare();
+            else mediaRef.current?.requestShare();
+          }}
+          handRaised={handRaised}
+          onSendEmote={(emote) => {
+            const willLower = emote === "raise_hand" && handRaised;
+            room.send(MSG.emote, { emote });
+            if (emote === "raise_hand") {
+              setHandRaised(!willLower);
+              showToast(willLower ? "Hand lowered" : "Hand raised");
+            }
+          }}
+          galleryOpen={galleryOpen}
+          onToggleGallery={() => setGalleryOpen((o) => !o)}
+          popoutActive={popoutActive}
+          onTogglePopout={togglePopout}
+          onRequestLeave={() => setConfirmLeave(true)}
+        />
 
         {media.activeShare && (
           <ScreenShareView
@@ -2152,34 +2474,56 @@ function Office({
           />
         )}
 
-        <ChatPeoplePanel
-          open={panelOpen}
-          onClose={() => setPanelOpen(false)}
-          activeTab={panelTab}
-          onTabChange={setPanelTab}
-          zoneName={hud?.zone ?? "Open floor"}
-          areaId={hud?.areaId ?? "open"}
-          officeMessages={officeMessages}
-          areaMessages={areaMessages}
-          chatError={chatError}
-          onSendChat={sendChat}
-          people={people}
-          teams={teams}
-          areaLabelMap={areaLabelMap}
-          selfIsOwner={selfIsOwner}
-          removedSomeone={removedSomeone}
-          onRemovePerson={removePerson}
-          onWalkToPerson={(p) => {
-            bus.emit("walkTo", { x: p.x, y: p.y });
-            showToast(`Walking to ${p.name}`);
-          }}
-          onAssignTeam={(sessionId, nextTeamId) =>
-            room.send(MSG.ownerAssignTeam, { sessionId, teamId: nextTeamId })
-          }
-          onSetSpeaker={(sessionId, isSpeaker) =>
-            room.send(MSG.ownerSpeakerSet, { sessionId, isSpeaker })
-          }
-        />
+        {/* Gallery view dialog */}
+        <Dialog
+          open={galleryOpen}
+          onClose={() => setGalleryOpen(false)}
+          title="Video gallery"
+          description={`Connected in ${hud?.zone ?? "this area"}`}
+        >
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="flex items-center justify-between rounded-[var(--radius-md)] border border-border bg-surface-subtle p-3">
+              <div className="flex items-center gap-2.5">
+                <AvatarPreview id={selfAvatarId} size={36} />
+                <div>
+                  <div className="text-xs font-semibold text-fg">{selfName} (you)</div>
+                  <div className="text-[11px] text-muted">
+                    {media.camEnabled ? "Camera on" : "Camera off"} ·{" "}
+                    {media.micEnabled ? "Mic on" : "Muted"}
+                  </div>
+                </div>
+              </div>
+              <Badge tone={media.camEnabled ? "success" : "neutral"}>
+                {media.camEnabled ? "LIVE" : "OFF"}
+              </Badge>
+            </div>
+            {media.remoteTiles.length === 0 ? (
+              <div className="flex items-center justify-center rounded-[var(--radius-md)] border border-dashed border-border-strong p-4 text-xs text-muted">
+                Walk near colleagues or enter a meeting room to see them here.
+              </div>
+            ) : (
+              media.remoteTiles.map((t) => (
+                <div
+                  key={t.sessionId}
+                  className="flex items-center justify-between rounded-[var(--radius-md)] border border-border bg-surface-subtle p-3"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <AvatarPreview id={t.avatarId} size={36} />
+                    <div>
+                      <div className="text-xs font-semibold text-fg">{t.name}</div>
+                      <div className="text-[11px] text-muted">
+                        {t.micMuted ? "Muted" : `${Math.round(t.volume * 100)}% volume`}
+                      </div>
+                    </div>
+                  </div>
+                  <Badge tone={t.camMuted ? "neutral" : "success"}>
+                    {t.camMuted ? "Audio" : "Video"}
+                  </Badge>
+                </div>
+              ))
+            )}
+          </div>
+        </Dialog>
 
         <ManageOfficeModal
           open={manageOpen}
@@ -2230,221 +2574,22 @@ function Office({
           }}
         />
 
-        {/* Keyboard shortcuts overlay */}
-        {shortcutsOpen && (
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Keyboard shortcuts"
-            className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
-            onClick={() => setShortcutsOpen(false)}
-          >
-            <div
-              className="flex w-full max-w-sm flex-col gap-3 rounded-2xl border border-white/15 bg-zinc-900 p-5 text-xs text-white shadow-2xl"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-semibold">Keyboard &amp; Mouse Shortcuts</h2>
-                <button
-                  type="button"
-                  onClick={() => setShortcutsOpen(false)}
-                  aria-label="Close shortcuts"
-                  className="rounded px-2 py-0.5 text-white/70 hover:bg-white/10"
-                >
-                  ×
-                </button>
-              </div>
-              <ul className="flex flex-col gap-2 text-white/85">
-                <li className="flex justify-between">
-                  <span>Move avatar</span>
-                  <kbd className="rounded bg-white/10 px-1.5 py-0.5">WASD / Arrows / Click</kbd>
-                </li>
-                <li className="flex justify-between">
-                  <span>Explore map</span>
-                  <kbd className="rounded bg-white/10 px-1.5 py-0.5">Hold Left-Click + Drag</kbd>
-                </li>
-                <li className="flex justify-between">
-                  <span>Zoom in / out</span>
-                  <kbd className="rounded bg-white/10 px-1.5 py-0.5">Scroll Wheel</kbd>
-                </li>
-                <li className="flex justify-between">
-                  <span>Toggle microphone</span>
-                  <kbd className="rounded bg-white/10 px-1.5 py-0.5">M</kbd>
-                </li>
-                <li className="flex justify-between">
-                  <span>Toggle camera</span>
-                  <kbd className="rounded bg-white/10 px-1.5 py-0.5">V</kbd>
-                </li>
-                <li className="flex justify-between">
-                  <span>Toggle Chat &amp; People</span>
-                  <kbd className="rounded bg-white/10 px-1.5 py-0.5">C</kbd>
-                </li>
-                <li className="flex justify-between">
-                  <span>Toggle Minimap</span>
-                  <kbd className="rounded bg-white/10 px-1.5 py-0.5">G</kbd>
-                </li>
-              </ul>
-            </div>
-          </div>
-        )}
-
-        {/* Inline Mic device picker popover */}
-        {micPickerOpen && (
-          <div
-            role="dialog"
-            aria-label="Select microphone"
-            className="pointer-events-auto fixed bottom-20 left-1/2 z-40 flex w-72 -translate-x-1/2 flex-col gap-2 rounded-2xl border border-white/15 bg-zinc-900/95 p-3.5 text-xs text-white shadow-2xl backdrop-blur-md"
-          >
-            <div className="flex items-center justify-between">
-              <span className="font-semibold">Microphone</span>
-              <button
-                type="button"
-                aria-label="Close microphone picker"
-                onClick={() => setMicPickerOpen(false)}
-                className="rounded px-1.5 py-0.5 text-white/70 hover:bg-white/10"
-              >
-                ×
-              </button>
-            </div>
-            <select
-              aria-label="Microphone device"
-              value={selectedMicId}
-              onChange={(e) => {
-                const id = e.target.value;
-                setSelectedMicId(id);
-                void mediaRef.current?.setAudioDevice(id);
-                showToast("Microphone switched");
-                setMicPickerOpen(false);
-              }}
-              className="rounded-lg border border-white/20 bg-zinc-800 px-2.5 py-1.5 text-xs text-white"
-            >
-              <option value="">Default microphone</option>
-              {audioInputs.map((d, i) => (
-                <option key={d.deviceId || i} value={d.deviceId}>
-                  {d.label || `Microphone ${i + 1}`}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-
-        {/* Inline Camera device picker popover */}
-        {camPickerOpen && (
-          <div
-            role="dialog"
-            aria-label="Select camera"
-            className="pointer-events-auto fixed bottom-20 left-1/2 z-40 flex w-72 -translate-x-1/2 flex-col gap-2 rounded-2xl border border-white/15 bg-zinc-900/95 p-3.5 text-xs text-white shadow-2xl backdrop-blur-md"
-          >
-            <div className="flex items-center justify-between">
-              <span className="font-semibold">Camera</span>
-              <button
-                type="button"
-                aria-label="Close camera picker"
-                onClick={() => setCamPickerOpen(false)}
-                className="rounded px-1.5 py-0.5 text-white/70 hover:bg-white/10"
-              >
-                ×
-              </button>
-            </div>
-            <select
-              aria-label="Camera device"
-              value={selectedCamId}
-              onChange={(e) => {
-                const id = e.target.value;
-                setSelectedCamId(id);
-                void mediaRef.current?.setVideoDevice(id);
-                showToast("Camera switched");
-                setCamPickerOpen(false);
-              }}
-              className="rounded-lg border border-white/20 bg-zinc-800 px-2.5 py-1.5 text-xs text-white"
-            >
-              <option value="">Default camera</option>
-              {videoInputs.map((d, i) => (
-                <option key={d.deviceId || i} value={d.deviceId}>
-                  {d.label || `Camera ${i + 1}`}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-
-        {/* Quick Reaction popover */}
-        {reactOpen && (
-          <div
-            role="dialog"
-            aria-label="Reactions"
-            className="pointer-events-auto fixed bottom-20 left-1/2 z-40 flex -translate-x-1/2 items-center gap-1 rounded-2xl border border-white/15 bg-zinc-900/95 p-2 text-base shadow-2xl backdrop-blur-md"
-          >
-            {(
-              [
-                { emote: "wave", emoji: "👋", label: "Wave" },
-                { emote: "clap", emoji: "👏", label: "Clap" },
-                { emote: "thumbs_up", emoji: "👍", label: "Thumbs up" },
-                { emote: "heart", emoji: "❤️", label: "Heart" },
-                {
-                  emote: "raise_hand",
-                  emoji: "✋",
-                  label: handRaised ? "Lower hand" : "Raise hand",
-                },
-                { emote: "dance", emoji: "💃", label: "Dance" },
-              ] as { emote: Emote; emoji: string; label: string }[]
-            ).map((r) => (
-              <button
-                key={r.emote}
-                type="button"
-                title={r.label}
-                aria-label={r.label}
-                onClick={() => {
-                  const willLower = r.emote === "raise_hand" && handRaised;
-                  room.send(MSG.emote, { emote: r.emote });
-                  if (r.emote === "raise_hand") {
-                    setHandRaised(!willLower);
-                    showToast(
-                      willLower ? "Hand lowered" : "✋ Hand raised — click Lower hand anytime",
-                    );
-                  } else {
-                    showToast(`${r.emoji} ${r.label}`);
-                  }
-                  setReactOpen(false);
-                }}
-                className={`rounded-xl px-2.5 py-1.5 transition hover:scale-110 ${
-                  r.emote === "raise_hand" && handRaised
-                    ? "bg-amber-500/30 ring-1 ring-amber-400"
-                    : "hover:bg-white/15"
-                }`}
-              >
-                {r.emoji}
-              </button>
-            ))}
-          </div>
-        )}
-
-        {/* Settings popover (UI Theme + Floor Theme + Shortcuts) */}
-        {settingsOpen && (
-          <div
-            role="dialog"
-            aria-label="Office settings"
-            data-testid="settings-popover"
-            className="pointer-events-auto fixed bottom-20 right-4 z-40 flex w-72 flex-col gap-3 rounded-2xl border border-white/15 bg-zinc-900/95 p-4 text-xs text-white shadow-2xl backdrop-blur-md"
-          >
-            <div className="flex items-center justify-between">
-              <span className="font-semibold">Settings</span>
-              <button
-                type="button"
-                aria-label="Close settings"
-                onClick={() => setSettingsOpen(false)}
-                className="rounded px-1.5 py-0.5 text-white/70 hover:bg-white/10"
-              >
-                ×
-              </button>
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <span className="text-[11px] text-white/70">Interface theme</span>
+        {/* Settings dialog (opened from top-left Office menu) */}
+        <Dialog
+          open={settingsOpen}
+          onClose={() => setSettingsOpen(false)}
+          title="Settings"
+          description="Appearance, audio, and avatar preferences"
+        >
+          <div data-testid="settings-popover" className="flex flex-col gap-4 text-xs">
+            <div className="flex items-center justify-between gap-3">
+              <span className="font-medium text-fg">Interface theme</span>
               <ThemeToggle compact />
             </div>
+
             <div className="flex flex-col gap-1.5">
-              <span className="text-[11px] text-white/70">Floor finish</span>
-              <div className="grid grid-cols-3 gap-1 rounded-lg bg-white/10 p-1">
+              <span className="font-medium text-fg">Floor finish</span>
+              <div className="grid grid-cols-3 gap-1 rounded-[var(--radius-md)] border border-border bg-surface-subtle p-1">
                 {(["warm", "slate", "studio"] as const).map((t) => (
                   <button
                     key={t}
@@ -2454,8 +2599,10 @@ function Office({
                       setFloorTheme(t);
                       bus.emit("setFloorTheme", t);
                     }}
-                    className={`rounded-md py-1 capitalize ${
-                      floorTheme === t ? "bg-accent text-white" : "text-white/75 hover:bg-white/15"
+                    className={`rounded-[var(--radius-sm)] py-1.5 text-xs font-medium capitalize transition ${
+                      floorTheme === t
+                        ? "bg-accent text-white"
+                        : "text-fg-subtle hover:bg-surface-hover"
                     }`}
                   >
                     {t}
@@ -2463,24 +2610,19 @@ function Office({
                 ))}
               </div>
             </div>
-            <div className="flex flex-col gap-1.5 border-t border-white/10 pt-2.5">
+
+            <div className="flex flex-col gap-2 border-t border-border pt-3">
               <div className="flex items-center justify-between">
-                <span className="text-[11px] text-white/70">Hearing spotlight</span>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={spotlightEnabled}
+                <Toggle
+                  checked={spotlightEnabled}
+                  onChange={setSpotlightEnabled}
+                  label="Hearing spotlight"
+                  description="Visual cue only — never replaces room privacy"
                   data-testid="spotlight-toggle"
-                  onClick={() => setSpotlightEnabled((v) => !v)}
-                  className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold transition ${
-                    spotlightEnabled ? "bg-accent text-white" : "bg-white/15 text-white/70"
-                  }`}
-                >
-                  {spotlightEnabled ? "On" : "Off"}
-                </button>
+                />
               </div>
               {spotlightEnabled && (
-                <label className="flex items-center gap-2 text-[11px] text-white/75">
+                <label className="flex items-center gap-2 text-[11px] text-muted">
                   <span className="shrink-0">Dim</span>
                   <input
                     type="range"
@@ -2493,198 +2635,193 @@ function Office({
                     onChange={(e) => setSpotlightStrength(Number(e.target.value))}
                     className="h-1.5 w-full accent-accent"
                   />
-                  <span className="w-7 text-right tabular-nums">
+                  <span className="w-8 text-right tabular-nums">
                     {Math.round(spotlightStrength * 100)}%
                   </span>
                 </label>
               )}
-              <span className="text-[10px] text-white/50">
-                Visual cue only — never replaces room privacy.
-              </span>
             </div>
-            <div className="flex items-center justify-between border-t border-white/10 pt-2.5">
-              <span className="text-[11px] text-white/70">Office sounds &amp; music</span>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={!sfxMuted}
+
+            <div className="flex flex-col gap-3 border-t border-border pt-3">
+              <Toggle
+                checked={!sfxMuted}
+                onChange={(v) => setSfxMuted(!v)}
+                label="Office sounds & music"
                 data-testid="sfx-toggle"
-                onClick={() => setSfxMuted((v) => !v)}
-                className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold transition ${
-                  !sfxMuted ? "bg-accent text-white" : "bg-white/15 text-white/70"
-                }`}
-              >
-                {sfxMuted ? "Muted" : "On"}
-              </button>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setSettingsOpen(false);
-                setShortcutsOpen(true);
-              }}
-              className="rounded-lg border border-white/15 px-3 py-1.5 text-left text-white/85 hover:bg-white/10"
-            >
-              Keyboard &amp; mouse shortcuts (?)
-            </button>
-          </div>
-        )}
-
-        {activeTv && (
-          <div
-            role="dialog"
-            aria-label={activeTv.label}
-            data-testid="tv-modal"
-            className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
-            onClick={(e) => {
-              if (e.target === e.currentTarget) setActiveTv(null);
-            }}
-          >
-            <div className="flex w-full max-w-lg flex-col gap-3 rounded-2xl border border-white/15 bg-zinc-900/95 p-5 text-white shadow-2xl">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h2 className="text-sm font-semibold">{activeTv.label}</h2>
-                  <p className="text-[11px] text-white/60">
-                    Shows the current screen share in this area
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  aria-label="Close TV"
-                  onClick={() => setActiveTv(null)}
-                  className="rounded-lg px-2 py-1 text-xs text-white/70 hover:bg-white/10"
-                >
-                  Close
-                </button>
-              </div>
-              {media.activeShare ? (
-                <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/30 p-4 text-xs text-emerald-100">
-                  Now showing <strong>{media.activeShare.name}</strong>&apos;s screen share in the
-                  main viewer.
-                </div>
-              ) : (
-                <div className="flex flex-col items-center gap-2 rounded-xl border border-white/10 bg-zinc-950/70 p-6 text-center text-xs text-white/70">
-                  <span className="text-2xl" aria-hidden>
-                    📺
-                  </span>
-                  <span>No one is sharing their screen right now.</span>
-                  <span className="text-[11px] text-white/45">
-                    Click Share in the bottom bar to cast to the Lounge TV.
-                  </span>
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {activeArcade && (
-          <div
-            role="dialog"
-            aria-label={activeArcade.label}
-            data-testid="arcade-modal"
-            className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
-            onClick={(e) => {
-              if (e.target === e.currentTarget) setActiveArcade(null);
-            }}
-          >
-            <div className="flex w-full max-w-xs flex-col gap-3 rounded-2xl border border-white/15 bg-zinc-900/95 p-5 text-white shadow-2xl">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h2 className="text-sm font-semibold">{activeArcade.label} · Tic-Tac-Toe</h2>
-                  <p className="text-[11px] text-white/60">
-                    {arcadeBoard.winner
-                      ? arcadeBoard.winner === "Draw"
-                        ? "It's a draw!"
-                        : `${arcadeBoard.winner} wins!`
-                      : `Next turn: ${arcadeBoard.turn}`}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  aria-label="Close arcade"
-                  onClick={() => setActiveArcade(null)}
-                  className="rounded-lg px-2 py-1 text-xs text-white/70 hover:bg-white/10"
-                >
-                  Close
-                </button>
-              </div>
-              <div className="grid grid-cols-3 gap-2">
-                {arcadeBoard.cells.map((cell, idx) => (
-                  <button
-                    key={idx}
-                    type="button"
-                    data-testid={`arcade-cell-${idx}`}
-                    disabled={Boolean(cell) || Boolean(arcadeBoard.winner)}
-                    onClick={() => playArcadeCell(idx)}
-                    className="flex h-16 items-center justify-center rounded-xl border border-white/15 bg-zinc-950/80 text-xl font-bold text-white hover:bg-white/10 disabled:cursor-default"
-                  >
-                    <span className={cell === "X" ? "text-sky-400" : "text-amber-400"}>{cell}</span>
-                  </button>
-                ))}
-              </div>
-              <button
-                type="button"
-                data-testid="arcade-reset"
-                onClick={resetArcade}
-                className="rounded-xl bg-white/10 py-1.5 text-xs font-medium text-white hover:bg-white/20"
-              >
-                New game
-              </button>
-            </div>
-          </div>
-        )}
-
-        {activeWhiteboard && (
-          <div
-            role="dialog"
-            aria-label={activeWhiteboard.label}
-            data-testid="whiteboard-modal"
-            className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
-            onClick={(e) => {
-              if (e.target === e.currentTarget) setActiveWhiteboard(null);
-            }}
-          >
-            <div className="flex w-full max-w-lg flex-col gap-3 rounded-2xl border border-white/15 bg-zinc-900/95 p-5 text-white shadow-2xl">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-sm font-semibold">{activeWhiteboard.label}</h2>
-                  <p className="text-[11px] text-white/60">
-                    Shared live notes · saved per board for everyone in this office
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  aria-label="Close whiteboard"
-                  onClick={() => setActiveWhiteboard(null)}
-                  className="rounded-lg px-2 py-1 text-xs text-white/70 hover:bg-white/10"
-                >
-                  Close
-                </button>
-              </div>
-              <textarea
-                data-testid="whiteboard-textarea"
-                rows={10}
-                maxLength={2000}
-                value={whiteboardText}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setWhiteboardText(val);
-                  room.send(MSG.objectInteract, {
-                    objectId: activeWhiteboard.objectId,
-                    action: "update_note",
-                    payload: val,
-                  });
-                }}
-                placeholder="Write notes, action items, or meeting links…"
-                className="w-full resize-none rounded-xl border border-white/15 bg-zinc-950/80 p-3 font-mono text-xs text-white placeholder:text-white/35 focus:border-accent focus:outline-none"
               />
-              <div className="flex items-center justify-between text-[11px] text-white/50">
-                <span>{whiteboardText.length} / 2000 characters</span>
-                <span>Synced live</span>
-              </div>
+              <Toggle
+                checked={cameraBubbleEnabled}
+                onChange={(next) => {
+                  setCameraBubbleEnabled(next);
+                  try {
+                    window.localStorage.setItem("nearspace:cameraBubble", next ? "1" : "0");
+                  } catch {
+                    // ignore
+                  }
+                }}
+                label="Camera bubble on map"
+                description="Show live video circle instead of pixel avatar when camera is on"
+                data-testid="camera-bubble-toggle"
+              />
+              <Toggle
+                checked={skipJoinPref}
+                onChange={(next) => {
+                  setSkipJoinPref(next);
+                  try {
+                    window.localStorage.setItem("nearspace:skipJoin", next ? "1" : "0");
+                  } catch {
+                    // ignore
+                  }
+                }}
+                label="Skip join screen next time"
+                data-testid="settings-skip-join"
+              />
+            </div>
+
+            <div className="border-t border-border pt-3">
+              <Button
+                variant="secondary"
+                className="w-full justify-between"
+                onClick={() => {
+                  setSettingsOpen(false);
+                  setShortcutsOpen(true);
+                }}
+              >
+                <span>Keyboard &amp; mouse shortcuts</span>
+                <kbd className="rounded bg-surface-subtle px-1.5 py-0.5 text-[10px]">?</kbd>
+              </Button>
             </div>
           </div>
-        )}
+        </Dialog>
+
+        {/* Keyboard shortcuts dialog */}
+        <Dialog
+          open={shortcutsOpen}
+          onClose={() => setShortcutsOpen(false)}
+          title="Keyboard & mouse shortcuts"
+        >
+          <ul className="flex flex-col gap-2 text-xs text-fg-subtle">
+            <li className="flex justify-between">
+              <span>Move avatar</span>
+              <kbd className="rounded bg-surface-subtle px-1.5 py-0.5 text-fg">
+                WASD / Arrows / Click
+              </kbd>
+            </li>
+            <li className="flex justify-between">
+              <span>Explore map</span>
+              <kbd className="rounded bg-surface-subtle px-1.5 py-0.5 text-fg">
+                Hold Left-Click + Drag
+              </kbd>
+            </li>
+            <li className="flex justify-between">
+              <span>Zoom in / out</span>
+              <kbd className="rounded bg-surface-subtle px-1.5 py-0.5 text-fg">Scroll Wheel</kbd>
+            </li>
+            <li className="flex justify-between">
+              <span>Toggle microphone</span>
+              <kbd className="rounded bg-surface-subtle px-1.5 py-0.5 text-fg">M</kbd>
+            </li>
+            <li className="flex justify-between">
+              <span>Toggle camera</span>
+              <kbd className="rounded bg-surface-subtle px-1.5 py-0.5 text-fg">V</kbd>
+            </li>
+            <li className="flex justify-between">
+              <span>Toggle sidebar</span>
+              <kbd className="rounded bg-surface-subtle px-1.5 py-0.5 text-fg">C</kbd>
+            </li>
+            <li className="flex justify-between">
+              <span>Toggle minimap</span>
+              <kbd className="rounded bg-surface-subtle px-1.5 py-0.5 text-fg">G</kbd>
+            </li>
+          </ul>
+        </Dialog>
+
+        {/* TV modal */}
+        <Dialog
+          open={Boolean(activeTv)}
+          onClose={() => setActiveTv(null)}
+          title={activeTv?.label ?? "Lounge TV"}
+          description="Shows the current screen share in this area"
+        >
+          {media.activeShare ? (
+            <div className="rounded-[var(--radius-md)] border border-success/30 bg-success-soft p-4 text-xs text-fg">
+              Now showing <strong>{media.activeShare.name}</strong>&apos;s screen share in the main
+              viewer.
+            </div>
+          ) : (
+            <div className="flex flex-col items-center gap-2 rounded-[var(--radius-md)] border border-border bg-surface-subtle p-6 text-center text-xs text-muted">
+              <span>No one is sharing their screen right now.</span>
+              <span>Click Share in the bottom bar to cast to the Lounge TV.</span>
+            </div>
+          )}
+        </Dialog>
+
+        {/* Arcade modal */}
+        <Dialog
+          open={Boolean(activeArcade)}
+          onClose={() => setActiveArcade(null)}
+          title={`${activeArcade?.label ?? "Arcade"} · Tic-Tac-Toe`}
+          description={
+            arcadeBoard.winner
+              ? arcadeBoard.winner === "Draw"
+                ? "It's a draw!"
+                : `${arcadeBoard.winner} wins!`
+              : `Next turn: ${arcadeBoard.turn}`
+          }
+        >
+          <div data-testid="arcade-modal" className="flex flex-col gap-3">
+            <div className="grid grid-cols-3 gap-2">
+              {arcadeBoard.cells.map((cell, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  data-testid={`arcade-cell-${idx}`}
+                  disabled={Boolean(cell) || Boolean(arcadeBoard.winner)}
+                  onClick={() => playArcadeCell(idx)}
+                  className="flex h-16 items-center justify-center rounded-[var(--radius-md)] border border-border-strong bg-surface-subtle text-xl font-bold text-fg hover:bg-surface-hover disabled:cursor-default"
+                >
+                  <span className={cell === "X" ? "text-accent" : "text-warning"}>{cell}</span>
+                </button>
+              ))}
+            </div>
+            <Button variant="secondary" data-testid="arcade-reset" onClick={resetArcade}>
+              New game
+            </Button>
+          </div>
+        </Dialog>
+
+        {/* Whiteboard modal */}
+        <Dialog
+          open={Boolean(activeWhiteboard)}
+          onClose={() => setActiveWhiteboard(null)}
+          title={activeWhiteboard?.label ?? "Whiteboard"}
+          description="Shared live notes · saved per board for everyone in this office"
+        >
+          <div data-testid="whiteboard-modal" className="flex flex-col gap-2">
+            <textarea
+              data-testid="whiteboard-textarea"
+              rows={10}
+              maxLength={2000}
+              value={whiteboardText}
+              onChange={(e) => {
+                if (!activeWhiteboard) return;
+                const val = e.target.value;
+                setWhiteboardText(val);
+                room.send(MSG.objectInteract, {
+                  objectId: activeWhiteboard.objectId,
+                  action: "update_note",
+                  payload: val,
+                });
+              }}
+              placeholder="Write notes, action items, or meeting links…"
+              className="w-full resize-none rounded-[var(--radius-md)] border border-border-strong bg-bg p-3 font-mono text-xs text-fg placeholder:text-muted focus:border-accent focus:outline-none"
+            />
+            <div className="flex items-center justify-between text-[11px] text-muted">
+              <span>{whiteboardText.length} / 2000 characters</span>
+              <span>Synced live</span>
+            </div>
+          </div>
+        </Dialog>
 
         {contextMenu && (
           <MapContextMenu
@@ -2700,331 +2837,30 @@ function Office({
           />
         )}
 
-        {/* 3-zone Bottom control bar: Left (Status + Profile) · Centre (Mic, Cam, Share, React) · Right (People, Chat, Map, Settings, Manage, Leave) */}
-        <div
-          data-testid="bottom-bar"
-          className="pointer-events-auto fixed bottom-3 left-1/2 z-30 flex max-w-[calc(100vw-1.5rem)] -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-2xl border border-white/15 bg-zinc-900/92 px-2.5 py-1.5 text-xs text-white shadow-2xl backdrop-blur-md"
-        >
-          {/* Left zone: Status & Profile */}
-          <div className="flex items-center gap-1.5 border-r border-white/10 pr-2">
-            <div className="flex items-center gap-1.5 rounded-xl border border-white/15 bg-zinc-800 px-2 py-1.5">
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  status === "free"
-                    ? "bg-emerald-400"
-                    : status === "busy"
-                      ? "bg-red-500"
-                      : "bg-amber-400"
-                }`}
-                aria-hidden
-              />
-              <select
-                aria-label="Your status"
-                data-testid="status-select"
-                value={status}
-                onChange={(e) => changeStatus(e.target.value as Status)}
-                className="bg-zinc-800 text-xs font-medium text-white focus:outline-none"
-              >
-                <option value="free">Free</option>
-                <option value="busy">Busy</option>
-                <option value="away">Away</option>
-              </select>
-            </div>
-
-            <button
-              type="button"
-              data-testid="profile-toggle"
-              title="Edit name, avatar & team"
-              onClick={() => setProfileOpen(true)}
-              className="flex items-center gap-1.5 rounded-xl bg-white/10 px-2.5 py-1.5 font-medium text-white hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-            >
-              <svg viewBox="0 0 20 20" className="h-4 w-4 fill-current" aria-hidden>
-                <path d="M10 3a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Zm-6 13.2c0-2.6 2.7-4.2 6-4.2s6 1.6 6 4.2V17H4v-.8Z" />
-              </svg>
-              <span className="hidden xl:inline">Profile</span>
-            </button>
-          </div>
-
-          {/* Centre zone: Mic (+picker), Cam (+picker), Share, React */}
-          <div className="flex items-center gap-1.5 border-r border-white/10 pr-2">
-            <div className="flex items-center overflow-hidden rounded-xl bg-white/10">
-              <button
-                type="button"
-                title={mediaDisabledReason ?? "Toggle microphone (M)"}
-                onClick={() => void mediaRef.current?.setMicEnabled(!media.micEnabled)}
-                disabled={media.connection !== "connected" || !media.canPublish}
-                aria-pressed={media.micEnabled}
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-40 ${
-                  media.micEnabled
-                    ? "bg-emerald-600 text-white hover:bg-emerald-500"
-                    : "hover:bg-white/15"
-                }`}
-              >
-                <svg viewBox="0 0 20 20" className="h-4 w-4 fill-current" aria-hidden>
-                  <path d="M10 2a3 3 0 0 0-3 3v5a3 3 0 1 0 6 0V5a3 3 0 0 0-3-3Zm-5 8a5 5 0 0 0 4.25 4.94V17H7v1.5h6V17h-2.25v-2.06A5 5 0 0 0 15 10h-1.5a3.5 3.5 0 1 1-7 0H5Z" />
-                </svg>
-                <span>{media.micEnabled ? "Mic" : "Mic OFF"}</span>
-              </button>
-              <button
-                type="button"
-                aria-label="Choose microphone"
-                title="Choose microphone"
-                onClick={() => {
-                  const next = !micPickerOpen;
-                  setMicPickerOpen(next);
-                  setCamPickerOpen(false);
-                  setReactOpen(false);
-                  setSettingsOpen(false);
-                  if (next) void refreshDevices();
-                }}
-                className="border-l border-white/10 px-1.5 py-1.5 text-[10px] text-white/75 hover:bg-white/15"
-              >
-                ▾
-              </button>
-            </div>
-
-            <div className="flex items-center overflow-hidden rounded-xl bg-white/10">
-              <button
-                type="button"
-                title={mediaDisabledReason ?? "Toggle camera (V)"}
-                onClick={() => void mediaRef.current?.setCamEnabled(!media.camEnabled)}
-                disabled={media.connection !== "connected" || !media.canPublish}
-                aria-pressed={media.camEnabled}
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-40 ${
-                  media.camEnabled
-                    ? "bg-emerald-600 text-white hover:bg-emerald-500"
-                    : "hover:bg-white/15"
-                }`}
-              >
-                <svg viewBox="0 0 20 20" className="h-4 w-4 fill-current" aria-hidden>
-                  <path d="M3 5.5A1.5 1.5 0 0 1 4.5 4h7A1.5 1.5 0 0 1 13 5.5v9a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 3 14.5v-9Zm11.5 2.4 3.2-2.1A.75.75 0 0 1 19 6.4v7.2a.75.75 0 0 1-1.3.6l-3.2-2.1V7.9Z" />
-                </svg>
-                <span>{media.camEnabled ? "Cam" : "Cam OFF"}</span>
-              </button>
-              <button
-                type="button"
-                aria-label="Choose camera"
-                title="Choose camera"
-                onClick={() => {
-                  const next = !camPickerOpen;
-                  setCamPickerOpen(next);
-                  setMicPickerOpen(false);
-                  setReactOpen(false);
-                  setSettingsOpen(false);
-                  if (next) void refreshDevices();
-                }}
-                className="border-l border-white/10 px-1.5 py-1.5 text-[10px] text-white/75 hover:bg-white/15"
-              >
-                ▾
-              </button>
-            </div>
-
-            <button
-              type="button"
-              data-testid="share-button"
-              title={shareDisabledReason ?? "Share your screen"}
-              onClick={() => {
-                if (media.isSharing) void mediaRef.current?.stopShare();
-                else mediaRef.current?.requestShare();
-              }}
-              disabled={
-                media.connection !== "connected" ||
-                !media.canPublish ||
-                (media.activeShare !== null && !media.activeShare.isSelf)
-              }
-              aria-pressed={media.isSharing}
-              className={`flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-40 ${
-                media.isSharing
-                  ? "bg-accent text-white hover:opacity-90"
-                  : "bg-white/10 text-white hover:bg-white/20"
-              }`}
-            >
-              <svg viewBox="0 0 20 20" className="h-4 w-4 fill-current" aria-hidden>
-                <path d="M2.5 4A1.5 1.5 0 0 1 4 2.5h12A1.5 1.5 0 0 1 17.5 4v8.5A1.5 1.5 0 0 1 16 14h-4.5v2h2.5v1.5h-8V16h2.5v-2H4a1.5 1.5 0 0 1-1.5-1.5V4Zm7.5 2.2-2.7 2.8h1.9v2.8h1.6V9h1.9L10 6.2Z" />
-              </svg>
-              <span>
-                {media.isSharing
-                  ? "Stop"
-                  : media.activeShare
-                    ? `${media.activeShare.name} sharing`
-                    : "Share"}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              data-testid="react-toggle"
-              title="Send a reaction"
-              aria-expanded={reactOpen}
-              onClick={() => {
-                setReactOpen((o) => !o);
-                setMicPickerOpen(false);
-                setCamPickerOpen(false);
-                setSettingsOpen(false);
-              }}
-              className={`flex items-center gap-1 rounded-xl px-2.5 py-1.5 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                reactOpen ? "bg-accent text-white" : "bg-white/10 text-white hover:bg-white/20"
-              }`}
-            >
-              <span aria-hidden>👋</span>
-              <span className="hidden lg:inline">React</span>
-            </button>
-          </div>
-
-          {/* Right zone: People, Chat, Map, Settings, Manage (owner), Leave */}
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              data-testid="people-toggle"
-              title="People list"
-              onClick={() => {
-                if (panelOpen && panelTab === "people") {
-                  setPanelOpen(false);
-                } else {
-                  setManageOpen(false);
-                  setPanelTab("people");
-                  setPanelOpen(true);
-                }
-              }}
-              aria-pressed={panelOpen && panelTab === "people"}
-              className={`flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                panelOpen && panelTab === "people"
-                  ? "bg-accent text-white"
-                  : "bg-white/10 text-white hover:bg-white/20"
-              }`}
-            >
-              <span>People</span>
-              <span className="rounded bg-white/15 px-1 text-[10px]">{people.length}</span>
-            </button>
-
-            <button
-              type="button"
-              data-testid="chat-toggle"
-              title="Chat (C)"
-              onClick={() => {
-                if (panelOpen && panelTab === "chat") {
-                  setPanelOpen(false);
-                } else {
-                  setManageOpen(false);
-                  setPanelTab("chat");
-                  setPanelOpen(true);
-                }
-              }}
-              aria-pressed={panelOpen && panelTab === "chat"}
-              className={`flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                panelOpen && panelTab === "chat"
-                  ? "bg-accent text-white"
-                  : "bg-white/10 text-white hover:bg-white/20"
-              }`}
-            >
-              <span>Chat</span>
-            </button>
-
-            <button
-              type="button"
-              data-testid="map-toggle"
-              title="Toggle minimap (G)"
-              aria-pressed={minimapOpen}
-              onClick={() => setMinimapOpen((o) => !o)}
-              className={`flex items-center gap-1 rounded-xl px-2.5 py-1.5 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                minimapOpen
-                  ? "bg-white/20 text-white"
-                  : "bg-white/10 text-white/75 hover:bg-white/15"
-              }`}
-            >
-              <span>Map</span>
-            </button>
-
-            <button
-              type="button"
-              data-testid="settings-toggle"
-              title="Theme, floor & shortcuts"
-              aria-expanded={settingsOpen}
-              onClick={() => {
-                setSettingsOpen((o) => !o);
-                setMicPickerOpen(false);
-                setCamPickerOpen(false);
-                setReactOpen(false);
-              }}
-              className={`flex items-center gap-1 rounded-xl px-2.5 py-1.5 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                settingsOpen ? "bg-accent text-white" : "bg-white/10 text-white hover:bg-white/20"
-              }`}
-            >
-              <span aria-hidden>⚙</span>
-              <span className="hidden xl:inline">Settings</span>
-            </button>
-
-            {selfIsOwner && (
-              <button
-                type="button"
-                data-testid="manage-toggle"
-                aria-pressed={manageOpen}
-                onClick={() => {
-                  const next = !manageOpen;
-                  setManageOpen(next);
-                  if (next) setPanelOpen(false);
-                }}
-                className={`flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                  manageOpen ? "bg-accent text-white" : "bg-white/10 text-white hover:bg-white/20"
-                }`}
-              >
-                <span>Manage</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              data-testid="leave-button"
-              onClick={() => setConfirmLeave(true)}
-              className="flex items-center gap-1.5 rounded-xl bg-red-600/90 px-3 py-1.5 font-medium text-white hover:bg-red-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
-            >
-              <span>Leave</span>
-            </button>
-          </div>
-        </div>
-
         {/* Leave confirmation dialog */}
-        {confirmLeave && (
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Confirm leaving office"
-            data-testid="leave-confirm-dialog"
-            className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
-            onClick={() => setConfirmLeave(false)}
-          >
-            <div
-              className="flex w-full max-w-sm flex-col gap-4 rounded-2xl border border-white/15 bg-zinc-900 p-5 text-white shadow-2xl"
-              onClick={(e) => e.stopPropagation()}
+        <Dialog
+          open={confirmLeave}
+          onClose={() => setConfirmLeave(false)}
+          title={`Leave ${officeName}?`}
+          description="Your mic and camera will disconnect. You can rejoin anytime with one click."
+        >
+          <div data-testid="leave-confirm-dialog" className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => setConfirmLeave(false)}>
+              Stay
+            </Button>
+            <Button
+              variant="danger"
+              data-testid="leave-confirm-button"
+              onClick={() => {
+                setConfirmLeave(false);
+                if (handRaised) room.send(MSG.emote, { emote: "" });
+                void room.leave(true);
+              }}
             >
-              <h2 className="text-base font-semibold">Leave {officeName}?</h2>
-              <p className="text-xs text-white/70">
-                Your mic and camera will disconnect. You can rejoin anytime with one click.
-              </p>
-              <div className="flex justify-end gap-2 text-xs">
-                <button
-                  type="button"
-                  onClick={() => setConfirmLeave(false)}
-                  className="rounded-lg border border-white/25 px-3 py-1.5 hover:bg-white/10"
-                >
-                  Stay
-                </button>
-                <button
-                  type="button"
-                  data-testid="leave-confirm-button"
-                  onClick={() => {
-                    setConfirmLeave(false);
-                    if (handRaised) room.send(MSG.emote, { emote: "" });
-                    void room.leave(true);
-                  }}
-                  className="rounded-lg bg-red-600 px-3.5 py-1.5 font-medium text-white hover:bg-red-500"
-                >
-                  Leave office
-                </button>
-              </div>
-            </div>
+              Leave office
+            </Button>
           </div>
-        )}
+        </Dialog>
       </div>
     </div>
   );

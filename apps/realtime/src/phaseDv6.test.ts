@@ -2,11 +2,11 @@ import { Client, type Room } from "@colyseus/sdk";
 import {
   ANNOUNCEMENTS_CHANNEL_ID,
   MSG,
-  OfficeState,
   dmAreaKey,
   teamChannelId,
   type ChatHistoryPayload,
   type ChatRecord,
+  type OfficeState,
   type ServerErrorPayload,
 } from "@nearspace/shared";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";

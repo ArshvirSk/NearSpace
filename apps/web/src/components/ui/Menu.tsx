@@ -19,11 +19,19 @@ export interface MenuProps {
   trigger: React.ReactNode;
   items: MenuItem[];
   align?: "left" | "right";
+  side?: "top" | "bottom";
   label?: string;
   testId?: string;
 }
 
-export function Menu({ trigger, items, align = "right", label = "Menu", testId }: MenuProps) {
+export function Menu({
+  trigger,
+  items,
+  align = "right",
+  side = "bottom",
+  label = "Menu",
+  testId,
+}: MenuProps) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -61,9 +69,9 @@ export function Menu({ trigger, items, align = "right", label = "Menu", testId }
         <div
           role="menu"
           aria-label={label}
-          className={`absolute top-full z-40 mt-1.5 min-w-52 rounded-[var(--radius-md)] border border-border-strong bg-surface-elevated p-1 shadow-[var(--shadow-popover)] ${
-            align === "right" ? "right-0" : "left-0"
-          }`}
+          className={`absolute z-40 min-w-52 rounded-[var(--radius-md)] border border-border-strong bg-surface-elevated p-1 shadow-[var(--shadow-popover)] ${
+            side === "top" ? "bottom-full mb-2" : "top-full mt-1.5"
+          } ${align === "right" ? "right-0" : "left-0"}`}
         >
           {items.map((item) => {
             if (item.kind === "separator") {

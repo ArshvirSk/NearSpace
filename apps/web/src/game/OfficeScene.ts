@@ -1051,6 +1051,12 @@ export class OfficeScene extends Phaser.Scene {
       soundEngine.setMuted(muted);
     });
 
+    const offHideSelf = this.bus.on("setHideSelfSprite", (hidden) => {
+      if (this.me) {
+        this.me.sprite.setVisible(!hidden);
+      }
+    });
+
     // Subtle welcome confetti on entering the office
     this.time.delayedCall(350, () => {
       if (!this.reducedMotion) this.spawnConfetti(this.pos.x, this.pos.y - 12, 16);
@@ -1074,6 +1080,7 @@ export class OfficeScene extends Phaser.Scene {
       offLeaveSeat();
       offInteractObj();
       offSfxMuted();
+      offHideSelf();
     });
   }
 
@@ -3044,6 +3051,10 @@ export class OfficeScene extends Phaser.Scene {
         this.pos.y >= s.y &&
         this.pos.y < s.y + s.height,
     );
+    const cam = this.cameras.main;
+    const screenX = (this.pos.x - cam.worldView.x) * cam.zoom;
+    const screenY = (this.pos.y - 10 - cam.worldView.y) * cam.zoom;
+    this.bus.emit("selfScreenPos", { x: screenX, y: screenY, zoom: cam.zoom });
     this.bus.emit("hud", {
       x: Math.round(this.pos.x),
       y: Math.round(this.pos.y),

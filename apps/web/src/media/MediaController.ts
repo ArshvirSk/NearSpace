@@ -730,6 +730,16 @@ export class MediaController {
     }
   }
 
+  async setSpeakerDevice(deviceId: string): Promise<void> {
+    if (this.lkRoom && deviceId) {
+      try {
+        await this.lkRoom.switchActiveDevice("audiooutput", deviceId);
+      } catch {
+        // Some browsers don't support setSinkId
+      }
+    }
+  }
+
   async startAudio(): Promise<void> {
     const lk = this.lkRoom;
     if (!lk) return;
