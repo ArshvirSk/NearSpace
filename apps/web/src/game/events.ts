@@ -164,7 +164,7 @@ export interface GameEvents {
   setHideSelfSprite: boolean;
   /** Local avatar's projected position in canvas pixels, for rendering the camera bubble. */
   selfScreenPos: { x: number; y: number; zoom: number };
-  /** Sync Floor Editor state (active, draft, tool, selected item) from React to Phaser. */
+  /** Sync Floor Editor state (active, draft, tool, selected items) from React to Phaser. */
   setFloorEditor: {
     active: boolean;
     draft: FloorData | null;
@@ -172,12 +172,13 @@ export interface GameEvents {
     catalogId: string | null;
     rotation: Direction;
     color: string;
-    selectedId: string | null;
+    selectedIds: string[];
   };
-  /** Emitted by Phaser when the user places, moves, selects, or deletes an object in the draft. */
+  /** Emitted by Phaser when the user places, moves, or selects objects in the draft. */
   floorEditorDraftChange: {
     draft: FloorData;
-    selectedId: string | null;
+    selectedIds: string[];
+    mutated: boolean;
   };
 }
 

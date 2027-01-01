@@ -58,6 +58,7 @@ import {
   validateMove,
   type ChatHistoryPayload,
   type ChatRecord,
+  type EditorLockPayload,
   type FloorPublishedPayload,
   type WaveReceivedPayload,
   type FloorTheme,
@@ -191,6 +192,7 @@ export function createOfficeRoom(
     private objectLockTimers = new Map<string, ReturnType<typeof setTimeout>>();
     private heldItemTimers = new Map<string, ReturnType<typeof setTimeout>>();
     private petHappyUntilById = new Map<string, number>();
+    private editorLock: { sessionId: string; name: string; expiresAt: number } | null = null;
     private tokenLimiter = new RateLimiter(MEDIA_TOKEN_RATE_MAX, MEDIA_TOKEN_RATE_WINDOW_MS);
     private chatLimiter = new RateLimiter(CHAT_RATE_MAX, CHAT_RATE_WINDOW_MS);
     /** Tracks which LiveKit area each session currently holds a token for, so we can evict on leave. */
@@ -237,6 +239,33 @@ export function createOfficeRoom(
       const payload = this.buildConfigPayload();
       for (const c of this.clients) {
         c.send(MSG.officeConfig, payload);
+      }
+    }
+
+    private clearExpiredEditorLock() {
+      if (this.editorLock && Date.now() >= this.editorLock.expiresAt) {
+        this.editorLock = null;
+        this.broadcastEditorLock();
+      }
+    }
+
+    private getEditorLockPayload(): EditorLockPayload {
+      if (this.editorLock && Date.now() >= this.editorLock.expiresAt) {
+        this.editorLock = null;
+      }
+      return this.editorLock
+        ? {
+            holderSessionId: this.editorLock.sessionId,
+            holderName: this.editorLock.name,
+            expiresAt: this.editorLock.expiresAt,
+          }
+        : { holderSessionId: null, holderName: null, expiresAt: null };
+    }
+
+    private broadcastEditorLock() {
+      const payload = this.getEditorLockPayload();
+      for (const c of this.clients) {
+        c.send(MSG.editorLockState, payload);
       }
     }
 
@@ -774,6 +803,38 @@ export function createOfficeRoom(
         this.broadcastConfig();
       });
 
+      this.onMessage(MSG.editorLockAcquire, async (client) => {
+        if (!(await this.isAuthorizedEditor(client))) {
+          const err: ServerErrorPayload = {
+            code: "forbidden",
+            scope: "room",
+            message: "Only the office owner and admins can edit the floor.",
+          };
+          client.send(MSG.error, err);
+          return;
+        }
+        this.clearExpiredEditorLock();
+        const player = this.state.players.get(client.sessionId);
+        if (!player) return;
+        if (this.editorLock && this.editorLock.sessionId !== client.sessionId) {
+          client.send(MSG.editorLockState, this.getEditorLockPayload());
+          return;
+        }
+        this.editorLock = {
+          sessionId: client.sessionId,
+          name: player.name,
+          expiresAt: Date.now() + 5 * 60_000,
+        };
+        this.broadcastEditorLock();
+      });
+
+      this.onMessage(MSG.editorLockRelease, (client) => {
+        if (this.editorLock && this.editorLock.sessionId === client.sessionId) {
+          this.editorLock = null;
+          this.broadcastEditorLock();
+        }
+      });
+
       this.onMessage(MSG.floorPublish, async (client, raw: unknown) => {
         if (!(await this.isAuthorizedEditor(client))) {
           const err: ServerErrorPayload = {
@@ -783,6 +844,15 @@ export function createOfficeRoom(
           };
           client.send(MSG.error, err);
           const reply: FloorPublishedPayload = { ok: false, error: err.message };
+          client.send(MSG.floorPublished, reply);
+          return;
+        }
+        this.clearExpiredEditorLock();
+        if (this.editorLock && this.editorLock.sessionId !== client.sessionId) {
+          const reply: FloorPublishedPayload = {
+            ok: false,
+            error: `${this.editorLock.name} is currently editing the floor.`,
+          };
           client.send(MSG.floorPublished, reply);
           return;
         }
@@ -804,10 +874,24 @@ export function createOfficeRoom(
         }
 
         this.touch(client.sessionId);
+        const callerName = this.state.players.get(client.sessionId)?.name ?? "Owner";
+        const prevVersions = this.layoutConfig.floorVersions ?? [];
+        const newVersion = {
+          id: `v_${Date.now().toString(36)}`,
+          savedAt: new Date().toISOString(),
+          savedBy: callerName,
+          floorData: nextFloorData,
+        };
+        const nextVersions = [newVersion, ...prevVersions].slice(0, 10);
+
         this.layoutConfig = {
           ...this.layoutConfig,
           floorData: nextFloorData,
+          floorVersions: nextVersions,
         };
+        if (this.editorLock && this.editorLock.sessionId === client.sessionId) {
+          this.editorLock.expiresAt = Date.now() + 5 * 60_000;
+        }
         this.compiledFloorCache = null;
         await this.chatStore().updateOfficeLayout(this.officeId, this.layoutConfig);
 
@@ -2097,6 +2181,9 @@ export function createOfficeRoom(
       this.motion.set(client.sessionId, { budget: createMoveBudget(Date.now()), epoch: 0 });
       this.touch(client.sessionId);
       client.send(MSG.officeConfig, this.buildConfigPayload());
+      if (this.editorLock) {
+        client.send(MSG.editorLockState, this.getEditorLockPayload());
+      }
       void this.sendChatHistory(client, "office", "office");
       void this.sendChatHistory(client, "area", player.areaId);
       void this.sendChatHistory(client, "channel", ANNOUNCEMENTS_CHANNEL_ID);
@@ -2142,6 +2229,10 @@ export function createOfficeRoom(
     }
 
     override onLeave(client: Client, code?: number) {
+      if (this.editorLock && this.editorLock.sessionId === client.sessionId) {
+        this.editorLock = null;
+        this.broadcastEditorLock();
+      }
       this.releaseSeat(client.sessionId, false);
       this.releaseObjectLocksFor(client.sessionId);
       const ht = this.heldItemTimers.get(client.sessionId);

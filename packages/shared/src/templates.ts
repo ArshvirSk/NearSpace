@@ -34,10 +34,19 @@ export const entryPointSchema = z.object({
   y: z.number().finite(),
 });
 
+export const floorVersionSchema = z.object({
+  id: z.string().min(1).max(64),
+  savedAt: z.string().min(1).max(64),
+  savedBy: z.string().min(1).max(40),
+  floorData: floorDataSchema,
+});
+export type FloorVersion = z.infer<typeof floorVersionSchema>;
+
 export const layoutConfigSchema = z.object({
   slots: z.record(z.string().min(1).max(48), slotOverrideSchema).default({}),
   entryPoint: entryPointSchema.optional(),
   floorData: floorDataSchema.optional(),
+  floorVersions: z.array(floorVersionSchema).max(10).optional(),
 });
 export type LayoutConfig = z.infer<typeof layoutConfigSchema>;
 

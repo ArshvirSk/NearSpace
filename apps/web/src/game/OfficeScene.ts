@@ -186,10 +186,10 @@ export class OfficeScene extends Phaser.Scene {
   private editorCatalogId: string | null = null;
   private editorRotation: Direction = "down";
   private editorColor = "default";
-  private editorSelectedId: string | null = null;
-  private editorDraggingId: string | null = null;
-  private editorDragStartTx = 0;
-  private editorDragStartTy = 0;
+  private editorSelectedIds = new Set<string>();
+  private editorDraggingIds: string[] = [];
+  private editorDragAnchorTx = 0;
+  private editorDragAnchorTy = 0;
   private editorGridGfx?: Phaser.GameObjects.Graphics;
   private editorDraftSprites: Phaser.GameObjects.GameObject[] = [];
   private editorGhostSprites: Phaser.GameObjects.Image[] = [];
@@ -716,24 +716,45 @@ export class OfficeScene extends Phaser.Scene {
               placedObjects: [...this.editorDraft.placedObjects, newObj],
             };
             this.editorDraft = nextDraft;
-            this.editorSelectedId = newObj.id;
+            this.editorSelectedIds = new Set([newObj.id]);
             this.renderEditorDraft();
-            this.bus.emit("floorEditorDraftChange", { draft: nextDraft, selectedId: newObj.id });
+            this.bus.emit("floorEditorDraftChange", {
+              draft: nextDraft,
+              selectedIds: [newObj.id],
+              mutated: true,
+            });
           }
           return;
         }
         if (this.editorTool === "select" && this.editorDraft) {
           const hit = this.hitTestDraftObject(tx, ty);
           if (hit) {
-            this.editorSelectedId = hit.id;
-            this.editorDraggingId = hit.id;
-            this.editorDragStartTx = tx - hit.tx;
-            this.editorDragStartTy = ty - hit.ty;
+            const shift = Boolean((pointer.event as MouseEvent | undefined)?.shiftKey);
+            if (shift) {
+              const nextSel = new Set(this.editorSelectedIds);
+              if (nextSel.has(hit.id)) nextSel.delete(hit.id);
+              else nextSel.add(hit.id);
+              this.editorSelectedIds = nextSel;
+              this.renderEditorDraft();
+              this.bus.emit("floorEditorDraftChange", {
+                draft: this.editorDraft,
+                selectedIds: [...nextSel],
+                mutated: false,
+              });
+              return;
+            }
+            if (!this.editorSelectedIds.has(hit.id)) {
+              this.editorSelectedIds = new Set([hit.id]);
+            }
+            this.editorDraggingIds = [...this.editorSelectedIds];
+            this.editorDragAnchorTx = tx;
+            this.editorDragAnchorTy = ty;
             this.renderEditorDraft();
-            this.updateEditorGhost(hit.tx, hit.ty);
+            this.updateEditorGroupGhost(0, 0);
             this.bus.emit("floorEditorDraftChange", {
               draft: this.editorDraft,
-              selectedId: hit.id,
+              selectedIds: [...this.editorSelectedIds],
+              mutated: false,
             });
             return;
           }
@@ -760,8 +781,8 @@ export class OfficeScene extends Phaser.Scene {
         const tx = Math.floor(pointer.worldX / TILE_SIZE);
         const ty = Math.floor(pointer.worldY / TILE_SIZE);
         this.editorHoverTile = { tx, ty };
-        if (this.editorDraggingId && pointer.leftButtonDown()) {
-          this.updateEditorGhost(tx - this.editorDragStartTx, ty - this.editorDragStartTy);
+        if (this.editorDraggingIds.length > 0 && pointer.leftButtonDown()) {
+          this.updateEditorGroupGhost(tx - this.editorDragAnchorTx, ty - this.editorDragAnchorTy);
           return;
         }
         if (this.editorTool === "place" && this.editorCatalogId) {
@@ -814,21 +835,30 @@ export class OfficeScene extends Phaser.Scene {
     });
 
     const finishPointer = (pointer: Phaser.Input.Pointer, allowMove: boolean) => {
-      if (this.editorActive && this.editorDraggingId && this.editorDraft) {
-        const dragId = this.editorDraggingId;
-        this.editorDraggingId = null;
-        const dragged = this.editorDraft.placedObjects.find((o) => o.id === dragId);
-        const tx = Math.floor(pointer.worldX / TILE_SIZE) - this.editorDragStartTx;
-        const ty = Math.floor(pointer.worldY / TILE_SIZE) - this.editorDragStartTy;
-        if (dragged && this.isPlacementValid(dragged.catalogId, tx, ty, dragId)) {
-          const nextDraft: FloorData = {
-            ...this.editorDraft,
-            placedObjects: this.editorDraft.placedObjects.map((o) =>
-              o.id === dragId ? { ...o, tx, ty } : o,
-            ),
-          };
-          this.editorDraft = nextDraft;
-          this.bus.emit("floorEditorDraftChange", { draft: nextDraft, selectedId: dragId });
+      if (this.editorActive && this.editorDraggingIds.length > 0 && this.editorDraft) {
+        const dragIds = new Set(this.editorDraggingIds);
+        this.editorDraggingIds = [];
+        const dtx = Math.floor(pointer.worldX / TILE_SIZE) - this.editorDragAnchorTx;
+        const dty = Math.floor(pointer.worldY / TILE_SIZE) - this.editorDragAnchorTy;
+        if (dtx !== 0 || dty !== 0) {
+          const draggedObjs = this.editorDraft.placedObjects.filter((o) => dragIds.has(o.id));
+          const allValid = draggedObjs.every((o) =>
+            this.isPlacementValid(o.catalogId, o.tx + dtx, o.ty + dty, dragIds),
+          );
+          if (allValid) {
+            const nextDraft: FloorData = {
+              ...this.editorDraft,
+              placedObjects: this.editorDraft.placedObjects.map((o) =>
+                dragIds.has(o.id) ? { ...o, tx: o.tx + dtx, ty: o.ty + dty } : o,
+              ),
+            };
+            this.editorDraft = nextDraft;
+            this.bus.emit("floorEditorDraftChange", {
+              draft: nextDraft,
+              selectedIds: [...this.editorSelectedIds],
+              mutated: true,
+            });
+          }
         }
         this.clearEditorGhost();
         this.renderEditorDraft();
@@ -851,11 +881,12 @@ export class OfficeScene extends Phaser.Scene {
       if (allowMove && !this.isTypingInInput()) {
         if (this.editorActive) {
           if (this.editorTool === "select" && this.editorDraft) {
-            this.editorSelectedId = null;
+            this.editorSelectedIds.clear();
             this.renderEditorDraft();
             this.bus.emit("floorEditorDraftChange", {
               draft: this.editorDraft,
-              selectedId: null,
+              selectedIds: [],
+              mutated: false,
             });
           }
           return;
@@ -1025,9 +1056,9 @@ export class OfficeScene extends Phaser.Scene {
       this.editorCatalogId = state.catalogId;
       this.editorRotation = state.rotation;
       this.editorColor = state.color;
-      this.editorSelectedId = state.selectedId;
+      this.editorSelectedIds = new Set(state.selectedIds);
       if (!state.active) {
-        this.editorDraggingId = null;
+        this.editorDraggingIds = [];
         this.clearEditorGrid();
         this.clearEditorDraft();
         this.clearEditorGhost();
@@ -1276,7 +1307,7 @@ export class OfficeScene extends Phaser.Scene {
     catalogId: string,
     tx: number,
     ty: number,
-    ignoreObjId?: string,
+    ignoreObjIds?: Set<string>,
   ): boolean {
     const item = getCatalogItem(catalogId);
     if (!item) return false;
@@ -1296,7 +1327,7 @@ export class OfficeScene extends Phaser.Scene {
     }
     if (this.editorDraft) {
       for (const other of this.editorDraft.placedObjects) {
-        if (other.id === ignoreObjId) continue;
+        if (ignoreObjIds?.has(other.id)) continue;
         const oItem = getCatalogItem(other.catalogId);
         if (!oItem) continue;
         const overlapX = tx < other.tx + oItem.widthTiles && tx + item.widthTiles > other.tx;
@@ -1334,27 +1365,43 @@ export class OfficeScene extends Phaser.Scene {
   private renderEditorDraft() {
     this.clearEditorDraft();
     if (!this.editorActive || !this.editorDraft) return;
+    const draggingSet = new Set(this.editorDraggingIds);
     for (const placed of this.editorDraft.placedObjects) {
-      if (placed.id === this.editorDraggingId) continue;
+      if (draggingSet.has(placed.id)) continue;
       const item = getCatalogItem(placed.catalogId);
       if (!item) continue;
       const keys = item.tileKeys(placed.rotation, placed.color);
-      for (let dy = 0; dy < item.heightTiles; dy++) {
-        for (let dx = 0; dx < item.widthTiles; dx++) {
-          const k = keys[dy * item.widthTiles + dx];
-          if (!k) continue;
+      if (item.layer === "object" && item.interaction) {
+        const row = (PROP_ROW as Record<string, number>)[item.interaction.kind];
+        if (row !== undefined) {
           const img = this.add
             .image(
-              (placed.tx + dx) * TILE_SIZE + 16,
-              (placed.ty + dy) * TILE_SIZE + 16,
-              "tilesV2",
-              tileId(k),
+              placed.tx * TILE_SIZE + 16,
+              placed.ty * TILE_SIZE + 16,
+              "props",
+              row * PROP_FRAMES,
             )
             .setDepth(1410);
           this.editorDraftSprites.push(img);
         }
+      } else {
+        for (let dy = 0; dy < item.heightTiles; dy++) {
+          for (let dx = 0; dx < item.widthTiles; dx++) {
+            const k = keys[dy * item.widthTiles + dx];
+            if (!k) continue;
+            const img = this.add
+              .image(
+                (placed.tx + dx) * TILE_SIZE + 16,
+                (placed.ty + dy) * TILE_SIZE + 16,
+                "tilesV2",
+                tileId(k),
+              )
+              .setDepth(1410);
+            this.editorDraftSprites.push(img);
+          }
+        }
       }
-      if (placed.id === this.editorSelectedId) {
+      if (this.editorSelectedIds.has(placed.id)) {
         const box = this.add.graphics().setDepth(1420);
         box.lineStyle(2, 0x2563eb, 0.95);
         box.fillStyle(0x2563eb, 0.12);
@@ -1382,29 +1429,95 @@ export class OfficeScene extends Phaser.Scene {
     this.editorGhostBox = undefined;
   }
 
+  private updateEditorGroupGhost(dtx: number, dty: number) {
+    this.clearEditorGhost();
+    if (!this.editorDraft || this.editorDraggingIds.length === 0) return;
+    const dragSet = new Set(this.editorDraggingIds);
+    const objs = this.editorDraft.placedObjects.filter((o) => dragSet.has(o.id));
+    const allValid = objs.every((o) =>
+      this.isPlacementValid(o.catalogId, o.tx + dtx, o.ty + dty, dragSet),
+    );
+    const color = allValid ? 0x16a34a : 0xdc2626;
+    const box = this.add.graphics().setDepth(1435);
+    box.lineStyle(2, color, 0.95);
+    box.fillStyle(color, 0.18);
+
+    for (const o of objs) {
+      const item = getCatalogItem(o.catalogId);
+      if (!item) continue;
+      const nx = o.tx + dtx;
+      const ny = o.ty + dty;
+      const keys = item.tileKeys(o.rotation, o.color);
+      if (item.layer === "object" && item.interaction) {
+        const row = (PROP_ROW as Record<string, number>)[item.interaction.kind];
+        if (row !== undefined) {
+          this.editorGhostSprites.push(
+            this.add
+              .image(nx * TILE_SIZE + 16, ny * TILE_SIZE + 16, "props", row * PROP_FRAMES)
+              .setAlpha(0.72)
+              .setDepth(1430),
+          );
+        }
+      } else {
+        for (let dy = 0; dy < item.heightTiles; dy++) {
+          for (let dx = 0; dx < item.widthTiles; dx++) {
+            const k = keys[dy * item.widthTiles + dx];
+            if (!k) continue;
+            this.editorGhostSprites.push(
+              this.add
+                .image((nx + dx) * TILE_SIZE + 16, (ny + dy) * TILE_SIZE + 16, "tilesV2", tileId(k))
+                .setAlpha(0.72)
+                .setDepth(1430),
+            );
+          }
+        }
+      }
+      box.fillRect(
+        nx * TILE_SIZE + 1,
+        ny * TILE_SIZE + 1,
+        item.widthTiles * TILE_SIZE - 2,
+        item.heightTiles * TILE_SIZE - 2,
+      );
+      box.strokeRect(
+        nx * TILE_SIZE + 1,
+        ny * TILE_SIZE + 1,
+        item.widthTiles * TILE_SIZE - 2,
+        item.heightTiles * TILE_SIZE - 2,
+      );
+    }
+    this.editorGhostBox = box;
+  }
+
   private updateEditorGhost(tx: number, ty: number) {
     this.clearEditorGhost();
-    const dragging = this.editorDraggingId
-      ? this.editorDraft?.placedObjects.find((o) => o.id === this.editorDraggingId)
-      : null;
-    const catId = dragging ? dragging.catalogId : this.editorCatalogId;
-    const rot = dragging ? dragging.rotation : this.editorRotation;
-    const col = dragging ? dragging.color : this.editorColor;
+    const catId = this.editorCatalogId;
     if (!catId) return;
     const item = getCatalogItem(catId);
     if (!item) return;
 
-    const valid = this.isPlacementValid(catId, tx, ty, dragging?.id);
-    const keys = item.tileKeys(rot, col);
-    for (let dy = 0; dy < item.heightTiles; dy++) {
-      for (let dx = 0; dx < item.widthTiles; dx++) {
-        const k = keys[dy * item.widthTiles + dx];
-        if (!k) continue;
-        const img = this.add
-          .image((tx + dx) * TILE_SIZE + 16, (ty + dy) * TILE_SIZE + 16, "tilesV2", tileId(k))
-          .setAlpha(0.72)
-          .setDepth(1430);
-        this.editorGhostSprites.push(img);
+    const valid = this.isPlacementValid(catId, tx, ty);
+    const keys = item.tileKeys(this.editorRotation, this.editorColor);
+    if (item.layer === "object" && item.interaction) {
+      const row = (PROP_ROW as Record<string, number>)[item.interaction.kind];
+      if (row !== undefined) {
+        this.editorGhostSprites.push(
+          this.add
+            .image(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, "props", row * PROP_FRAMES)
+            .setAlpha(0.72)
+            .setDepth(1430),
+        );
+      }
+    } else {
+      for (let dy = 0; dy < item.heightTiles; dy++) {
+        for (let dx = 0; dx < item.widthTiles; dx++) {
+          const k = keys[dy * item.widthTiles + dx];
+          if (!k) continue;
+          const img = this.add
+            .image((tx + dx) * TILE_SIZE + 16, (ty + dy) * TILE_SIZE + 16, "tilesV2", tileId(k))
+            .setAlpha(0.72)
+            .setDepth(1430);
+          this.editorGhostSprites.push(img);
+        }
       }
     }
     const color = valid ? 0x16a34a : 0xdc2626;

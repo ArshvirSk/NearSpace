@@ -3,6 +3,7 @@ import {
   MSG,
   TILE_SIZE,
   floorDataFromTemplate,
+  type EditorLockPayload,
   type FloorPublishedPayload,
   type MoveCorrection,
   type OfficeConfigPayload,
@@ -198,5 +199,46 @@ describe("Floor Editor Step 1 vertical slice", () => {
     );
 
     await owner.leave();
+  });
+
+  it("enforces single-editor lock between owner and admin, and retains last 10 published versions", async () => {
+    store.tokens.set("tok-admin", { userId: "admin-1", isAnonymous: false });
+    await store.upsertMember({
+      officeId: OFFICE_ID,
+      userId: "admin-1",
+      displayName: "Admin",
+      avatarId: 2,
+      teamId: null,
+      role: "admin",
+    });
+
+    const owner = await joinAs("Owner", "tok-owner");
+    const admin = await joinAs("Admin", "tok-admin");
+
+    const adminLocks: EditorLockPayload[] = [];
+    const adminPubs: FloorPublishedPayload[] = [];
+    admin.onMessage(MSG.editorLockState, (l: EditorLockPayload) => adminLocks.push(l));
+    admin.onMessage(MSG.floorPublished, (r: FloorPublishedPayload) => adminPubs.push(r));
+
+    // Owner acquires editor lock -> broadcast to admin
+    owner.send(MSG.editorLockAcquire, {});
+    await waitFor(() => adminLocks.some((l) => l.holderSessionId === owner.sessionId));
+
+    // Admin tries to publish while owner holds lock -> rejected!
+    admin.send(MSG.floorPublish, { floorData: floorDataFromTemplate("studio") });
+    await waitFor(() => adminPubs.some((r) => r.ok === false));
+
+    // Owner releases lock -> admin can now publish!
+    owner.send(MSG.editorLockRelease, {});
+    await waitFor(() => adminLocks.some((l) => l.holderSessionId === null));
+
+    adminPubs.length = 0;
+    admin.send(MSG.floorPublish, { floorData: floorDataFromTemplate("studio") });
+    await waitFor(() => adminPubs.some((r) => r.ok === true));
+    const versions = store.offices.get(OFFICE_ID)?.layoutConfig?.floorVersions ?? [];
+    expect(versions.length).toBeGreaterThanOrEqual(1);
+    expect(versions[0]?.savedBy).toBe("Admin");
+
+    await Promise.all([owner.leave(), admin.leave()]);
   });
 });

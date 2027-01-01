@@ -193,6 +193,12 @@ export interface FloorPublishedPayload {
   error?: string;
 }
 
+export interface EditorLockPayload {
+  holderSessionId: string | null;
+  holderName: string | null;
+  expiresAt: number | null;
+}
+
 export const knockRequestSchema = z.object({
   slotId: z.string().min(1).max(48),
 });
@@ -254,6 +260,9 @@ export const MSG = {
   ownerEntrySet: "owner:entry:set",
   floorPublish: "floor:publish",
   floorPublished: "floor:published",
+  editorLockAcquire: "editor:lock:acquire",
+  editorLockRelease: "editor:lock:release",
+  editorLockState: "editor:lock:state",
   officeConfig: "office:config",
   knockRequest: "knock:request",
   knockIncoming: "knock:incoming",
