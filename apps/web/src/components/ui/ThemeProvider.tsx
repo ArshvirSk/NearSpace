@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useSyncExternalStore } from "react";
 
 export type ThemePreference = "system" | "light" | "dark";
 
@@ -15,6 +15,34 @@ const ThemeContext = createContext<ThemeContextValue>({
 });
 
 const STORAGE_KEY = "nearspace-theme";
+const listeners = new Set<() => void>();
+
+function readStoredTheme(): ThemePreference {
+  if (typeof window === "undefined") return "system";
+  try {
+    const saved = window.localStorage.getItem(STORAGE_KEY);
+    if (saved === "light" || saved === "dark" || saved === "system") return saved;
+  } catch {
+    // Ignore storage access errors in restricted iframes.
+  }
+  return "system";
+}
+
+function subscribeTheme(cb: () => void) {
+  listeners.add(cb);
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === STORAGE_KEY) cb();
+  };
+  if (typeof window !== "undefined") window.addEventListener("storage", onStorage);
+  return () => {
+    listeners.delete(cb);
+    if (typeof window !== "undefined") window.removeEventListener("storage", onStorage);
+  };
+}
+
+function getServerTheme(): ThemePreference {
+  return "system";
+}
 
 function applyTheme(pref: ThemePreference) {
   if (typeof document === "undefined") return;
@@ -26,29 +54,20 @@ function applyTheme(pref: ThemePreference) {
 }
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [theme, setThemeState] = useState<ThemePreference>(() => {
-    if (typeof window === "undefined") return "system";
-    try {
-      const saved = window.localStorage.getItem(STORAGE_KEY);
-      if (saved === "light" || saved === "dark" || saved === "system") return saved;
-    } catch {
-      // Ignore storage access errors in restricted iframes.
-    }
-    return "system";
-  });
+  const theme = useSyncExternalStore(subscribeTheme, readStoredTheme, getServerTheme);
 
   useEffect(() => {
     applyTheme(theme);
   }, [theme]);
 
   const setTheme = useCallback((next: ThemePreference) => {
-    setThemeState(next);
     applyTheme(next);
     try {
       window.localStorage.setItem(STORAGE_KEY, next);
     } catch {
       // Ignore storage errors.
     }
+    listeners.forEach((cb) => cb());
   }, []);
 
   return <ThemeContext.Provider value={{ theme, setTheme }}>{children}</ThemeContext.Provider>;
@@ -70,6 +89,7 @@ export function ThemeToggle({ compact = false }: { compact?: boolean }) {
     <div
       role="group"
       aria-label="Color theme"
+      data-testid="theme-toggle"
       className="inline-flex items-center rounded-lg border border-border bg-surface-2 p-0.5 text-xs"
     >
       {options.map((o) => {
@@ -82,7 +102,7 @@ export function ThemeToggle({ compact = false }: { compact?: boolean }) {
             onClick={() => setTheme(o.value)}
             className={`rounded-md font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
               compact ? "px-2 py-0.5 text-[11px]" : "px-2.5 py-1 text-xs"
-            } ${active ? "bg-surface text-fg shadow-sm" : "text-muted hover:text-fg"}`}
+            } ${active ? "bg-surface text-fg shadow-sm" : "bg-transparent text-muted hover:text-fg"}`}
           >
             {o.label}
           </button>

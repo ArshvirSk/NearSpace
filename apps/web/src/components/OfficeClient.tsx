@@ -726,6 +726,7 @@ function Office({
     status: string;
   } | null>(null);
   const [following, setFollowing] = useState<{ sessionId: string; name: string } | null>(null);
+  const [handRaised, setHandRaised] = useState(false);
   const [demoTutorialDismissed, setDemoTutorialDismissed] = useState(false);
   const [demoMoved, setDemoMoved] = useState(false);
   const [demoMetBot, setDemoMetBot] = useState(false);
@@ -851,6 +852,8 @@ function Office({
     let cancelled = false;
     const offHud = bus.on("hud", (next) => {
       setHud(next);
+      const selfP = room.state.players.get(room.sessionId);
+      setHandRaised(selfP?.emote === "raise_hand");
       if (isDemo) {
         if (!initialPosRef.current) {
           initialPosRef.current = { x: next.x, y: next.y };
@@ -1271,13 +1274,13 @@ function Office({
           />
         </div>
 
-        {/* Movable self-view tile (bottom-right, shifts left when side panel is open) */}
+        {/* Movable self-view tile (bottom-right, shifts left past Chat or Manage panel) */}
         <SelfViewTile
           selfName={selfName}
           selfAvatarId={selfAvatarId}
           micEnabled={media.micEnabled}
           localVideoTrack={media.localVideoTrack}
-          panelOpen={panelOpen || manageOpen}
+          rightOffsetPx={manageOpen ? 420 : panelOpen ? 344 : 16}
         />
 
         {/* Floating status banners & toasts */}
@@ -1329,6 +1332,27 @@ function Office({
                 className="rounded px-1.5 py-0.5 text-white/60 hover:bg-white/10 hover:text-white"
               >
                 ×
+              </button>
+            </div>
+          )}
+
+          {handRaised && (
+            <div
+              role="status"
+              data-testid="lower-hand-chip"
+              className="pointer-events-auto flex items-center gap-2 rounded-full border border-amber-400/50 bg-zinc-900/95 px-3.5 py-1.5 text-xs text-amber-100 shadow-xl"
+            >
+              <span>✋ Hand raised</span>
+              <button
+                type="button"
+                onClick={() => {
+                  room.send(MSG.emote, { emote: "raise_hand" });
+                  setHandRaised(false);
+                  showToast("Hand lowered");
+                }}
+                className="rounded-full bg-amber-500/25 px-2.5 py-0.5 text-[11px] font-medium text-amber-100 hover:bg-amber-500/40"
+              >
+                Lower hand
               </button>
             </div>
           )}
@@ -1872,7 +1896,11 @@ function Office({
                 { emote: "clap", emoji: "👏", label: "Clap" },
                 { emote: "thumbs_up", emoji: "👍", label: "Thumbs up" },
                 { emote: "heart", emoji: "❤️", label: "Heart" },
-                { emote: "raise_hand", emoji: "✋", label: "Raise hand" },
+                {
+                  emote: "raise_hand",
+                  emoji: "✋",
+                  label: handRaised ? "Lower hand" : "Raise hand",
+                },
                 { emote: "dance", emoji: "💃", label: "Dance" },
               ] as { emote: Emote; emoji: string; label: string }[]
             ).map((r) => (
@@ -1882,11 +1910,23 @@ function Office({
                 title={r.label}
                 aria-label={r.label}
                 onClick={() => {
+                  const willLower = r.emote === "raise_hand" && handRaised;
                   room.send(MSG.emote, { emote: r.emote });
-                  showToast(`${r.emoji} ${r.label}`);
+                  if (r.emote === "raise_hand") {
+                    setHandRaised(!willLower);
+                    showToast(
+                      willLower ? "Hand lowered" : "✋ Hand raised — click Lower hand anytime",
+                    );
+                  } else {
+                    showToast(`${r.emoji} ${r.label}`);
+                  }
                   setReactOpen(false);
                 }}
-                className="rounded-xl px-2.5 py-1.5 transition hover:scale-110 hover:bg-white/15"
+                className={`rounded-xl px-2.5 py-1.5 transition hover:scale-110 ${
+                  r.emote === "raise_hand" && handRaised
+                    ? "bg-amber-500/30 ring-1 ring-amber-400"
+                    : "hover:bg-white/15"
+                }`}
               >
                 {r.emoji}
               </button>
@@ -2265,6 +2305,7 @@ function Office({
                   data-testid="leave-confirm-button"
                   onClick={() => {
                     setConfirmLeave(false);
+                    if (handRaised) room.send(MSG.emote, { emote: "" });
                     void room.leave(true);
                   }}
                   className="rounded-lg bg-red-600 px-3.5 py-1.5 font-medium text-white hover:bg-red-500"

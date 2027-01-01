@@ -21,12 +21,19 @@ interface MinimapProps {
   onJumpToSlot: (slot: ResolvedSlot) => void;
 }
 
-function shortMinimapLabel(name: string): string {
+function formatMinimapLabel(name: string): string {
   const lower = name.toLowerCase();
   if (lower.startsWith("meeting room ")) return `Room ${name.slice(13).trim()}`;
   if (lower === "focus zone") return "Focus";
   if (lower === "cafeteria") return "Cafe";
-  return name.length > 10 ? `${name.slice(0, 9)}…` : name;
+  return name;
+}
+
+function labelFontSize(name: string, slotWidthPx: number): number {
+  // Fit full label inside slot width without ever truncating with "…".
+  const usable = Math.max(80, slotWidthPx - 36);
+  const est = Math.floor((usable / Math.max(4, name.length)) * 1.55);
+  return Math.max(24, Math.min(42, est));
 }
 
 export function Minimap({
@@ -62,7 +69,7 @@ export function Minimap({
     <div
       data-testid="minimap"
       aria-label="Office minimap"
-      className="pointer-events-auto flex w-56 flex-col gap-1.5 rounded-xl border border-white/15 bg-zinc-900/92 p-2 text-white shadow-2xl backdrop-blur"
+      className="pointer-events-auto flex w-64 flex-col gap-1.5 rounded-xl border border-white/15 bg-zinc-900/92 p-2 text-white shadow-2xl backdrop-blur"
     >
       <div className="flex items-center justify-between px-1 text-[10px]">
         <span className="font-semibold text-white/90">Minimap · Click area to walk</span>
@@ -109,15 +116,15 @@ export function Minimap({
             />
             <text
               x={slot.x + slot.width / 2}
-              y={slot.y + slot.height / 2 + 12}
+              y={slot.y + slot.height / 2 + 10}
               textAnchor="middle"
-              fontSize="44"
+              fontSize={labelFontSize(formatMinimapLabel(slot.name), slot.width)}
               fontWeight="700"
               fill="#ffffff"
-              fillOpacity="0.92"
+              fillOpacity="0.94"
               style={{ pointerEvents: "none" }}
             >
-              {shortMinimapLabel(slot.name)}
+              {formatMinimapLabel(slot.name)}
             </text>
           </g>
         ))}

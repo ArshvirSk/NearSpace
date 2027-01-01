@@ -138,19 +138,19 @@ interface SelfViewTileProps {
   selfAvatarId: number;
   micEnabled: boolean;
   localVideoTrack: LocalVideoTrack | null;
-  panelOpen: boolean;
+  rightOffsetPx: number;
 }
 
 /**
- * Small movable self-view tile anchored bottom-right (shifts left when side panel is open).
- * Users can drag it anywhere in the viewport or minimize it to a tiny pill.
+ * Small movable self-view tile anchored bottom-right (shifts left cleanly
+ * past Chat or Manage Office panels so neither panel ever covers it).
  */
 export function SelfViewTile({
   selfName,
   selfAvatarId,
   micEnabled,
   localVideoTrack,
-  panelOpen,
+  rightOffsetPx,
 }: SelfViewTileProps) {
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [minimized, setMinimized] = useState(false);
@@ -198,11 +198,10 @@ export function SelfViewTile({
       onPointerUp={onPointerUp}
       title="Drag to move self-view"
       style={{
+        right: `${rightOffsetPx}px`,
         transform: `translate3d(${offset.x}px, ${offset.y}px, 0)`,
       }}
-      className={`pointer-events-auto fixed bottom-20 z-20 cursor-grab select-none transition-[right] duration-200 active:cursor-grabbing ${
-        panelOpen ? "right-[352px]" : "right-4"
-      }`}
+      className="pointer-events-auto fixed bottom-20 z-20 cursor-grab select-none transition-[right] duration-200 active:cursor-grabbing"
     >
       {minimized ? (
         <button

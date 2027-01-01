@@ -137,8 +137,12 @@ export class OfficeScene extends Phaser.Scene {
   private followingSessionId: string | null = null;
   private lastFollowPathAt = 0;
 
-  private floorTiles: { img: Phaser.GameObjects.Image; tx: number; ty: number }[] = [];
+  private floorCanvasTex?: Phaser.Textures.CanvasTexture;
+  private floorLayerData: number[] = [];
+  private decorLayerData: number[] = [];
   private doors: DoorVisual[] = [];
+  private dynamicDoors: DoorVisual[] = [];
+  private dynamicWalls: Phaser.GameObjects.Image[] = [];
   private slotLabels = new Map<string, Phaser.GameObjects.Text>();
   private slotOutlines: Phaser.GameObjects.Rectangle[] = [];
   private me!: Figure;
@@ -258,37 +262,21 @@ export class OfficeScene extends Phaser.Scene {
   create() {
     const W = officeMap.tilesWide;
     const H = officeMap.tilesHigh;
-    const warmAGid = tileId("FLOOR_WARM_A") + 1;
-    const warmBGid = tileId("FLOOR_WARM_B") + 1;
-    const [fa, fb] = THEME_FLOOR[this.currentTheme];
 
-    // 1. Floor layer (swappable theme tiles tagged in floorTiles)
-    const floorData = getTileLayer("floor") ?? [];
-    for (let ty = 0; ty < H; ty++) {
-      for (let tx = 0; tx < W; tx++) {
-        const gid = floorData[ty * W + tx] ?? 0;
-        if (gid === 0) continue;
-        const isThemeable = gid === warmAGid || gid === warmBGid;
-        const frame = isThemeable ? tileId((tx + ty) % 2 === 0 ? fa : fb) : gid - 1;
-        const img = this.add
-          .image(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, "tilesV2", frame)
-          .setDisplaySize(TILE_SIZE + 0.6, TILE_SIZE + 0.6)
-          .setDepth(0);
-        if (isThemeable) this.floorTiles.push({ img, tx, ty });
-      }
-    }
-
-    // 2. Non-blocking flat decor layer (rugs, wall shadow, welcome mat)
-    const decorData = getTileLayer("decor") ?? [];
-    for (let ty = 0; ty < H; ty++) {
-      for (let tx = 0; tx < W; tx++) {
-        const gid = decorData[ty * W + tx] ?? 0;
-        if (gid === 0) continue;
-        this.add
-          .image(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, "tilesV2", gid - 1)
-          .setDisplaySize(TILE_SIZE + 0.6, TILE_SIZE + 0.6)
-          .setDepth(gid - 1 === tileId("SHADOW_WALL") ? 3 : 1);
-      }
+    // 1 & 2. Bake static floor + decor into ONE contiguous CanvasTexture so there are
+    // mathematically ZERO tile seams at any zoom level.
+    this.floorLayerData = getTileLayer("floor") ?? [];
+    this.decorLayerData = getTileLayer("decor") ?? [];
+    if (this.textures.exists("baked-floor")) this.textures.remove("baked-floor");
+    const created = this.textures.createCanvas(
+      "baked-floor",
+      officeMap.widthPx,
+      officeMap.heightPx,
+    );
+    if (created) {
+      this.floorCanvasTex = created;
+      this.bakeFloorAndDecor(this.currentTheme);
+      this.add.image(0, 0, "baked-floor").setOrigin(0, 0).setDepth(0);
     }
 
     // 3. Y-depth sorted blocking layers: walls & furniture
@@ -631,10 +619,7 @@ export class OfficeScene extends Phaser.Scene {
     const offTheme = this.bus.on("setFloorTheme", (theme) => {
       this.currentTheme = theme;
       this.cameras.main.setBackgroundColor(THEME_BG[theme]);
-      const [a, b] = THEME_FLOOR[theme];
-      for (const ft of this.floorTiles) {
-        ft.img.setFrame(tileId((ft.tx + ft.ty) % 2 === 0 ? a : b));
-      }
+      this.bakeFloorAndDecor(theme);
     });
 
     const offZoom = this.bus.on("setZoom", (delta) => {
@@ -704,16 +689,135 @@ export class OfficeScene extends Phaser.Scene {
     });
   }
 
+  private bakeFloorAndDecor(theme: FloorTheme) {
+    const tex = this.floorCanvasTex;
+    if (!tex) return;
+    const srcTex = this.textures.get("tilesV2");
+    const srcImg = srcTex.getSourceImage() as HTMLImageElement | HTMLCanvasElement | undefined;
+    if (!srcImg) return;
+    const ctx = tex.getContext();
+    const W = officeMap.tilesWide;
+    const H = officeMap.tilesHigh;
+    const [fa, fb] = THEME_FLOOR[theme];
+    const warmAGid = tileId("FLOOR_WARM_A") + 1;
+    const warmBGid = tileId("FLOOR_WARM_B") + 1;
+    const cols = tilesV2.cols;
+
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, officeMap.widthPx, officeMap.heightPx);
+
+    const drawTile = (frameIdx: number, tx: number, ty: number) => {
+      const sx = (frameIdx % cols) * TILE_SIZE;
+      const sy = Math.floor(frameIdx / cols) * TILE_SIZE;
+      ctx.drawImage(
+        srcImg,
+        sx,
+        sy,
+        TILE_SIZE,
+        TILE_SIZE,
+        tx * TILE_SIZE,
+        ty * TILE_SIZE,
+        TILE_SIZE,
+        TILE_SIZE,
+      );
+    };
+
+    for (let ty = 0; ty < H; ty++) {
+      for (let tx = 0; tx < W; tx++) {
+        const gid = this.floorLayerData[ty * W + tx] ?? 0;
+        if (gid === 0) continue;
+        const isThemeable = gid === warmAGid || gid === warmBGid;
+        const frame = isThemeable ? tileId((tx + ty) % 2 === 0 ? fa : fb) : gid - 1;
+        drawTile(frame, tx, ty);
+      }
+    }
+    for (let ty = 0; ty < H; ty++) {
+      for (let tx = 0; tx < W; tx++) {
+        const gid = this.decorLayerData[ty * W + tx] ?? 0;
+        if (gid === 0) continue;
+        drawTile(gid - 1, tx, ty);
+      }
+    }
+    tex.refresh();
+  }
+
   private renderSlotSigns() {
     for (const t of this.slotLabels.values()) t.destroy();
     this.slotLabels.clear();
     this.privateLabels.clear();
     for (const r of this.slotOutlines) r.destroy();
     this.slotOutlines = [];
+    for (const w of this.dynamicWalls) w.destroy();
+    this.dynamicWalls = [];
+    for (const d of this.dynamicDoors) {
+      d.left.destroy();
+      d.right.destroy();
+    }
+    this.dynamicDoors = [];
+
+    const glassH = tileId("GLASS_H");
+    const glassV = tileId("GLASS_V");
+    const doorClosedL = tileId("DOOR_CLOSED_L");
+    const doorClosedR = tileId("DOOR_CLOSED_R");
 
     for (const s of this.resolvedSlots) {
-      // Visual boundary for closed team areas / town halls on the open floor
-      if (s.areaId === "open" && (s.isClosed || s.spaceType === "town_hall")) {
+      // Closed custom/team areas get real glass walls + a working animated sliding door.
+      if (s.areaId === "open" && s.isClosed) {
+        const x0 = Math.floor(s.x / TILE_SIZE);
+        const y0 = Math.floor(s.y / TILE_SIZE);
+        const x1 = Math.floor((s.x + s.width) / TILE_SIZE) - 1;
+        const y1 = Math.floor((s.y + s.height) / TILE_SIZE) - 1;
+        const doorOnSouth = y0 <= 12;
+        const doorY = doorOnSouth ? y1 : y0;
+        const doorX = Math.floor((x0 + x1) / 2);
+
+        for (let tx = x0; tx <= x1; tx++) {
+          const isDoorTile = tx === doorX || tx === doorX + 1;
+          if (y0 > 1 && !(!doorOnSouth && isDoorTile)) {
+            this.dynamicWalls.push(
+              this.add
+                .image(tx * TILE_SIZE + 16, y0 * TILE_SIZE + 16, "tilesV2", glassH)
+                .setDepth((y0 + 1) * TILE_SIZE),
+            );
+          }
+          if (y1 < officeMap.tilesHigh - 2 && !(doorOnSouth && isDoorTile)) {
+            this.dynamicWalls.push(
+              this.add
+                .image(tx * TILE_SIZE + 16, y1 * TILE_SIZE + 16, "tilesV2", glassH)
+                .setDepth((y1 + 1) * TILE_SIZE),
+            );
+          }
+        }
+        for (let ty = y0; ty <= y1; ty++) {
+          if (x0 > 1) {
+            this.dynamicWalls.push(
+              this.add
+                .image(x0 * TILE_SIZE + 16, ty * TILE_SIZE + 16, "tilesV2", glassV)
+                .setDepth((ty + 1) * TILE_SIZE - 1),
+            );
+          }
+          if (x1 < officeMap.tilesWide - 2) {
+            this.dynamicWalls.push(
+              this.add
+                .image(x1 * TILE_SIZE + 16, ty * TILE_SIZE + 16, "tilesV2", glassV)
+                .setDepth((ty + 1) * TILE_SIZE - 1),
+            );
+          }
+        }
+        const left = this.add
+          .image(doorX * TILE_SIZE + 16, doorY * TILE_SIZE + 16, "tilesV2", doorClosedL)
+          .setDepth((doorY + 1) * TILE_SIZE);
+        const right = this.add
+          .image((doorX + 1) * TILE_SIZE + 16, doorY * TILE_SIZE + 16, "tilesV2", doorClosedR)
+          .setDepth((doorY + 1) * TILE_SIZE);
+        this.dynamicDoors.push({
+          cx: (doorX + 1) * TILE_SIZE,
+          cy: doorY * TILE_SIZE + 16,
+          left,
+          right,
+          open: false,
+        });
+      } else if (s.areaId === "open" && s.spaceType === "town_hall") {
         const colorNum = parseInt((s.color || "#2f6fed").replace("#", ""), 16);
         const rect = this.add
           .rectangle(
@@ -722,7 +826,7 @@ export class OfficeScene extends Phaser.Scene {
             s.width - 4,
             s.height - 4,
             colorNum,
-            s.spaceType === "town_hall" ? 0.06 : 0.08,
+            0.06,
           )
           .setStrokeStyle(2.5, colorNum, 0.7)
           .setDepth(5);
@@ -1189,7 +1293,7 @@ export class OfficeScene extends Phaser.Scene {
   }
 
   private updateDoors() {
-    for (const d of this.doors) {
+    for (const d of [...this.doors, ...this.dynamicDoors]) {
       let shouldOpen = false;
       for (const p of this.room.state.players.values()) {
         if (Math.hypot(p.x - d.cx, p.y - d.cy) <= DOOR_OPEN_RADIUS) {
