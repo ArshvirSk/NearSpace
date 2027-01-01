@@ -27,7 +27,6 @@ import {
   moveWithSlide,
   nearestObject,
   nearestSeat,
-  objectAt,
   petRowForId,
   petSpeciesForId,
   resolveOfficeSlots,
@@ -863,7 +862,7 @@ export class OfficeScene extends Phaser.Scene {
           return;
         }
         // Check if user clicked a seat -> walk to its approach tile and claim it atomically.
-        const clickedSeat = seatAt(this.activeMap(), pointer.worldX, pointer.worldY, 18);
+        const clickedSeat = seatAt(this.activeMap(), pointer.worldX, pointer.worldY, 13);
         if (clickedSeat) {
           this.resumeFollow();
           if (selfPlayer?.seatId === clickedSeat.id) {
@@ -1637,22 +1636,63 @@ export class OfficeScene extends Phaser.Scene {
   }
 
   private findObjectUnderPoint(wx: number, wy: number): MapObjectDef | null {
-    // Pets are mobile: only hit-test their live positions, never their static spawn tiles (prevents ghost hover).
+    // Pets are mobile: only hit-test their live rendered sprite position (snug 14px radius).
     let bestPet: MapObjectDef | null = null;
-    let bestDist = 22;
+    let bestDist = 14;
     for (const obj of this.activeMap().objects) {
       if (obj.kind !== "pet") continue;
-      const pos = this.petPos.get(obj.id);
-      if (!pos || !this.petSprites.has(obj.id)) continue;
-      const d = Math.hypot(wx - pos.x, wy - pos.y);
+      const sp = this.petSprites.get(obj.id);
+      if (!sp) continue;
+      const d = Math.hypot(wx - sp.x, wy - sp.y);
       if (d <= bestDist) {
         bestDist = d;
-        bestPet = { ...obj, x: pos.x, y: pos.y, approachX: pos.x, approachY: pos.y };
+        bestPet = { ...obj, x: sp.x, y: sp.y, approachX: sp.x, approachY: sp.y };
       }
     }
     if (bestPet) return bestPet;
-    const hit = objectAt(this.activeMap(), wx, wy, 22);
-    return hit && hit.kind !== "pet" ? hit : null;
+
+    // Tight per-kind hit-testing so hover only activates when the cursor is actually over the prop.
+    let bestObj: MapObjectDef | null = null;
+    let bestObjDist = Infinity;
+    for (const obj of this.activeMap().objects) {
+      if (obj.kind === "pet") continue;
+      if (obj.kind === "coffee_machine") {
+        if (wx >= obj.x - 10 && wx <= obj.x + 10 && wy >= obj.y - 14 && wy <= obj.y + 4) {
+          const d = Math.hypot(wx - obj.x, wy - (obj.y - 5));
+          if (d < bestObjDist) {
+            bestObjDist = d;
+            bestObj = obj;
+          }
+        }
+        continue;
+      }
+      if (obj.kind === "snack_shelf") {
+        if (wx >= obj.x - 12 && wx <= obj.x + 12 && wy >= obj.y - 9 && wy <= obj.y + 9) {
+          const d = Math.hypot(wx - obj.x, wy - obj.y);
+          if (d < bestObjDist) {
+            bestObjDist = d;
+            bestObj = obj;
+          }
+        }
+        continue;
+      }
+      if (obj.kind === "whiteboard") {
+        if (wx >= obj.x - 30 && wx <= obj.x + 30 && wy >= obj.y - 14 && wy <= obj.y + 14) {
+          const d = Math.hypot(wx - obj.x, wy - obj.y);
+          if (d < bestObjDist) {
+            bestObjDist = d;
+            bestObj = obj;
+          }
+        }
+        continue;
+      }
+      const d = Math.hypot(wx - obj.x, wy - obj.y);
+      if (d <= 13 && d < bestObjDist) {
+        bestObjDist = d;
+        bestObj = obj;
+      }
+    }
+    return bestObj;
   }
 
   private walkToAndInteractObject(obj: MapObjectDef, action: string) {
@@ -2000,7 +2040,7 @@ export class OfficeScene extends Phaser.Scene {
 
     // 4. Seat under cursor
     if (!target) {
-      const seat = seatAt(map, wx, wy, 18);
+      const seat = seatAt(map, wx, wy, 13);
       if (seat) {
         const occId = this.room.state.seats.get(seat.id) ?? null;
         const occName = occId ? (this.room.state.players.get(occId)?.name ?? null) : null;
@@ -2332,7 +2372,7 @@ export class OfficeScene extends Phaser.Scene {
       this.input.setDefaultCursor(busy ? "not-allowed" : "pointer");
       return;
     }
-    const seat = seatAt(this.activeMap(), pointer.worldX, pointer.worldY, 18);
+    const seat = seatAt(this.activeMap(), pointer.worldX, pointer.worldY, 13);
     this.hoveredSeat = seat;
     if (!seat) {
       this.interactableHighlight.clear();
