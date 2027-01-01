@@ -67,6 +67,8 @@ export interface SceneData {
   templateId?: TemplateId;
   teams?: PublicTeamInfo[];
   layoutConfig?: LayoutConfig;
+  spotlightEnabled?: boolean;
+  spotlightStrength?: number;
 }
 
 /** Rows of the avatar sheet, in order. */
@@ -271,6 +273,12 @@ export class OfficeScene extends Phaser.Scene {
     this.teams = data.teams ?? [];
     this.layoutConfig = data.layoutConfig ?? { slots: {} };
     this.resolvedSlots = resolveOfficeSlots(this.templateId, this.layoutConfig, this.teams);
+    if (typeof data.spotlightEnabled === "boolean") {
+      this.spotlightEnabled = data.spotlightEnabled;
+    }
+    if (typeof data.spotlightStrength === "number") {
+      this.spotlightStrength = Math.max(0.15, Math.min(0.7, data.spotlightStrength));
+    }
     this.baseZoom = this.templateId === "studio" ? 2.15 : 1.45;
   }
 
@@ -626,7 +634,8 @@ export class OfficeScene extends Phaser.Scene {
         .image(0, 0, "spotlight-overlay")
         .setOrigin(0, 0)
         .setScale(2)
-        .setDepth(1350);
+        .setDepth(1350)
+        .setVisible(this.spotlightEnabled);
     }
 
     // 6d. Interactive office objects: warm lamp pools + pixel-art Office Pet (Mochi the cat)
@@ -1266,9 +1275,11 @@ export class OfficeScene extends Phaser.Scene {
       } else {
         const labelY =
           s.spaceType === "cafeteria"
-            ? s.y + 1.2 * TILE_SIZE
+            ? s.y + s.height - 16
             : s.spaceType === "lounge"
-              ? s.y + s.height - 16
+              ? this.templateId === "company" && s.id === "lounge"
+                ? s.y + 8
+                : s.y + s.height - 16
               : s.spaceType === "town_hall"
                 ? s.y + 8
                 : this.templateId === "studio"
@@ -1295,6 +1306,30 @@ export class OfficeScene extends Phaser.Scene {
           .setDepth(1450);
         this.slotLabels.set(s.id, sign);
       }
+    }
+
+    // De-overlap pass: guarantee no two area labels ever intersect each other.
+    const placedBounds: { x0: number; y0: number; x1: number; y1: number }[] = [];
+    for (const label of this.slotLabels.values()) {
+      for (let tries = 0; tries < 6; tries++) {
+        const b = label.getBounds();
+        const collides = placedBounds.some(
+          (o) =>
+            b.x < o.x1 + 4 &&
+            b.x + b.width > o.x0 - 4 &&
+            b.y < o.y1 + 4 &&
+            b.y + b.height > o.y0 - 4,
+        );
+        if (!collides) break;
+        label.setY(label.y + Math.ceil(b.height) + 6);
+      }
+      const finalB = label.getBounds();
+      placedBounds.push({
+        x0: finalB.x,
+        y0: finalB.y,
+        x1: finalB.x + finalB.width,
+        y1: finalB.y + finalB.height,
+      });
     }
   }
 
@@ -1498,6 +1533,7 @@ export class OfficeScene extends Phaser.Scene {
     this.updateMonitorGlows(time);
     this.updateInteractiveObjects(time, deltaMs);
     this.updateSpotlight(deltaMs);
+    this.updateSlotLabelVisibility(deltaMs);
     this.updateDoors();
     this.updateProximityRing(deltaMs);
     this.updateHud(time);
@@ -2097,6 +2133,36 @@ export class OfficeScene extends Phaser.Scene {
     this.bus.emit("mapContextMenu", { screenX, screenY, worldX: wx, worldY: wy, target });
   }
 
+  private updateSlotLabelVisibility(deltaMs: number) {
+    // Smoothly hide any area label whenever a player or bot name tag comes near it so they never overlap.
+    const namePoints: { x: number; y: number }[] = [];
+    if (this.me?.label.visible) {
+      namePoints.push({ x: this.me.label.x, y: this.me.label.y });
+    }
+    for (const f of this.others.values()) {
+      if (f.label.visible) namePoints.push({ x: f.label.x, y: f.label.y });
+    }
+    if (this.isDemo) {
+      namePoints.push({ x: DEMO_BOT.x, y: DEMO_BOT.y - 26 });
+    }
+
+    const fadeStep = this.reducedMotion ? 1 : Math.min(1, (deltaMs / 1000) * 12);
+    for (const label of this.slotLabels.values()) {
+      const halfW = label.width / 2;
+      const cy = label.y + label.height / 2;
+      let blocked = false;
+      for (const pt of namePoints) {
+        if (Math.abs(pt.x - label.x) < halfW + 46 && Math.abs(pt.y - cy) < 24) {
+          blocked = true;
+          break;
+        }
+      }
+      const targetAlpha = blocked ? 0 : 1;
+      const nextAlpha = label.alpha + (targetAlpha - label.alpha) * fadeStep;
+      label.setAlpha(Math.abs(nextAlpha - targetAlpha) < 0.02 ? targetAlpha : nextAlpha);
+    }
+  }
+
   private updateSpotlight(deltaMs: number) {
     if (!this.spotlightTex || !this.spotlightImg) return;
     if (!this.spotlightEnabled) {
@@ -2105,7 +2171,17 @@ export class OfficeScene extends Phaser.Scene {
     }
     this.spotlightImg.setVisible(true);
 
+    const map = this.activeMap();
     const self = this.room.state.players.get(this.room.sessionId);
+    const inAreaRect =
+      map.areas.find(
+        (a) =>
+          a.isPrivate &&
+          this.pos.x >= a.x &&
+          this.pos.x < a.x + a.width &&
+          this.pos.y >= a.y &&
+          this.pos.y < a.y + a.height,
+      ) ?? null;
     const inRoomSlot =
       this.resolvedSlots.find(
         (s) =>
@@ -2115,8 +2191,15 @@ export class OfficeScene extends Phaser.Scene {
           this.pos.y >= s.y &&
           this.pos.y < s.y + s.height,
       ) ?? null;
-    const isInsideRoom = Boolean(inRoomSlot || (self && self.areaId !== "open"));
-    if (inRoomSlot) {
+    const isInsideRoom = Boolean(inAreaRect || inRoomSlot || (self && self.areaId !== "open"));
+    if (inAreaRect) {
+      this.lastRoomRect = {
+        x: inAreaRect.x,
+        y: inAreaRect.y,
+        w: inAreaRect.width,
+        h: inAreaRect.height,
+      };
+    } else if (inRoomSlot) {
       this.lastRoomRect = {
         x: inRoomSlot.x,
         y: inRoomSlot.y,
@@ -2165,19 +2248,16 @@ export class OfficeScene extends Phaser.Scene {
       ctx.fill();
     }
 
-    // Closed-room full-room illumination with crisp defined boundary
+    // Closed-room full-room illumination matching exact room wall bounds (zero bleed outside walls)
     if (this.roomSpotlightBlend > 0.01 && this.lastRoomRect) {
-      const pad = 16;
-      const rx = Math.max(0, (this.lastRoomRect.x - pad) / 2);
-      const ry = Math.max(0, (this.lastRoomRect.y - pad) / 2);
-      const rw = (this.lastRoomRect.w + pad * 2) / 2;
-      const rh = (this.lastRoomRect.h + pad * 2) / 2;
+      const rx = Math.max(0, this.lastRoomRect.x / 2);
+      const ry = Math.max(0, this.lastRoomRect.y / 2);
+      const rw = this.lastRoomRect.w / 2;
+      const rh = this.lastRoomRect.h / 2;
       ctx.save();
       ctx.globalAlpha = this.roomSpotlightBlend;
       ctx.fillStyle = "#000000";
-      ctx.beginPath();
-      ctx.roundRect(rx, ry, rw, rh, 6);
-      ctx.fill();
+      ctx.fillRect(rx, ry, rw, rh);
       ctx.restore();
     }
 

@@ -758,6 +758,7 @@ function Office({
       return 0.42;
     }
   });
+  const spotlightInitRef = useRef({ enabled: spotlightEnabled, strength: spotlightStrength });
   const [homeSpot, setHomeSpot] = useState<{ x: number; y: number } | null>(() => {
     if (typeof window === "undefined") return null;
     try {
@@ -1089,6 +1090,8 @@ function Office({
         templateId: initialTemplateId,
         teams: initialTeams,
         layoutConfig: initialLayoutConfig,
+        spotlightEnabled: spotlightInitRef.current.enabled,
+        spotlightStrength: spotlightInitRef.current.strength,
       });
     });
     return () => {
@@ -1691,6 +1694,7 @@ function Office({
           selfName={selfName}
           selfAvatarId={selfAvatarId}
           micEnabled={media.micEnabled}
+          camEnabled={media.camEnabled}
           localVideoTrack={media.localVideoTrack}
           rightOffsetPx={manageOpen ? 420 : panelOpen ? 344 : 16}
         />

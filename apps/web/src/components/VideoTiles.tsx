@@ -137,6 +137,7 @@ interface SelfViewTileProps {
   selfName: string;
   selfAvatarId: number;
   micEnabled: boolean;
+  camEnabled?: boolean;
   localVideoTrack: LocalVideoTrack | null;
   rightOffsetPx: number;
 }
@@ -149,9 +150,11 @@ export function SelfViewTile({
   selfName,
   selfAvatarId,
   micEnabled,
+  camEnabled,
   localVideoTrack,
   rightOffsetPx,
 }: SelfViewTileProps) {
+  const isCamLive = Boolean((camEnabled ?? true) && localVideoTrack);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [minimized, setMinimized] = useState(false);
   const dragRef = useRef<{
@@ -232,8 +235,17 @@ export function SelfViewTile({
           )}
           <div className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-black/70 px-2 py-0.5 text-[10px]">
             <span className="truncate font-medium">{selfName}</span>
-            <span className={micEnabled ? "text-emerald-400" : "text-white/50"}>
-              {micEnabled ? "LIVE" : "OFF"}
+            <span
+              data-testid="self-view-status"
+              className={
+                isCamLive
+                  ? "font-semibold text-emerald-400"
+                  : micEnabled
+                    ? "text-sky-300"
+                    : "text-white/50"
+              }
+            >
+              {isCamLive ? "LIVE" : micEnabled ? "MIC ON" : "OFF"}
             </span>
           </div>
         </div>
