@@ -11,6 +11,7 @@ export function buildObjectsObjectGroup({
   walls,
   areas,
   petTile,
+  extras = [],
   nextIdStart = 500,
 }) {
   const at = (x, y) => y * W + x;
@@ -135,6 +136,16 @@ export function buildObjectsObjectGroup({
     const px = Math.round((petTile.tx + 0.5) * T);
     const py = Math.round((petTile.ty + 0.5) * T);
     pushObj("pet-mochi", "pet", "Mochi (Office Cat)", px, py, { x: px, y: py });
+  }
+
+  // Extra Phase D interactive objects (TV, Speaker, Arcade, Celebration Gong)
+  for (const ex of extras) {
+    const px = Math.round((ex.tx + 0.5) * T);
+    const py = Math.round((ex.ty + 0.5) * T);
+    const app = ex.approach
+      ? { x: Math.round((ex.approach.tx + 0.5) * T), y: Math.round((ex.approach.ty + 0.5) * T) }
+      : findApproach(ex.tx, ex.ty);
+    pushObj(ex.id, ex.kind, ex.label, px, py, app);
   }
 
   return {

@@ -43,6 +43,7 @@ import {
   type Vec2,
 } from "@nearspace/shared";
 import type { GameBus, MapContextTarget } from "./events";
+import { soundEngine } from "@/media/soundEffects";
 
 export interface SceneData {
   room: Room<OfficeState>;
@@ -113,6 +114,8 @@ interface Figure {
   posture: string;
   heldItem: string;
   emote: string;
+  emoteSeq: number;
+  lastActiveAt: number;
   voiceLevel: number;
 }
 
@@ -181,6 +184,10 @@ export class OfficeScene extends Phaser.Scene {
   private seatHoverTip!: Phaser.GameObjects.Text;
   private monitorGlows = new Map<string, Phaser.GameObjects.Rectangle>();
   private lampGlows = new Map<string, Phaser.GameObjects.Arc>();
+  private speakerBubbles = new Map<string, Phaser.GameObjects.Text>();
+  private lastObjectSeq = new Map<string, number>();
+  private plantSprites: { img: Phaser.GameObjects.Image; phase: number }[] = [];
+  private lastSelfSeatId = "";
   private petSprite?: Phaser.GameObjects.Image;
   private petBubble?: Phaser.GameObjects.Text;
   private petPos: Vec2 = { x: 0, y: 0 };
@@ -378,6 +385,7 @@ export class OfficeScene extends Phaser.Scene {
       tileId("SOFA_GREEN_M") + 1,
       tileId("SOFA_GREEN_R") + 1,
     ]);
+    const plantSet = new Set([tileId("PLANT_A") + 1, tileId("PLANT_B") + 1]);
     for (let ty = 0; ty < H; ty++) {
       for (let tx = 0; tx < W; tx++) {
         const gid = furnitureData[ty * W + tx] ?? 0;
@@ -387,9 +395,17 @@ export class OfficeScene extends Phaser.Scene {
           : dividerSet.has(gid)
             ? ty * TILE_SIZE + 22
             : (ty + 1) * TILE_SIZE;
-        this.add
-          .image(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, "tilesV2", gid - 1)
-          .setDepth(depth);
+        if (plantSet.has(gid)) {
+          const img = this.add
+            .image(tx * TILE_SIZE + 16, ty * TILE_SIZE + 29, "tilesV2", gid - 1)
+            .setOrigin(0.5, 0.9)
+            .setDepth(depth);
+          this.plantSprites.push({ img, phase: (tx * 7 + ty * 13) * 0.4 });
+        } else {
+          this.add
+            .image(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, "tilesV2", gid - 1)
+            .setDepth(depth);
+        }
       }
     }
 
@@ -874,9 +890,19 @@ export class OfficeScene extends Phaser.Scene {
       }
     });
 
+    const offSfxMuted = this.bus.on("setSfxMuted", (muted) => {
+      soundEngine.setMuted(muted);
+    });
+
+    // Subtle welcome confetti on entering the office
+    this.time.delayedCall(350, () => {
+      if (!this.reducedMotion) this.spawnConfetti(this.pos.x, this.pos.y - 12, 16);
+    });
+
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.recenterTimer?.remove(false);
       this.recenterTimer = undefined;
+      soundEngine.destroy();
       offReconnect();
       offTheme();
       offZoom();
@@ -890,6 +916,7 @@ export class OfficeScene extends Phaser.Scene {
       offClaimSeat();
       offLeaveSeat();
       offInteractObj();
+      offSfxMuted();
     });
   }
 
@@ -1180,6 +1207,8 @@ export class OfficeScene extends Phaser.Scene {
       posture: "stand",
       heldItem: "",
       emote: "",
+      emoteSeq: 0,
+      lastActiveAt: performance.now(),
       voiceLevel: 0,
     };
   }
@@ -1232,13 +1261,21 @@ export class OfficeScene extends Phaser.Scene {
       f.voiceRing.setVisible(false);
     }
 
-    // Floating emote bubble
+    // Floating emote bubble OR idle "Zzz" after 60s of stillness / away
     const emoji = EMOTE_EMOJI[f.emote];
+    const isIdleZzz =
+      !emoji && (f.status === "away" || performance.now() - f.lastActiveAt > 60_000);
     if (emoji) {
       const bob = this.reducedMotion ? 0 : Math.sin(time * 0.008) * 2.5;
       f.emoteText
         .setText(emoji)
         .setPosition(x, y - 46 + seatY + bob)
+        .setVisible(true);
+    } else if (isIdleZzz) {
+      const bob = this.reducedMotion ? 0 : Math.sin(time * 0.004) * 2;
+      f.emoteText
+        .setText("Zzz")
+        .setPosition(x + 6, y - 44 + seatY + bob)
         .setVisible(true);
     } else {
       f.emoteText.setVisible(false);
@@ -1364,7 +1401,128 @@ export class OfficeScene extends Phaser.Scene {
           .setOrigin(0.5, 1)
           .setVisible(false)
           .setDepth(2020);
+      } else if (obj.kind === "tv") {
+        if (!this.textures.exists("prop-tv")) {
+          const tex = this.textures.createCanvas("prop-tv", 28, 22);
+          if (tex) {
+            const c = tex.getContext();
+            c.fillStyle = "#18181b";
+            c.fillRect(0, 0, 28, 18);
+            c.fillStyle = "#38bdf8";
+            c.fillRect(2, 2, 24, 14);
+            c.fillStyle = "#0ea5e9";
+            c.fillRect(4, 4, 12, 6);
+            c.fillStyle = "#27272a";
+            c.fillRect(10, 18, 8, 4);
+            tex.refresh();
+          }
+        }
+        this.add.image(obj.x, obj.y, "prop-tv").setDepth(obj.y + 8);
+      } else if (obj.kind === "speaker") {
+        if (!this.textures.exists("prop-speaker")) {
+          const tex = this.textures.createCanvas("prop-speaker", 20, 24);
+          if (tex) {
+            const c = tex.getContext();
+            c.fillStyle = "#27272a";
+            c.fillRect(2, 2, 16, 20);
+            c.fillStyle = "#52525b";
+            c.fillRect(6, 5, 8, 6);
+            c.fillStyle = "#3f3f46";
+            c.fillRect(5, 13, 10, 7);
+            c.fillStyle = "#10b981";
+            c.fillRect(9, 15, 2, 2);
+            tex.refresh();
+          }
+        }
+        this.add.image(obj.x, obj.y, "prop-speaker").setDepth(obj.y + 4);
+        const noteTxt = this.add
+          .text(obj.x, obj.y - 16, "🎵", { fontSize: "11px", resolution: 2 })
+          .setOrigin(0.5, 1)
+          .setVisible(false)
+          .setDepth(2015);
+        this.speakerBubbles.set(obj.id, noteTxt);
+      } else if (obj.kind === "arcade") {
+        if (!this.textures.exists("prop-arcade")) {
+          const tex = this.textures.createCanvas("prop-arcade", 24, 28);
+          if (tex) {
+            const c = tex.getContext();
+            c.fillStyle = "#312e81";
+            c.fillRect(2, 2, 20, 24);
+            c.fillStyle = "#ec4899";
+            c.fillRect(4, 3, 16, 3);
+            c.fillStyle = "#22d3ee";
+            c.fillRect(4, 7, 16, 9);
+            c.fillStyle = "#facc15";
+            c.fillRect(6, 18, 3, 3);
+            c.fillStyle = "#ef4444";
+            c.fillRect(14, 18, 3, 3);
+            tex.refresh();
+          }
+        }
+        this.add.image(obj.x, obj.y, "prop-arcade").setDepth(obj.y + 4);
+      } else if (obj.kind === "gong") {
+        if (!this.textures.exists("prop-gong")) {
+          const tex = this.textures.createCanvas("prop-gong", 26, 26);
+          if (tex) {
+            const c = tex.getContext();
+            c.fillStyle = "#78350f";
+            c.fillRect(2, 2, 3, 22);
+            c.fillRect(21, 2, 3, 22);
+            c.fillRect(2, 2, 22, 3);
+            c.fillStyle = "#f59e0b";
+            c.beginPath();
+            c.arc(13, 14, 7, 0, Math.PI * 2);
+            c.fill();
+            c.fillStyle = "#fef08a";
+            c.beginPath();
+            c.arc(13, 14, 3, 0, Math.PI * 2);
+            c.fill();
+            tex.refresh();
+          }
+        }
+        this.add.image(obj.x, obj.y, "prop-gong").setDepth(obj.y + 4);
       }
+    }
+  }
+
+  private spawnFloatingEmoji(x: number, y: number, emoji: string) {
+    if (this.reducedMotion || !emoji) return;
+    for (let i = 0; i < 3; i++) {
+      const ox = (Math.random() - 0.5) * 18;
+      const txt = this.add
+        .text(x + ox, y - 34, emoji, { fontSize: "13px", resolution: 2 })
+        .setOrigin(0.5, 0.5)
+        .setDepth(2100);
+      this.tweens.add({
+        targets: txt,
+        y: y - 72 - Math.random() * 18,
+        x: x + ox + (Math.random() - 0.5) * 16,
+        alpha: 0,
+        duration: 1100 + i * 160,
+        ease: "Cubic.easeOut",
+        onComplete: () => txt.destroy(),
+      });
+    }
+  }
+
+  private spawnConfetti(cx: number, cy: number, count = 26) {
+    if (this.reducedMotion) return;
+    const colors = [0xef4444, 0xf59e0b, 0x10b981, 0x3b82f6, 0xec4899, 0xa855f7];
+    for (let i = 0; i < count; i++) {
+      const color = colors[i % colors.length]!;
+      const sq = this.add.rectangle(cx, cy, 5, 5, color, 1).setDepth(2150);
+      const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.4;
+      const dist = 45 + Math.random() * 95;
+      this.tweens.add({
+        targets: sq,
+        x: cx + Math.cos(angle) * dist,
+        y: cy + Math.sin(angle) * dist + 22,
+        angle: (Math.random() - 0.5) * 360,
+        alpha: 0,
+        duration: 1100 + Math.random() * 500,
+        ease: "Cubic.easeOut",
+        onComplete: () => sq.destroy(),
+      });
     }
   }
 
@@ -1411,18 +1569,58 @@ export class OfficeScene extends Phaser.Scene {
       this.bus.emit("openWhiteboard", { objectId: obj.id, label: obj.label });
       return;
     }
+    if (obj.kind === "tv" && action === "watch") {
+      this.bus.emit("openTv", { objectId: obj.id, label: obj.label });
+      return;
+    }
+    if (obj.kind === "arcade" && action === "play") {
+      this.bus.emit("openArcade", { objectId: obj.id, label: obj.label });
+      return;
+    }
     this.room.send(MSG.objectInteract, { objectId: obj.id, action });
   }
 
   private updateInteractiveObjects(time: number, deltaMs: number) {
     const dt = Math.min(deltaMs, 60) / 1000;
+
+    // Gentle plant sway (skipped when reducedMotion)
+    if (!this.reducedMotion) {
+      for (const p of this.plantSprites) {
+        p.img.rotation = Math.sin(time * 0.0018 + p.phase) * 0.028;
+      }
+    }
+
+    let maxSpeakerVol = 0;
     for (const [id, st] of this.room.state.objects.entries()) {
+      const prevSeq = this.lastObjectSeq.get(id);
+      if (prevSeq !== undefined && st.seq !== prevSeq) {
+        if (st.kind === "gong") {
+          soundEngine.playGong();
+          this.spawnConfetti(st.x, st.y, 32);
+        }
+      }
+      this.lastObjectSeq.set(id, st.seq);
+
       if (st.kind === "lamp") {
         const glow = this.lampGlows.get(id);
         if (glow) {
           glow.setVisible(st.toggled);
           if (st.toggled && !this.reducedMotion) {
             glow.setFillStyle(0xfef08a, 0.22 + Math.sin(time * 0.003 + st.x) * 0.03);
+          }
+        }
+      } else if (st.kind === "speaker") {
+        const bubble = this.speakerBubbles.get(id);
+        if (bubble) {
+          bubble.setVisible(st.toggled);
+          if (st.toggled && !this.reducedMotion) {
+            bubble.setPosition(st.x, st.y - 16 + Math.sin(time * 0.006) * 3);
+          }
+        }
+        if (st.toggled) {
+          const d = Math.hypot(this.pos.x - st.x, this.pos.y - st.y);
+          if (d < 220) {
+            maxSpeakerVol = Math.max(maxSpeakerVol, 1 - d / 220);
           }
         }
       } else if (st.kind === "pet" && this.petSprite && this.petBubble) {
@@ -1448,6 +1646,7 @@ export class OfficeScene extends Phaser.Scene {
         }
       }
     }
+    soundEngine.setSpeakerProximity(maxSpeakerVol);
   }
 
   private handleRightClick(pointer: Phaser.Input.Pointer) {
@@ -1910,14 +2109,10 @@ export class OfficeScene extends Phaser.Scene {
         } else {
           const map = this.activeMap();
           const petDef = map.objects.find((o) => o.id === "pet-mochi");
-          const nearObj =
-            (this.hoveredObject &&
-            Math.hypot(this.hoveredObject.x - this.pos.x, this.hoveredObject.y - this.pos.y) <= 110
-              ? this.hoveredObject
-              : null) ??
-            (petDef &&
+          const petCandidate =
+            petDef &&
             this.petSprite &&
-            Math.hypot(this.petPos.x - this.pos.x, this.petPos.y - this.pos.y) <= 84
+            Math.hypot(this.petPos.x - this.pos.x, this.petPos.y - this.pos.y) <= 76
               ? {
                   ...petDef,
                   x: this.petPos.x,
@@ -1925,8 +2120,20 @@ export class OfficeScene extends Phaser.Scene {
                   approachX: this.petPos.x,
                   approachY: this.petPos.y,
                 }
-              : null) ??
-            nearestObject(map, this.pos.x, this.pos.y, 76);
+              : null;
+          const staticCandidate = nearestObject(map, this.pos.x, this.pos.y, 76);
+          const closestObj =
+            petCandidate && staticCandidate
+              ? Math.hypot(petCandidate.x - this.pos.x, petCandidate.y - this.pos.y) <
+                Math.hypot(staticCandidate.x - this.pos.x, staticCandidate.y - this.pos.y)
+                ? petCandidate
+                : staticCandidate
+              : (staticCandidate ?? petCandidate);
+          const nearObj =
+            (this.hoveredObject &&
+            Math.hypot(this.hoveredObject.x - this.pos.x, this.hoveredObject.y - this.pos.y) <= 110
+              ? this.hoveredObject
+              : null) ?? closestObj;
 
           const nearSeat =
             (this.hoveredSeat &&
@@ -2093,9 +2300,25 @@ export class OfficeScene extends Phaser.Scene {
         this.me.status = nextStatus;
         this.me.statusDot.setFillStyle(STATUS_COLORS[nextStatus]);
       }
+      if (moved) {
+        this.me.lastActiveAt = performance.now();
+        soundEngine.playFootstep();
+      }
+      const nextSeatId = self.seatId || "";
+      if (nextSeatId !== this.lastSelfSeatId) {
+        soundEngine.playChair(Boolean(nextSeatId));
+        this.lastSelfSeatId = nextSeatId;
+      }
       this.me.posture = this.localPosture;
       this.me.heldItem = self.heldItem || "";
-      this.me.emote = self.emote || "";
+      const nextEmote = self.emote || "";
+      const nextEmoteSeq = self.emoteSeq || 0;
+      if (nextEmote && nextEmoteSeq !== this.me.emoteSeq) {
+        this.spawnFloatingEmoji(this.pos.x, this.pos.y, EMOTE_EMOJI[nextEmote] ?? "");
+        this.me.lastActiveAt = performance.now();
+      }
+      this.me.emote = nextEmote;
+      this.me.emoteSeq = nextEmoteSeq;
       this.me.voiceLevel = self.voiceLevel || 0;
     }
 
@@ -2150,6 +2373,9 @@ export class OfficeScene extends Phaser.Scene {
         d.open = shouldOpen;
         d.left.setFrame(tileId(shouldOpen ? "DOOR_OPEN_L" : "DOOR_CLOSED_L"));
         d.right.setFrame(tileId(shouldOpen ? "DOOR_OPEN_R" : "DOOR_CLOSED_R"));
+        if (Math.hypot(this.pos.x - d.cx, this.pos.y - d.cy) <= 180) {
+          soundEngine.playDoor(shouldOpen);
+        }
       }
     }
   }
@@ -2197,13 +2423,23 @@ export class OfficeScene extends Phaser.Scene {
       }
       f.posture = p.posture || "stand";
       f.heldItem = p.heldItem || "";
-      f.emote = p.emote || "";
+      const rEmote = p.emote || "";
+      const rSeq = p.emoteSeq || 0;
+      if (rEmote && rSeq !== f.emoteSeq) {
+        this.spawnFloatingEmoji(p.x, p.y, EMOTE_EMOJI[rEmote] ?? "");
+        f.lastActiveAt = performance.now();
+      }
+      f.emote = rEmote;
+      f.emoteSeq = rSeq;
       f.voiceLevel = p.voiceLevel || 0;
       const cx = f.sprite.x;
       const cy = f.sprite.y + 10;
       const far = Math.hypot(p.x - cx, p.y - cy) > 160;
       const nx = far ? p.x : cx + (p.x - cx) * k;
       const ny = far ? p.y : cy + (p.y - cy) * k;
+      if (p.moving || Math.hypot(p.x - cx, p.y - cy) > 3) {
+        f.lastActiveAt = performance.now();
+      }
       this.placeFigure(f, nx, ny, time);
       const remoteSeat = p.seatId
         ? this.activeMap().seats.find((s) => s.id === p.seatId)

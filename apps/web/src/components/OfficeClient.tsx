@@ -719,6 +719,19 @@ function Office({
     label: string;
   } | null>(null);
   const [whiteboardText, setWhiteboardText] = useState("");
+  const [activeTv, setActiveTv] = useState<{ objectId: string; label: string } | null>(null);
+  const [activeArcade, setActiveArcade] = useState<{ objectId: string; label: string } | null>(
+    null,
+  );
+  const [arcadeBoard, setArcadeBoard] = useState<{
+    cells: string[];
+    turn: "X" | "O";
+    winner: string | null;
+  }>({ cells: Array(9).fill(""), turn: "X", winner: null });
+  const [sfxMuted, setSfxMuted] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    return window.localStorage.getItem("nearspace:sfxMuted") === "1";
+  });
   const [contextMenu, setContextMenu] = useState<MapContextMenuPayload | null>(null);
   const [spotlightEnabled, setSpotlightEnabled] = useState<boolean>(() => {
     if (typeof window === "undefined") return true;
@@ -941,6 +954,12 @@ function Office({
       setWhiteboardText(note);
       setActiveWhiteboard({ objectId, label });
     });
+    const offOpenTv = bus.on("openTv", (info) => {
+      setActiveTv(info);
+    });
+    const offOpenArcade = bus.on("openArcade", (info) => {
+      setActiveArcade(info);
+    });
 
     const handleDrop = () => {
       if (kickedRef.current) return;
@@ -1081,6 +1100,8 @@ function Office({
       offRestricted();
       offContextMenu();
       offOpenWhiteboard();
+      offOpenTv();
+      offOpenArcade();
       offHistory();
       offChatNew();
       offError();
@@ -1249,6 +1270,90 @@ function Office({
       bus.emit("walkTo", { x: rec.spawnX, y: rec.spawnY });
       showToast("Walking to Reception");
     }
+  }
+
+  // Sync SFX mute setting to Phaser sound engine
+  useEffect(() => {
+    bus.emit("setSfxMuted", sfxMuted);
+    try {
+      window.localStorage.setItem("nearspace:sfxMuted", sfxMuted ? "1" : "0");
+    } catch {
+      // ignore storage errors
+    }
+  }, [bus, sfxMuted]);
+
+  // Keep open two-player Arcade Tic-Tac-Toe board synced with live room state
+  useEffect(() => {
+    if (!activeArcade) return;
+    const syncBoard = () => {
+      const raw = room.state.objects.get(activeArcade.objectId)?.note;
+      if (!raw) return;
+      try {
+        const parsed = JSON.parse(raw) as {
+          cells?: string[];
+          turn?: "X" | "O";
+          winner?: string | null;
+        };
+        if (Array.isArray(parsed.cells) && parsed.cells.length === 9) {
+          setArcadeBoard({
+            cells: parsed.cells,
+            turn: parsed.turn === "O" ? "O" : "X",
+            winner: parsed.winner ?? null,
+          });
+        }
+      } catch {
+        // ignore invalid json
+      }
+    };
+    syncBoard();
+    const id = setInterval(syncBoard, 250);
+    return () => clearInterval(id);
+  }, [activeArcade, room]);
+
+  function playArcadeCell(idx: number) {
+    if (!activeArcade || arcadeBoard.winner || arcadeBoard.cells[idx]) return;
+    const nextCells = [...arcadeBoard.cells];
+    nextCells[idx] = arcadeBoard.turn;
+    const lines = [
+      [0, 1, 2],
+      [3, 4, 5],
+      [6, 7, 8],
+      [0, 3, 6],
+      [1, 4, 7],
+      [2, 5, 8],
+      [0, 4, 8],
+      [2, 4, 6],
+    ];
+    let winner: string | null = null;
+    for (const [a, b, c] of lines) {
+      if (nextCells[a!] && nextCells[a!] === nextCells[b!] && nextCells[a!] === nextCells[c!]) {
+        winner = nextCells[a!]!;
+        break;
+      }
+    }
+    if (!winner && nextCells.every(Boolean)) winner = "Draw";
+    const nextState = {
+      cells: nextCells,
+      turn: arcadeBoard.turn === "X" ? ("O" as const) : ("X" as const),
+      winner,
+    };
+    setArcadeBoard(nextState);
+    room.send(MSG.objectInteract, {
+      objectId: activeArcade.objectId,
+      action: "update_note",
+      payload: JSON.stringify(nextState),
+    });
+  }
+
+  function resetArcade() {
+    if (!activeArcade) return;
+    const fresh = { cells: Array(9).fill("") as string[], turn: "X" as const, winner: null };
+    setArcadeBoard(fresh);
+    room.send(MSG.objectInteract, {
+      objectId: activeArcade.objectId,
+      action: "update_note",
+      payload: JSON.stringify(fresh),
+    });
   }
 
   // Keep open shared whiteboard text synced with live room state
@@ -2344,6 +2449,21 @@ function Office({
                 Visual cue only — never replaces room privacy.
               </span>
             </div>
+            <div className="flex items-center justify-between border-t border-white/10 pt-2.5">
+              <span className="text-[11px] text-white/70">Office sounds &amp; music</span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={!sfxMuted}
+                data-testid="sfx-toggle"
+                onClick={() => setSfxMuted((v) => !v)}
+                className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold transition ${
+                  !sfxMuted ? "bg-accent text-white" : "bg-white/15 text-white/70"
+                }`}
+              >
+                {sfxMuted ? "Muted" : "On"}
+              </button>
+            </div>
             <button
               type="button"
               onClick={() => {
@@ -2354,6 +2474,110 @@ function Office({
             >
               Keyboard &amp; mouse shortcuts (?)
             </button>
+          </div>
+        )}
+
+        {activeTv && (
+          <div
+            role="dialog"
+            aria-label={activeTv.label}
+            data-testid="tv-modal"
+            className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setActiveTv(null);
+            }}
+          >
+            <div className="flex w-full max-w-lg flex-col gap-3 rounded-2xl border border-white/15 bg-zinc-900/95 p-5 text-white shadow-2xl">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="text-sm font-semibold">{activeTv.label}</h2>
+                  <p className="text-[11px] text-white/60">
+                    Shows the current screen share in this area
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close TV"
+                  onClick={() => setActiveTv(null)}
+                  className="rounded-lg px-2 py-1 text-xs text-white/70 hover:bg-white/10"
+                >
+                  Close
+                </button>
+              </div>
+              {media.activeShare ? (
+                <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/30 p-4 text-xs text-emerald-100">
+                  Now showing <strong>{media.activeShare.name}</strong>&apos;s screen share in the
+                  main viewer.
+                </div>
+              ) : (
+                <div className="flex flex-col items-center gap-2 rounded-xl border border-white/10 bg-zinc-950/70 p-6 text-center text-xs text-white/70">
+                  <span className="text-2xl" aria-hidden>
+                    📺
+                  </span>
+                  <span>No one is sharing their screen right now.</span>
+                  <span className="text-[11px] text-white/45">
+                    Click Share in the bottom bar to cast to the Lounge TV.
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {activeArcade && (
+          <div
+            role="dialog"
+            aria-label={activeArcade.label}
+            data-testid="arcade-modal"
+            className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setActiveArcade(null);
+            }}
+          >
+            <div className="flex w-full max-w-xs flex-col gap-3 rounded-2xl border border-white/15 bg-zinc-900/95 p-5 text-white shadow-2xl">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="text-sm font-semibold">{activeArcade.label} · Tic-Tac-Toe</h2>
+                  <p className="text-[11px] text-white/60">
+                    {arcadeBoard.winner
+                      ? arcadeBoard.winner === "Draw"
+                        ? "It's a draw!"
+                        : `${arcadeBoard.winner} wins!`
+                      : `Next turn: ${arcadeBoard.turn}`}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close arcade"
+                  onClick={() => setActiveArcade(null)}
+                  className="rounded-lg px-2 py-1 text-xs text-white/70 hover:bg-white/10"
+                >
+                  Close
+                </button>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                {arcadeBoard.cells.map((cell, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    data-testid={`arcade-cell-${idx}`}
+                    disabled={Boolean(cell) || Boolean(arcadeBoard.winner)}
+                    onClick={() => playArcadeCell(idx)}
+                    className="flex h-16 items-center justify-center rounded-xl border border-white/15 bg-zinc-950/80 text-xl font-bold text-white hover:bg-white/10 disabled:cursor-default"
+                  >
+                    <span className={cell === "X" ? "text-sky-400" : "text-amber-400"}>{cell}</span>
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                data-testid="arcade-reset"
+                onClick={resetArcade}
+                className="rounded-xl bg-white/10 py-1.5 text-xs font-medium text-white hover:bg-white/20"
+              >
+                New game
+              </button>
+            </div>
           </div>
         )}
 

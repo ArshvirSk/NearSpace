@@ -1265,7 +1265,10 @@ export function createOfficeRoom(
         } else if (def.kind === "lamp" && action === "toggle") {
           st.toggled = !st.toggled;
           st.seq += 1;
-        } else if (def.kind === "whiteboard" && action === "update_note") {
+        } else if (
+          (def.kind === "whiteboard" || def.kind === "arcade") &&
+          action === "update_note"
+        ) {
           st.note = (payload ?? "").slice(0, 2000);
           st.seq += 1;
         } else if (def.kind === "pet" && action === "pet") {

@@ -118,6 +118,12 @@ export interface GameEvents {
   interactObject: { objectId: string; action: string };
   /** Open the shared whiteboard UI for a specific board. */
   openWhiteboard: { objectId: string; label: string };
+  /** Open the Lounge TV viewer for the active screen share. */
+  openTv: { objectId: string; label: string };
+  /** Open the two-player Arcade mini-game modal. */
+  openArcade: { objectId: string; label: string };
+  /** Toggle sound effects & proximity speaker mute. */
+  setSfxMuted: boolean;
   /** Custom right-click context menu on the map canvas. */
   mapContextMenu: MapContextMenuPayload;
   /** Live update of teams and template slot overrides from server. */
