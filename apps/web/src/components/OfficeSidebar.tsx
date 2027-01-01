@@ -164,6 +164,12 @@ export function OfficeSidebar({
 }: OfficeSidebarProps) {
   const [search, setSearch] = useState("");
   const [draft, setDraft] = useState("");
+  const [lastThread, setLastThread] = useState<ActiveThread | null>(activeThread);
+  if (activeThread && activeThread !== lastThread) {
+    setLastThread(activeThread);
+  }
+  const visibleThread = activeThread ?? lastThread;
+  const inThread = activeThread !== null;
   const endRef = useRef<HTMLDivElement>(null);
 
   const canManage = selfIsOwner || selfIsAdmin;
@@ -250,7 +256,7 @@ export function OfficeSidebar({
     return groups;
   }, [people, teams, search]);
 
-  const activeKey = activeThread ? threadStorageKey(activeThread, areaId, selfUserId) : null;
+  const activeKey = visibleThread ? threadStorageKey(visibleThread, areaId, selfUserId) : null;
   const activeMessages = activeKey ? (messagesByKey[activeKey] ?? []) : [];
 
   useEffect(() => {
@@ -492,112 +498,15 @@ export function OfficeSidebar({
         />
       </div>
 
-      {/* Main content: either Directory or Active Chat Thread */}
-      {activeThread ? (
-        <div className="flex min-h-0 flex-1 flex-col" data-testid="sidebar-thread">
-          <div className="flex items-center gap-2 border-b border-border px-3 py-2">
-            <button
-              type="button"
-              data-testid="thread-back"
-              aria-label="Back to channels"
-              onClick={() => onSelectThread(null)}
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--radius-sm)] text-muted transition hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-            >
-              <ArrowLeft className="h-4 w-4" />
-            </button>
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-xs font-semibold text-fg">
-                {activeThread.kind === "nearby"
-                  ? `Nearby · ${zoneName}`
-                  : activeThread.kind === "channel"
-                    ? `# ${activeThread.label}`
-                    : activeThread.targetName}
-              </div>
-              <div className="truncate text-[10px] text-muted">
-                {activeThread.kind === "nearby"
-                  ? `${nearbyPeople.length} in ${zoneName}`
-                  : activeThread.kind === "channel" && activeThread.readOnly
-                    ? "Only owners and admins can post"
-                    : activeThread.kind === "dm"
-                      ? "Direct message"
-                      : "Channel history synced"}
-              </div>
-            </div>
-          </div>
-
-          <div
-            data-testid="chat-messages"
-            className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3 text-xs"
-          >
-            {activeMessages.length === 0 ? (
-              <p className="py-8 text-center text-[11px] text-muted">No messages yet. Say hello!</p>
-            ) : (
-              activeMessages.map((m) => (
-                <div
-                  key={m.id}
-                  className="flex flex-col gap-0.5 rounded-[var(--radius-sm)] bg-surface-subtle px-2.5 py-1.5"
-                >
-                  <div className="flex items-center justify-between gap-2 text-[10px] text-muted">
-                    <span className="truncate font-semibold text-fg">{m.displayName}</span>
-                    <span className="shrink-0 tabular-nums">
-                      {new Date(m.createdAt).toLocaleTimeString([], {
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })}
-                    </span>
-                  </div>
-                  <p className="break-words text-fg-subtle">{m.body}</p>
-                </div>
-              ))
-            )}
-            <div ref={endRef} />
-          </div>
-
-          {chatError && (
-            <p
-              role="alert"
-              className="border-t border-danger/30 bg-danger-soft px-3 py-1.5 text-[11px] text-danger"
-            >
-              {chatError}
-            </p>
-          )}
-
-          {activeThread.kind === "channel" && activeThread.readOnly ? (
-            <div className="border-t border-border bg-surface-subtle px-3 py-2.5 text-center text-[11px] text-muted">
-              Only the office owner and admins can post in #announcements.
-            </div>
-          ) : (
-            <form onSubmit={handleSubmit} className="flex gap-1.5 border-t border-border p-2.5">
-              <input
-                data-testid="chat-input"
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                maxLength={CHAT_MAX_LENGTH}
-                placeholder={
-                  activeThread.kind === "nearby"
-                    ? `Message ${zoneName}…`
-                    : activeThread.kind === "channel"
-                      ? `Message #${activeThread.label}…`
-                      : `Message ${activeThread.targetName}…`
-                }
-                aria-label="Chat message"
-                className="min-w-0 flex-1 rounded-[var(--radius-sm)] border border-border-strong bg-bg px-2.5 py-1.5 text-xs text-fg placeholder:text-muted focus:border-accent focus:outline-none"
-              />
-              <Button
-                type="submit"
-                size="sm"
-                variant="primary"
-                disabled={draft.trim() === ""}
-                aria-label="Send message"
-                className="h-8 w-8 shrink-0 px-0"
-              >
-                <Send className="h-3.5 w-3.5" />
-              </Button>
-            </form>
-          )}
-        </div>
-      ) : (
-        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-2.5 py-3 text-xs">
+      {/* Main content: smooth drill-down slide transition between Directory and Active Chat Thread */}
+      <div className="relative min-h-0 flex-1 overflow-hidden">
+        {/* Directory pane */}
+        <div
+          aria-hidden={inThread}
+          className={`absolute inset-0 flex flex-col gap-4 overflow-y-auto px-2.5 py-3 text-xs transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
+            inThread ? "pointer-events-none -translate-x-6 opacity-0" : "translate-x-0 opacity-100"
+          }`}
+        >
           {/* NEARBY section */}
           <section aria-label="Nearby">
             <div className="mb-1 flex items-center justify-between px-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted">
@@ -894,7 +803,128 @@ export function OfficeSidebar({
             </div>
           </section>
         </div>
-      )}
+
+        {/* Active chat thread pane (slides in smoothly from the right) */}
+        <div
+          aria-hidden={!inThread}
+          data-testid={inThread ? "sidebar-thread" : undefined}
+          className={`absolute inset-0 flex flex-col bg-surface transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
+            inThread
+              ? "translate-x-0 opacity-100"
+              : "pointer-events-none translate-x-full opacity-0"
+          }`}
+        >
+          {visibleThread && (
+            <>
+              <div className="flex items-center gap-2 border-b border-border px-3 py-2">
+                <button
+                  type="button"
+                  data-testid="thread-back"
+                  aria-label="Back to channels"
+                  tabIndex={inThread ? 0 : -1}
+                  onClick={() => onSelectThread(null)}
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--radius-sm)] text-muted transition hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                >
+                  <ArrowLeft className="h-4 w-4" />
+                </button>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-xs font-semibold text-fg">
+                    {visibleThread.kind === "nearby"
+                      ? `Nearby · ${zoneName}`
+                      : visibleThread.kind === "channel"
+                        ? `# ${visibleThread.label}`
+                        : visibleThread.targetName}
+                  </div>
+                  <div className="truncate text-[10px] text-muted">
+                    {visibleThread.kind === "nearby"
+                      ? `${nearbyPeople.length} in ${zoneName}`
+                      : visibleThread.kind === "channel" && visibleThread.readOnly
+                        ? "Only owners and admins can post"
+                        : visibleThread.kind === "dm"
+                          ? "Direct message"
+                          : "Channel history synced"}
+                  </div>
+                </div>
+              </div>
+
+              <div
+                data-testid={inThread ? "chat-messages" : undefined}
+                className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3 text-xs"
+              >
+                {activeMessages.length === 0 ? (
+                  <p className="py-8 text-center text-[11px] text-muted">
+                    No messages yet. Say hello!
+                  </p>
+                ) : (
+                  activeMessages.map((m) => (
+                    <div
+                      key={m.id}
+                      className="flex flex-col gap-0.5 rounded-[var(--radius-sm)] bg-surface-subtle px-2.5 py-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[10px] text-muted">
+                        <span className="truncate font-semibold text-fg">{m.displayName}</span>
+                        <span className="shrink-0 tabular-nums">
+                          {new Date(m.createdAt).toLocaleTimeString([], {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
+                        </span>
+                      </div>
+                      <p className="break-words text-fg-subtle">{m.body}</p>
+                    </div>
+                  ))
+                )}
+                <div ref={endRef} />
+              </div>
+
+              {chatError && (
+                <p
+                  role="alert"
+                  className="border-t border-danger/30 bg-danger-soft px-3 py-1.5 text-[11px] text-danger"
+                >
+                  {chatError}
+                </p>
+              )}
+
+              {visibleThread.kind === "channel" && visibleThread.readOnly ? (
+                <div className="border-t border-border bg-surface-subtle px-3 py-2.5 text-center text-[11px] text-muted">
+                  Only the office owner and admins can post in #announcements.
+                </div>
+              ) : (
+                <form onSubmit={handleSubmit} className="flex gap-1.5 border-t border-border p-2.5">
+                  <input
+                    data-testid={inThread ? "chat-input" : undefined}
+                    tabIndex={inThread ? 0 : -1}
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                    maxLength={CHAT_MAX_LENGTH}
+                    placeholder={
+                      visibleThread.kind === "nearby"
+                        ? `Message ${zoneName}…`
+                        : visibleThread.kind === "channel"
+                          ? `Message #${visibleThread.label}…`
+                          : `Message ${visibleThread.targetName}…`
+                    }
+                    aria-label="Chat message"
+                    className="min-w-0 flex-1 rounded-[var(--radius-sm)] border border-border-strong bg-bg px-2.5 py-1.5 text-xs text-fg placeholder:text-muted focus:border-accent focus:outline-none"
+                  />
+                  <Button
+                    type="submit"
+                    size="sm"
+                    variant="primary"
+                    tabIndex={inThread ? 0 : -1}
+                    disabled={draft.trim() === ""}
+                    aria-label="Send message"
+                    className="h-8 w-8 shrink-0 px-0"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                  </Button>
+                </form>
+              )}
+            </>
+          )}
+        </div>
+      </div>
     </aside>
   );
 }
