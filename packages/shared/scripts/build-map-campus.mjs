@@ -16,6 +16,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { deflateSync, inflateSync } from "node:zlib";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { buildSeatsObjectGroup } from "./seats-helper.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const TILES_META = JSON.parse(readFileSync(resolve(here, "../src/art/tilesV2.json"), "utf8"));
@@ -447,6 +448,87 @@ function buildCampusMap() {
     })),
   });
 
+  const areaObjects = [
+    rectObj(1, "Meeting room A", 36, 1, 43, 8, {
+      areaId: "room-a",
+      private: true,
+      spaceType: "meeting_small",
+      accent: "#1d4ed8",
+    }),
+    rectObj(2, "Meeting room B", 45, 1, 54, 8, {
+      areaId: "room-b",
+      private: true,
+      spaceType: "meeting_large",
+      accent: "#1d4ed8",
+    }),
+    rectObj(3, "Engineering", 1, 1, 11, 10, {
+      areaId: "open",
+      private: false,
+      spaceType: "team",
+      accent: "#2f6fed",
+    }),
+    rectObj(4, "Design", 13, 1, 22, 10, {
+      areaId: "open",
+      private: false,
+      spaceType: "team",
+      accent: "#c66527",
+    }),
+    rectObj(5, "Sales", 24, 1, 33, 10, {
+      areaId: "open",
+      private: false,
+      spaceType: "team",
+      accent: "#0ea5e9",
+    }),
+    rectObj(6, "Product", 1, 13, 11, 22, {
+      areaId: "open",
+      private: false,
+      spaceType: "team",
+      accent: "#3d5d82",
+    }),
+    rectObj(7, "People & HR", 1, 25, 11, 36, {
+      areaId: "open",
+      private: false,
+      spaceType: "team",
+      accent: "#7c3aed",
+    }),
+    rectObj(8, "Central Atrium", 14, 13, 33, 23, {
+      areaId: "open",
+      private: false,
+      spaceType: "lounge",
+      accent: "#947738",
+    }),
+    rectObj(9, "Operations", 36, 12, 44, 21, {
+      areaId: "open",
+      private: false,
+      spaceType: "team",
+      accent: "#409c62",
+    }),
+    rectObj(10, "Growth", 46, 12, 54, 21, {
+      areaId: "open",
+      private: false,
+      spaceType: "team",
+      accent: "#947738",
+    }),
+    rectObj(11, "Support", 36, 25, 44, 36, {
+      areaId: "open",
+      private: false,
+      spaceType: "team",
+      accent: "#ec4899",
+    }),
+    rectObj(12, "Town Hall", 46, 25, 54, 36, {
+      areaId: "open",
+      private: false,
+      spaceType: "town_hall",
+      accent: "#b45309",
+    }),
+    rectObj(13, "Reception", 14, 26, 33, 36, {
+      areaId: "open",
+      private: false,
+      spaceType: "reception",
+      accent: "#5b4128",
+    }),
+  ];
+
   return {
     compressionlevel: -1,
     height: H,
@@ -459,7 +541,7 @@ function buildCampusMap() {
     tilewidth: T,
     type: "map",
     version: "1.10",
-    nextlayerid: 9,
+    nextlayerid: 10,
     nextobjectid: 20,
     tilesets: [
       {
@@ -489,86 +571,7 @@ function buildCampusMap() {
         visible: true,
         x: 0,
         y: 0,
-        objects: [
-          rectObj(1, "Meeting room A", 36, 1, 43, 8, {
-            areaId: "room-a",
-            private: true,
-            spaceType: "meeting_small",
-            accent: "#1d4ed8",
-          }),
-          rectObj(2, "Meeting room B", 45, 1, 54, 8, {
-            areaId: "room-b",
-            private: true,
-            spaceType: "meeting_large",
-            accent: "#1d4ed8",
-          }),
-          rectObj(3, "Engineering", 1, 1, 11, 10, {
-            areaId: "open",
-            private: false,
-            spaceType: "team",
-            accent: "#2f6fed",
-          }),
-          rectObj(4, "Design", 13, 1, 22, 10, {
-            areaId: "open",
-            private: false,
-            spaceType: "team",
-            accent: "#c66527",
-          }),
-          rectObj(5, "Sales", 24, 1, 33, 10, {
-            areaId: "open",
-            private: false,
-            spaceType: "team",
-            accent: "#0ea5e9",
-          }),
-          rectObj(6, "Product", 1, 13, 11, 22, {
-            areaId: "open",
-            private: false,
-            spaceType: "team",
-            accent: "#3d5d82",
-          }),
-          rectObj(7, "People & HR", 1, 25, 11, 36, {
-            areaId: "open",
-            private: false,
-            spaceType: "team",
-            accent: "#7c3aed",
-          }),
-          rectObj(8, "Central Atrium", 14, 13, 33, 23, {
-            areaId: "open",
-            private: false,
-            spaceType: "lounge",
-            accent: "#947738",
-          }),
-          rectObj(9, "Operations", 36, 12, 44, 21, {
-            areaId: "open",
-            private: false,
-            spaceType: "team",
-            accent: "#409c62",
-          }),
-          rectObj(10, "Growth", 46, 12, 54, 21, {
-            areaId: "open",
-            private: false,
-            spaceType: "team",
-            accent: "#947738",
-          }),
-          rectObj(11, "Support", 36, 25, 44, 36, {
-            areaId: "open",
-            private: false,
-            spaceType: "team",
-            accent: "#ec4899",
-          }),
-          rectObj(12, "Town Hall", 46, 25, 54, 36, {
-            areaId: "open",
-            private: false,
-            spaceType: "town_hall",
-            accent: "#b45309",
-          }),
-          rectObj(13, "Reception", 14, 26, 33, 36, {
-            areaId: "open",
-            private: false,
-            spaceType: "reception",
-            accent: "#5b4128",
-          }),
-        ],
+        objects: areaObjects,
       },
       {
         id: 7,
@@ -608,6 +611,7 @@ function buildCampusMap() {
           },
         ],
       },
+      buildSeatsObjectGroup({ W, H, T, IDX, chairs, furniture, walls, areas: areaObjects }),
     ],
   };
 }

@@ -29,6 +29,7 @@ export interface HudInfo {
   y: number;
   zone: string;
   areaId: string;
+  seatId: string;
   people: number;
   zoom?: number;
   /** Where the other avatars are drawn, for the HUD and tests. */

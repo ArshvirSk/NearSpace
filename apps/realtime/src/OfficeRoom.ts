@@ -40,6 +40,7 @@ import {
   postureMessageSchema,
   profileUpdateSchema,
   resolveOfficeSlots,
+  seatClaimSchema,
   slotAt,
   speakingMessageSchema,
   statusMessageSchema,
@@ -58,6 +59,7 @@ import {
   type OfficeMap,
   type ProfileUpdatedPayload,
   type RemovedPayload,
+  type SeatDeniedPayload,
   type ServerErrorPayload,
   type ShareDeniedPayload,
   type ShareGrantedPayload,
@@ -236,6 +238,35 @@ export function createOfficeRoom(
       return Boolean(slot && this.admittedPasses.get(sessionId)?.has(slot.id));
     }
 
+    private releaseSeat(sessionId: string, snapToApproach = false) {
+      const player = this.state.players.get(sessionId);
+      const seatId = player?.seatId;
+      if (!player || !seatId) return;
+      if (this.state.seats.get(seatId) === sessionId) {
+        this.state.seats.delete(seatId);
+      }
+      player.seatId = "";
+      if (player.posture === "sit" || player.posture === "type") {
+        player.posture = "stand";
+      }
+      if (snapToApproach) {
+        const map = this.currentMap();
+        const seat = map.seats.find((s) => s.id === seatId);
+        if (seat && (seat.approachX !== seat.x || seat.approachY !== seat.y)) {
+          player.x = seat.approachX;
+          player.y = seat.approachY;
+          const motion = this.motion.get(sessionId);
+          const client = this.clients.find((c) => c.sessionId === sessionId);
+          if (motion && client) {
+            motion.epoch += 1;
+            motion.budget = createMoveBudget(Date.now());
+            const fix: MoveCorrection = { epoch: motion.epoch, x: player.x, y: player.y };
+            client.send(MSG.moveCorrect, fix);
+          }
+        }
+      }
+    }
+
     /** Moves any player left in a blocked tile or newly restricted team-only slot back to reception,
      *  and updates areaId if a slot changed between open/closed/focus/town_hall. */
     private relocateStrandedPlayers() {
@@ -247,11 +278,15 @@ export function createOfficeRoom(
         if (!player || !motion) continue;
 
         const standingSlot = slotAt(slots, player.x, player.y);
+        const activeSeat = player.seatId ? map.seats.find((s) => s.id === player.seatId) : null;
+        const posBlocked = activeSeat
+          ? isBoxBlocked(map, activeSeat.approachX, activeSeat.approachY)
+          : isBoxBlocked(map, player.x, player.y);
         const invalid =
-          isBoxBlocked(map, player.x, player.y) ||
-          !this.canSessionEnterSlot(client.sessionId, player, standingSlot);
+          posBlocked || !this.canSessionEnterSlot(client.sessionId, player, standingSlot);
 
         if (invalid) {
+          this.releaseSeat(client.sessionId, false);
           const taken = [...this.state.players.entries()]
             .filter(([id]) => id !== client.sessionId)
             .map(([, p]) => ({ x: p.x, y: p.y }));
@@ -702,6 +737,7 @@ export function createOfficeRoom(
           if (last === undefined || now - last < idleTimeoutMs) continue;
           const player = this.state.players.get(client.sessionId);
           this.forcedDisconnects.add(client.sessionId);
+          this.releaseSeat(client.sessionId, false);
           if (player) {
             this.releaseShare(client.sessionId, player.userId, player.areaId, true);
             this.evictMedia(client.sessionId, player.userId, player.areaId);
@@ -900,13 +936,15 @@ export function createOfficeRoom(
         this.touch(client.sessionId);
 
         const map = this.currentMap();
-        const result = validateMove(
-          map,
-          motion.budget,
-          { x: player.x, y: player.y },
-          { x: msg.x, y: msg.y },
-          Date.now(),
-        );
+        // If standing up from a seat (including a blocking sofa tile), release the seat first
+        // and validate movement from the seat's open approach tile.
+        let origin = { x: player.x, y: player.y };
+        if (player.seatId && msg.moving) {
+          const prevSeat = map.seats.find((s) => s.id === player.seatId);
+          this.releaseSeat(client.sessionId, false);
+          if (prevSeat) origin = { x: prevSeat.approachX, y: prevSeat.approachY };
+        }
+        const result = validateMove(map, motion.budget, origin, { x: msg.x, y: msg.y }, Date.now());
         if (!result.ok) {
           motion.epoch += 1;
           const fix: MoveCorrection = { epoch: motion.epoch, x: player.x, y: player.y };
@@ -959,6 +997,84 @@ export function createOfficeRoom(
         player.posture = parsed.data.posture;
         if (parsed.data.direction) player.direction = parsed.data.direction;
         if (parsed.data.posture !== "stand") player.moving = false;
+      });
+
+      this.onMessage(MSG.seatClaim, (client, raw: unknown) => {
+        const parsed = seatClaimSchema.safeParse(raw);
+        if (!parsed.success) return;
+        const player = this.state.players.get(client.sessionId);
+        const motion = this.motion.get(client.sessionId);
+        if (!player || !motion) return;
+        this.touch(client.sessionId);
+
+        const map = this.currentMap();
+        const seat = map.seats.find((s) => s.id === parsed.data.seatId);
+        if (!seat) {
+          const denied: SeatDeniedPayload = { seatId: parsed.data.seatId, reason: "not_found" };
+          client.send(MSG.seatDenied, denied);
+          return;
+        }
+
+        const slots = this.currentSlots();
+        const destSlot = slotAt(slots, seat.x, seat.y);
+        if (!this.canSessionEnterSlot(client.sessionId, player, destSlot)) {
+          const denied: SeatDeniedPayload = { seatId: seat.id, reason: "restricted" };
+          client.send(MSG.seatDenied, denied);
+          return;
+        }
+
+        const distApproach = Math.hypot(player.x - seat.approachX, player.y - seat.approachY);
+        const distCenter = Math.hypot(player.x - seat.x, player.y - seat.y);
+        if (Math.min(distApproach, distCenter) > 84) {
+          const denied: SeatDeniedPayload = { seatId: seat.id, reason: "too_far" };
+          client.send(MSG.seatDenied, denied);
+          return;
+        }
+
+        // Atomic single-occupant seat claim
+        const currentOccupant = this.state.seats.get(seat.id);
+        if (currentOccupant && currentOccupant !== client.sessionId) {
+          const occupantName = this.state.players.get(currentOccupant)?.name;
+          const denied: SeatDeniedPayload = {
+            seatId: seat.id,
+            reason: "taken",
+            ...(occupantName ? { occupantName } : {}),
+          };
+          client.send(MSG.seatDenied, denied);
+          return;
+        }
+
+        // Release any previous seat held by this player
+        if (player.seatId && player.seatId !== seat.id) {
+          this.releaseSeat(client.sessionId, false);
+        }
+
+        const prevArea = player.areaId;
+        const nextArea = effectiveAreaAt(map, slots, seat.x, seat.y).areaId;
+        this.state.seats.set(seat.id, client.sessionId);
+        player.seatId = seat.id;
+        player.x = seat.x;
+        player.y = seat.y;
+        player.direction = seat.facing;
+        player.moving = false;
+        player.posture = seat.kind === "desk" ? "type" : "sit";
+        player.areaId = nextArea;
+        motion.epoch += 1;
+        motion.budget = createMoveBudget(Date.now());
+        const fix: MoveCorrection = { epoch: motion.epoch, x: seat.x, y: seat.y };
+        client.send(MSG.moveCorrect, fix);
+
+        if (nextArea !== prevArea) {
+          this.releaseShare(client.sessionId, player.userId, prevArea, false);
+          this.evictMedia(client.sessionId, player.userId, prevArea);
+          void this.sendChatHistory(client, "area", nextArea);
+        }
+      });
+
+      this.onMessage(MSG.seatLeave, (client) => {
+        if (!this.state.players.has(client.sessionId)) return;
+        this.touch(client.sessionId);
+        this.releaseSeat(client.sessionId, true);
       });
 
       this.onMessage(MSG.emote, (client, raw: unknown) => {
@@ -1448,6 +1564,7 @@ export function createOfficeRoom(
             restoredSpot = { x: existing.x, y: existing.y };
           }
           this.forcedDisconnects.add(oldSid);
+          this.releaseSeat(oldSid, false);
           const pending = this.pendingReconnections.get(oldSid);
           if (pending) {
             this.pendingReconnections.delete(oldSid);
@@ -1509,6 +1626,7 @@ export function createOfficeRoom(
       if (this.forcedDisconnects.has(client.sessionId)) return;
       const dropped = this.state.players.get(client.sessionId);
       if (!dropped) return;
+      this.releaseSeat(client.sessionId, false);
       dropped.emote = "";
       dropped.voiceLevel = 0;
       const deferred = this.allowReconnection(client, reconnectWindowS);
@@ -1539,6 +1657,7 @@ export function createOfficeRoom(
     }
 
     override onLeave(client: Client, code?: number) {
+      this.releaseSeat(client.sessionId, false);
       this.pendingReconnections.delete(client.sessionId);
       this.admittedPasses.delete(client.sessionId);
       const et = this.emoteTimers.get(client.sessionId);

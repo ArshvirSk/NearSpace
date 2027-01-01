@@ -16,6 +16,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { deflateSync, inflateSync } from "node:zlib";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { buildSeatsObjectGroup } from "./seats-helper.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const TILES_META = JSON.parse(readFileSync(resolve(here, "../src/art/tilesV2.json"), "utf8"));
@@ -252,7 +253,7 @@ function buildStudioMap() {
     tiledversion: "1.10.2",
     type: "map",
     version: "2.0",
-    nextlayerid: 9,
+    nextlayerid: 10,
     nextobjectid: 12,
     tilesets: [
       {
@@ -362,6 +363,53 @@ function buildStudioMap() {
           },
         ],
       },
+      buildSeatsObjectGroup({
+        W,
+        H,
+        T,
+        IDX,
+        chairs,
+        furniture,
+        walls,
+        areas: [
+          rectObj(1, "Meeting room A", 19, 1, 24, 8, {
+            areaId: "room-a",
+            private: true,
+            spaceType: "meeting_small",
+            accent: "#1d4ed8",
+          }),
+          rectObj(2, "Engineering", 1, 1, 7, 8, {
+            areaId: "open",
+            private: false,
+            spaceType: "team",
+            accent: "#2f6fed",
+          }),
+          rectObj(3, "Design", 1, 11, 7, 16, {
+            areaId: "open",
+            private: false,
+            spaceType: "team",
+            accent: "#c66527",
+          }),
+          rectObj(4, "Central Lounge", 10, 2, 16, 9, {
+            areaId: "open",
+            private: false,
+            spaceType: "lounge",
+            accent: "#947738",
+          }),
+          rectObj(5, "Coffee Bar", 19, 12, 24, 16, {
+            areaId: "open",
+            private: false,
+            spaceType: "cafeteria",
+            accent: "#947738",
+          }),
+          rectObj(6, "Reception", 10, 12, 16, 16, {
+            areaId: "open",
+            private: false,
+            spaceType: "reception",
+            accent: "#5b4128",
+          }),
+        ],
+      }),
     ],
   };
 }

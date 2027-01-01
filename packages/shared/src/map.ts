@@ -2,7 +2,7 @@ import officeJson from "./map/office-v2.json";
 import studioJson from "./map/studio.json";
 import campusJson from "./map/campus.json";
 import { PLAYER_HALF_SIZE, TILE_SIZE } from "./constants";
-import type { TemplateId } from "./protocol";
+import type { Direction, TemplateId } from "./protocol";
 
 export interface Vec2 {
   x: number;
@@ -52,6 +52,20 @@ export interface DoorRect {
   height: number;
 }
 
+export type SeatKind = "desk" | "meeting" | "sofa" | "lounge" | "bistro" | "audience";
+
+export interface SeatDef {
+  id: string;
+  x: number;
+  y: number;
+  approachX: number;
+  approachY: number;
+  facing: Direction;
+  kind: SeatKind;
+  deskTx?: number;
+  deskTy?: number;
+}
+
 export interface OfficeMap {
   tilesWide: number;
   tilesHigh: number;
@@ -61,6 +75,7 @@ export interface OfficeMap {
   blocked: Uint8Array;
   areas: AreaRect[];
   doors: DoorRect[];
+  seats: SeatDef[];
   spawn: Vec2;
 }
 
@@ -74,6 +89,7 @@ export function parseOfficeMap(json: TiledMapJson): OfficeMap {
   const blocked = new Uint8Array(json.width * json.height);
   const areas: AreaRect[] = [];
   const doors: DoorRect[] = [];
+  const seats: SeatDef[] = [];
   let spawn: Vec2 | undefined;
 
   for (const layer of json.layers) {
@@ -113,6 +129,42 @@ export function parseOfficeMap(json: TiledMapJson): OfficeMap {
     } else if (layer.type === "objectgroup" && layer.name === "spawn") {
       const p = layer.objects.find((o) => o.name === "spawn");
       if (p) spawn = { x: p.x, y: p.y };
+    } else if (layer.type === "objectgroup" && layer.name === "seats") {
+      for (const o of layer.objects) {
+        const prop = (n: string) => o.properties?.find((p) => p.name === n)?.value;
+        const rawFacing = String(prop("facing") ?? "down");
+        const facing: Direction =
+          rawFacing === "up" ||
+          rawFacing === "down" ||
+          rawFacing === "left" ||
+          rawFacing === "right"
+            ? rawFacing
+            : "down";
+        const rawKind = String(prop("kind") ?? "lounge");
+        const kind: SeatKind =
+          rawKind === "desk" ||
+          rawKind === "meeting" ||
+          rawKind === "sofa" ||
+          rawKind === "lounge" ||
+          rawKind === "bistro" ||
+          rawKind === "audience"
+            ? rawKind
+            : "lounge";
+        const approachX = Number(prop("approachX") ?? o.x);
+        const approachY = Number(prop("approachY") ?? o.y);
+        const deskTx = prop("deskTx");
+        const deskTy = prop("deskTy");
+        seats.push({
+          id: String(prop("seatId") ?? o.name),
+          x: o.x,
+          y: o.y,
+          approachX: Number.isFinite(approachX) ? approachX : o.x,
+          approachY: Number.isFinite(approachY) ? approachY : o.y,
+          facing,
+          kind,
+          ...(typeof deskTx === "number" && typeof deskTy === "number" ? { deskTx, deskTy } : {}),
+        });
+      }
     }
   }
   if (!spawn) throw new Error("map has no spawn point");
@@ -124,6 +176,7 @@ export function parseOfficeMap(json: TiledMapJson): OfficeMap {
     blocked,
     areas,
     doors,
+    seats,
     spawn,
   };
 }
@@ -183,4 +236,39 @@ export function zoneNameAt(map: OfficeMap, x: number, y: number): string {
     if (x >= a.x && x < a.x + a.width && y >= a.y && y < a.y + a.height) return a.name;
   }
   return "Open floor";
+}
+
+/** Finds the seat whose center is within `radius` px of `(x, y)`. */
+export function seatAt(map: OfficeMap, x: number, y: number, radius = 18): SeatDef | null {
+  let best: SeatDef | null = null;
+  let bestDist = radius;
+  for (const s of map.seats) {
+    const d = Math.hypot(s.x - x, s.y - y);
+    if (d <= bestDist) {
+      bestDist = d;
+      best = s;
+    }
+  }
+  return best;
+}
+
+/** Finds the nearest seat within `maxDist` px of `(x, y)`, optionally skipping occupied seats. */
+export function nearestSeat(
+  map: OfficeMap,
+  x: number,
+  y: number,
+  maxDist = 72,
+  isOccupied?: (seatId: string) => boolean,
+): SeatDef | null {
+  let best: SeatDef | null = null;
+  let bestDist = maxDist;
+  for (const s of map.seats) {
+    if (isOccupied?.(s.id)) continue;
+    const d = Math.hypot(s.x - x, s.y - y);
+    if (d <= bestDist) {
+      bestDist = d;
+      best = s;
+    }
+  }
+  return best;
 }

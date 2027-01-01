@@ -16,6 +16,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { deflateSync, inflateSync } from "node:zlib";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { buildSeatsObjectGroup } from "./seats-helper.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const TILES_META = JSON.parse(readFileSync(resolve(here, "../src/art/tilesV2.json"), "utf8"));
@@ -407,6 +408,75 @@ function buildCompanyMap() {
     })),
   });
 
+  const areaObjects = [
+    rectObj(1, "Meeting room A", 30, 1, 36, 8, {
+      areaId: "room-a",
+      private: true,
+      spaceType: "meeting_small",
+      accent: "#1d4ed8",
+    }),
+    rectObj(2, "Meeting room B", 38, 1, 46, 8, {
+      areaId: "room-b",
+      private: true,
+      spaceType: "meeting_large",
+      accent: "#1d4ed8",
+    }),
+    rectObj(3, "Engineering", 1, 1, 13, 12, {
+      areaId: "open",
+      private: false,
+      spaceType: "team",
+      accent: "#2f6fed",
+    }),
+    rectObj(4, "Design", 15, 1, 27, 11, {
+      areaId: "open",
+      private: false,
+      spaceType: "team",
+      accent: "#c66527",
+    }),
+    rectObj(5, "Product", 1, 16, 13, 23, {
+      areaId: "open",
+      private: false,
+      spaceType: "team",
+      accent: "#3d5d82",
+    }),
+    rectObj(6, "Operations", 1, 25, 13, 30, {
+      areaId: "open",
+      private: false,
+      spaceType: "team",
+      accent: "#947738",
+    }),
+    rectObj(7, "Central Lounge", 16, 14, 27, 20, {
+      areaId: "open",
+      private: false,
+      spaceType: "lounge",
+      accent: "#947738",
+    }),
+    rectObj(8, "Focus Zone", 30, 13, 36, 21, {
+      areaId: "open",
+      private: false,
+      spaceType: "focus",
+      accent: "#409c62",
+    }),
+    rectObj(9, "Cafeteria", 38, 13, 46, 22, {
+      areaId: "open",
+      private: false,
+      spaceType: "cafeteria",
+      accent: "#947738",
+    }),
+    rectObj(10, "Lounge", 30, 24, 46, 30, {
+      areaId: "open",
+      private: false,
+      spaceType: "lounge",
+      accent: "#c66527",
+    }),
+    rectObj(11, "Reception", 15, 23, 27, 30, {
+      areaId: "open",
+      private: false,
+      spaceType: "reception",
+      accent: "#5b4128",
+    }),
+  ];
+
   return {
     compressionlevel: -1,
     height: H,
@@ -419,7 +489,7 @@ function buildCompanyMap() {
     tilewidth: T,
     type: "map",
     version: "1.10",
-    nextlayerid: 9,
+    nextlayerid: 10,
     nextobjectid: 16,
     tilesets: [
       {
@@ -449,74 +519,7 @@ function buildCompanyMap() {
         visible: true,
         x: 0,
         y: 0,
-        objects: [
-          rectObj(1, "Meeting room A", 30, 1, 36, 8, {
-            areaId: "room-a",
-            private: true,
-            spaceType: "meeting_small",
-            accent: "#1d4ed8",
-          }),
-          rectObj(2, "Meeting room B", 38, 1, 46, 8, {
-            areaId: "room-b",
-            private: true,
-            spaceType: "meeting_large",
-            accent: "#1d4ed8",
-          }),
-          rectObj(3, "Engineering", 1, 1, 13, 12, {
-            areaId: "open",
-            private: false,
-            spaceType: "team",
-            accent: "#2f6fed",
-          }),
-          rectObj(4, "Design", 15, 1, 27, 11, {
-            areaId: "open",
-            private: false,
-            spaceType: "team",
-            accent: "#c66527",
-          }),
-          rectObj(5, "Product", 1, 16, 13, 23, {
-            areaId: "open",
-            private: false,
-            spaceType: "team",
-            accent: "#3d5d82",
-          }),
-          rectObj(6, "Operations", 1, 25, 13, 30, {
-            areaId: "open",
-            private: false,
-            spaceType: "team",
-            accent: "#947738",
-          }),
-          rectObj(7, "Central Lounge", 16, 14, 27, 20, {
-            areaId: "open",
-            private: false,
-            spaceType: "lounge",
-            accent: "#947738",
-          }),
-          rectObj(8, "Focus Zone", 30, 13, 36, 21, {
-            areaId: "open",
-            private: false,
-            spaceType: "focus",
-            accent: "#409c62",
-          }),
-          rectObj(9, "Cafeteria", 38, 13, 46, 22, {
-            areaId: "open",
-            private: false,
-            spaceType: "cafeteria",
-            accent: "#947738",
-          }),
-          rectObj(10, "Lounge", 30, 24, 46, 30, {
-            areaId: "open",
-            private: false,
-            spaceType: "lounge",
-            accent: "#c66527",
-          }),
-          rectObj(11, "Reception", 15, 23, 27, 30, {
-            areaId: "open",
-            private: false,
-            spaceType: "reception",
-            accent: "#5b4128",
-          }),
-        ],
+        objects: areaObjects,
       },
       {
         id: 7,
@@ -556,6 +559,7 @@ function buildCompanyMap() {
           },
         ],
       },
+      buildSeatsObjectGroup({ W, H, T, IDX, chairs, furniture, walls, areas: areaObjects }),
     ],
   };
 }

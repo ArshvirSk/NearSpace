@@ -16,6 +16,7 @@ export const PlayerState = schema(
     isOwner: t.boolean().default(false),
     isSpeaker: t.boolean().default(false),
     posture: t.string().default("stand"),
+    seatId: t.string().default(""),
     emote: t.string().default(""),
     emoteSeq: t.number().default(0),
     voiceLevel: t.number().default(0),
@@ -29,6 +30,8 @@ export const OfficeState = schema(
     players: t.map(PlayerState),
     /** Maps areaId ("open", "room-a", "room-b") -> sessionId of the active screen sharer. */
     shares: t.map("string"),
+    /** Maps seatId -> sessionId of the occupant (claimed atomically on the server). */
+    seats: t.map("string"),
   },
   "OfficeState",
 );

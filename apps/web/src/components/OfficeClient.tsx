@@ -29,6 +29,7 @@ import {
   type ProfileUpdatedPayload,
   type PublicTeamInfo,
   type RemovedPayload,
+  type SeatDeniedPayload,
   type ServerErrorPayload,
   type Status,
   type TemplateId,
@@ -947,6 +948,15 @@ function Office({
       }
       showToast(payload.message);
     });
+    const offSeatDenied = room.onMessage(MSG.seatDenied, (payload: SeatDeniedPayload) => {
+      if (payload.reason === "taken") {
+        showToast(payload.occupantName ? `Seat taken by ${payload.occupantName}` : "Seat taken");
+      } else if (payload.reason === "restricted") {
+        showToast("You don't have access to that room.");
+      } else if (payload.reason === "too_far") {
+        showToast("Move closer to take that seat.");
+      }
+    });
     const offRemoved = room.onMessage(MSG.removed, (p: RemovedPayload) => {
       kickedRef.current = true;
       onRemoved(p.reason);
@@ -1008,6 +1018,7 @@ function Office({
       offConfig();
       offKnockIn();
       offKnockRes();
+      offSeatDenied();
       offRemoved();
       offIdle();
       game?.destroy(true);
@@ -1211,6 +1222,7 @@ function Office({
             data-x={hud?.x ?? ""}
             data-y={hud?.y ?? ""}
             data-area={hud?.areaId ?? ""}
+            data-seat={hud?.seatId ?? ""}
             data-people={hud?.people ?? ""}
             data-others={JSON.stringify(hud?.others ?? [])}
             className="pointer-events-auto flex min-w-0 items-center gap-2 rounded-2xl border border-white/15 bg-zinc-900/90 px-3.5 py-2 text-xs shadow-xl backdrop-blur-md"
