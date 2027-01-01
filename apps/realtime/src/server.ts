@@ -122,6 +122,30 @@ export function buildServer(options: BuildServerOptions = {}) {
       });
     }
     if (!store.isConfigured()) {
+      // Check seeded/in-memory offices first (e.g. NEARSPACE_TEST_DB=1 studio-test).
+      const seeded = await store.findOfficeByInviteCode(parsed.data);
+      if (seeded) {
+        const teams = (await store.listTeams(seeded.id)).map(toPublicTeam);
+        const roomId = await ensureOfficeRoom(seeded);
+        return new Response(
+          JSON.stringify({
+            officeId: seeded.id,
+            roomId,
+            name: seeded.name,
+            isDemo: seeded.isDemo,
+            templateId: seeded.templateId,
+            floorTheme: seeded.floorTheme,
+            maxPeople: seeded.maxPeople,
+            layoutConfig: seeded.layoutConfig ?? EMPTY_LAYOUT_CONFIG,
+            authRequired: false,
+            teams,
+            rememberedMember: null,
+            isBlocked: false,
+          }),
+          { status: 200, headers },
+        );
+      }
+
       // Local dev fallback when Supabase is not configured.
       const roomId = await ensureOfficeRoom({
         id: MAIN_OFFICE_ID,

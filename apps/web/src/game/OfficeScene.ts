@@ -195,6 +195,7 @@ export class OfficeScene extends Phaser.Scene {
     this.teams = data.teams ?? [];
     this.layoutConfig = data.layoutConfig ?? { slots: {} };
     this.resolvedSlots = resolveOfficeSlots(this.templateId, this.layoutConfig, this.teams);
+    this.baseZoom = this.templateId === "studio" ? 2.15 : 1.45;
   }
 
   preload() {
@@ -220,7 +221,22 @@ export class OfficeScene extends Phaser.Scene {
     const map = this.activeMap();
     const zX = this.scale.width / map.widthPx;
     const zY = this.scale.height / map.heightPx;
+    if (this.templateId === "studio") {
+      return Math.min(zX, zY);
+    }
     return Math.max(zX, zY, 1);
+  }
+
+  private updateCameraBoundsForZoom(zoom: number) {
+    const cam = this.cameras.main;
+    const map = this.activeMap();
+    const viewW = cam.width / zoom;
+    const viewH = cam.height / zoom;
+    const bx = viewW > map.widthPx ? -(viewW - map.widthPx) / 2 : 0;
+    const bw = Math.max(map.widthPx, viewW);
+    const by = viewH > map.heightPx ? -(viewH - map.heightPx) / 2 : 0;
+    const bh = Math.max(map.heightPx, viewH);
+    cam.setBounds(bx, by, bw, bh);
   }
 
   private applyZoom(immediate = false) {
@@ -230,6 +246,7 @@ export class OfficeScene extends Phaser.Scene {
     const maxOffset = 3.2 - base;
     this.userZoomOffset = Math.max(minOffset, Math.min(maxOffset, this.userZoomOffset));
     this.targetZoom = Math.max(minZ, Math.min(3.2, base + this.userZoomOffset));
+    this.updateCameraBoundsForZoom(this.targetZoom);
     if (immediate) {
       this.cameras.main.setZoom(this.targetZoom);
     }
@@ -241,15 +258,24 @@ export class OfficeScene extends Phaser.Scene {
     const halfH = cam.height / 2;
     const viewW = cam.width / cam.zoom;
     const viewH = cam.height / cam.zoom;
-    const minX = viewW / 2 - halfW;
     const map = this.activeMap();
-    const maxX = Math.max(minX, map.widthPx - viewW / 2 - halfW);
-    const minY = viewH / 2 - halfH;
-    const maxY = Math.max(minY, map.heightPx - viewH / 2 - halfH);
-    return {
-      x: Math.max(minX, Math.min(maxX, sx)),
-      y: Math.max(minY, Math.min(maxY, sy)),
-    };
+    let x: number;
+    if (viewW >= map.widthPx) {
+      x = map.widthPx / 2 - halfW;
+    } else {
+      const minX = viewW / 2 - halfW;
+      const maxX = map.widthPx - viewW / 2 - halfW;
+      x = Math.max(minX, Math.min(maxX, sx));
+    }
+    let y: number;
+    if (viewH >= map.heightPx) {
+      y = map.heightPx / 2 - halfH;
+    } else {
+      const minY = viewH / 2 - halfH;
+      const maxY = map.heightPx - viewH / 2 - halfH;
+      y = Math.max(minY, Math.min(maxY, sy));
+    }
+    return { x, y };
   }
 
   private resumeFollow() {
@@ -448,7 +474,7 @@ export class OfficeScene extends Phaser.Scene {
     this.cameras.main.setBackgroundColor(THEME_BG[this.currentTheme]);
     this.cameras.main.roundPixels = true;
     this.baseZoom =
-      this.templateId === "studio" ? 1.65 : this.templateId === "campus" ? 1.35 : 1.45;
+      this.templateId === "studio" ? 2.15 : this.templateId === "campus" ? 1.35 : 1.45;
     this.applyZoom(true);
     this.scale.on("resize", () => this.applyZoom(true));
 
@@ -860,8 +886,10 @@ export class OfficeScene extends Phaser.Scene {
         this.privateLabels.set(s.areaId, sign);
         this.slotLabels.set(s.id, sign);
       } else if (s.spaceType === "reception") {
+        const recX = this.templateId === "studio" ? s.x + s.width / 2 : s.x + 3.5 * TILE_SIZE;
+        const recY = this.templateId === "studio" ? s.y + 2.45 * TILE_SIZE : s.y + 1.15 * TILE_SIZE;
         const sign = this.add
-          .text(s.x + 3.5 * TILE_SIZE, s.y + 1.15 * TILE_SIZE, `${this.officeName} · RECEPTION`, {
+          .text(recX, recY, `${this.officeName} · RECEPTION`, {
             fontFamily: "system-ui, sans-serif",
             fontSize: "9.5px",
             fontStyle: "bold",
@@ -889,16 +917,28 @@ export class OfficeScene extends Phaser.Scene {
         this.slotLabels.set(s.id, sign);
       } else {
         const labelY =
-          s.spaceType === "lounge" || s.spaceType === "town_hall"
-            ? s.y + 12
-            : s.spaceType === "cafeteria"
-              ? s.y + 10
-              : s.id === "team-3"
-                ? s.y + 28
-                : s.y + 42;
+          this.templateId === "studio"
+            ? s.spaceType === "cafeteria"
+              ? s.y + 1.2 * TILE_SIZE
+              : s.id === "team-1"
+                ? s.y + 10
+                : s.id === "team-2"
+                  ? s.y + 14
+                  : s.y + 12
+            : s.spaceType === "lounge" || s.spaceType === "town_hall"
+              ? s.y + 12
+              : s.spaceType === "cafeteria"
+                ? s.y + 10
+                : s.id === "team-3"
+                  ? s.y + 28
+                  : s.y + 42;
+        const labelX =
+          this.templateId === "studio" && s.id === "team-1"
+            ? s.x + 4.35 * TILE_SIZE
+            : s.x + s.width / 2;
         const suffix = s.isClosed ? (s.accessMode === "team_only" ? " · LOCKED" : " · CLOSED") : "";
         const sign = this.add
-          .text(s.x + s.width / 2, labelY, `${s.name.toUpperCase()}${suffix}`, {
+          .text(labelX, labelY, `${s.name.toUpperCase()}${suffix}`, {
             fontFamily: "system-ui, sans-serif",
             fontSize: "9.5px",
             fontStyle: "bold",
