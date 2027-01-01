@@ -347,11 +347,10 @@ export class OfficeScene extends Phaser.Scene {
     const map = this.activeMap();
     const viewW = cam.width / zoom;
     const viewH = cam.height / zoom;
-    const bx = viewW > map.widthPx ? -(viewW - map.widthPx) / 2 : 0;
-    const bw = Math.max(map.widthPx, viewW);
-    const by = viewH > map.heightPx ? -(viewH - map.heightPx) / 2 : 0;
-    const bh = Math.max(map.heightPx, viewH);
-    cam.setBounds(bx, by, bw, bh);
+    // Generous overscroll padding on all 4 sides keeps the player centred even at office edges.
+    const padX = viewW / 2;
+    const padY = viewH / 2;
+    cam.setBounds(-padX, -padY, map.widthPx + padX * 2, map.heightPx + padY * 2);
   }
 
   private applyZoom(immediate = false) {
@@ -371,26 +370,16 @@ export class OfficeScene extends Phaser.Scene {
     const cam = this.cameras.main;
     const halfW = cam.width / 2;
     const halfH = cam.height / 2;
-    const viewW = cam.width / cam.zoom;
-    const viewH = cam.height / cam.zoom;
     const map = this.activeMap();
-    let x: number;
-    if (viewW >= map.widthPx) {
-      x = map.widthPx / 2 - halfW;
-    } else {
-      const minX = viewW / 2 - halfW;
-      const maxX = map.widthPx - viewW / 2 - halfW;
-      x = Math.max(minX, Math.min(maxX, sx));
-    }
-    let y: number;
-    if (viewH >= map.heightPx) {
-      y = map.heightPx / 2 - halfH;
-    } else {
-      const minY = viewH / 2 - halfH;
-      const maxY = map.heightPx - viewH / 2 - halfH;
-      y = Math.max(minY, Math.min(maxY, sy));
-    }
-    return { x, y };
+    // Allow camera centre to reach all 4 edges of the office floor (matching overscroll bounds).
+    const minX = -halfW;
+    const maxX = map.widthPx - halfW;
+    const minY = -halfH;
+    const maxY = map.heightPx - halfH;
+    return {
+      x: Math.max(minX, Math.min(maxX, sx)),
+      y: Math.max(minY, Math.min(maxY, sy)),
+    };
   }
 
   private resumeFollow() {
@@ -733,14 +722,21 @@ export class OfficeScene extends Phaser.Scene {
     );
     this.placeFigure(this.me, this.pos.x, this.pos.y);
 
-    // 10. Camera fills 100% of window, follows avatar smoothly with zoom controls
-    this.cameras.main.setBounds(0, 0, map.widthPx, map.heightPx);
+    // 10. Camera follows avatar smoothly, with overscroll padding so the avatar stays centred at edges
+    this.baseZoom =
+      this.templateId === "studio" ? 2.15 : this.templateId === "campus" ? 1.35 : 1.45;
+    this.updateCameraBoundsForZoom(this.baseZoom);
     this.cameras.main.centerOn(this.pos.x, this.pos.y);
     this.cameras.main.startFollow(this.me.sprite, true, 0.14, 0.14);
     this.cameras.main.setBackgroundColor(THEME_BG[this.currentTheme]);
     this.cameras.main.roundPixels = true;
-    this.baseZoom =
-      this.templateId === "studio" ? 2.15 : this.templateId === "campus" ? 1.35 : 1.45;
+
+    // Subtle drop shadow framing the office floor inside the surrounding whitespace
+    const floorShadow = this.add.graphics().setDepth(-1);
+    floorShadow.fillStyle(0x0f172a, 0.14);
+    floorShadow.fillRoundedRect(-4, 6, map.widthPx + 8, map.heightPx + 8, 8);
+    floorShadow.lineStyle(2, 0x0f172a, 0.18);
+    floorShadow.strokeRect(0, 0, map.widthPx, map.heightPx);
     this.applyZoom(true);
     this.scale.on("resize", () => this.applyZoom(true));
 
