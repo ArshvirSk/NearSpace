@@ -1,18 +1,23 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Emote, Status } from "@nearspace/shared";
 import {
   Check,
   ChevronUp,
   CircleDot,
+  Hand,
+  Heart,
   LayoutGrid,
   LogOut,
   Mic,
   MicOff,
   MonitorUp,
+  Music2,
+  PartyPopper,
   PictureInPicture2,
   Smile,
+  ThumbsUp,
   Video,
   VideoOff,
 } from "lucide-react";
@@ -64,13 +69,41 @@ const STATUS_LABEL: Record<Status, string> = {
   away: "Away",
 };
 
-const REACTIONS: { emote: Emote; emoji: string; label: string }[] = [
-  { emote: "wave", emoji: "👋", label: "Wave" },
-  { emote: "clap", emoji: "👏", label: "Clap" },
-  { emote: "thumbs_up", emoji: "👍", label: "Thumbs up" },
-  { emote: "heart", emoji: "❤️", label: "Heart" },
-  { emote: "raise_hand", emoji: "✋", label: "Raise hand" },
-  { emote: "dance", emoji: "💃", label: "Dance" },
+const REACTIONS: {
+  emote: Emote;
+  label: string;
+  renderIcon: () => React.ReactNode;
+}[] = [
+  {
+    emote: "wave",
+    label: "Wave",
+    renderIcon: () => <Hand className="h-4 w-4 -rotate-12" />,
+  },
+  {
+    emote: "clap",
+    label: "Clap",
+    renderIcon: () => <PartyPopper className="h-4 w-4" />,
+  },
+  {
+    emote: "thumbs_up",
+    label: "Thumbs up",
+    renderIcon: () => <ThumbsUp className="h-4 w-4" />,
+  },
+  {
+    emote: "heart",
+    label: "Heart",
+    renderIcon: () => <Heart className="h-4 w-4" />,
+  },
+  {
+    emote: "raise_hand",
+    label: "Raise hand",
+    renderIcon: () => <Hand className="h-4 w-4" />,
+  },
+  {
+    emote: "dance",
+    label: "Dance",
+    renderIcon: () => <Music2 className="h-4 w-4" />,
+  },
 ];
 
 export function OfficeBottomBar({
@@ -107,6 +140,28 @@ export function OfficeBottomBar({
   onRequestLeave,
 }: OfficeBottomBarProps) {
   const [reactOpen, setReactOpen] = useState(false);
+  const reactTrayRef = useRef<HTMLDivElement>(null);
+  const reactBtnRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!reactOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setReactOpen(false);
+    };
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (reactTrayRef.current?.contains(target) || reactBtnRef.current?.contains(target)) {
+        return;
+      }
+      setReactOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("mousedown", onPointerDown);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("mousedown", onPointerDown);
+    };
+  }, [reactOpen]);
 
   const camItems: MenuItem[] = useMemo(() => {
     const items: MenuItem[] = [
@@ -204,32 +259,31 @@ export function OfficeBottomBar({
       data-testid="bottom-bar"
       className="pointer-events-none absolute bottom-3 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2.5"
     >
-      {/* Quick reactions popover anchored above bottom bar */}
+      {/* Quick reactions popover anchored above bottom bar (stays open on click) */}
       {reactOpen && (
         <div
+          ref={reactTrayRef}
           role="dialog"
           aria-label="Reactions"
-          className="pointer-events-auto absolute bottom-16 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-[var(--radius-lg)] border border-border-strong bg-surface/95 p-1.5 shadow-[var(--shadow-lg)] backdrop-blur-md"
+          className="pointer-events-auto absolute bottom-16 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-[var(--radius-lg)] border border-border-strong bg-surface/95 p-1.5 text-fg shadow-[var(--shadow-lg)] backdrop-blur-md"
         >
           {REACTIONS.map((r) => {
             const label =
               r.emote === "raise_hand" ? (handRaised ? "Lower hand" : "Raise hand") : r.label;
+            const active = r.emote === "raise_hand" && handRaised;
             return (
               <Tooltip key={r.emote} content={label} side="top">
                 <button
                   type="button"
                   aria-label={label}
-                  onClick={() => {
-                    onSendEmote(r.emote);
-                    setReactOpen(false);
-                  }}
-                  className={`flex h-9 w-9 items-center justify-center rounded-[var(--radius-md)] text-base transition hover:scale-110 ${
-                    r.emote === "raise_hand" && handRaised
-                      ? "bg-warning-soft ring-1 ring-warning"
-                      : "hover:bg-surface-hover"
+                  onClick={() => onSendEmote(r.emote)}
+                  className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-[var(--radius-md)] transition duration-150 active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                    active
+                      ? "bg-warning-soft text-warning ring-1 ring-warning"
+                      : "text-fg-subtle hover:bg-surface-2 hover:text-fg"
                   }`}
                 >
-                  {r.emoji}
+                  {r.renderIcon()}
                 </button>
               </Tooltip>
             );
@@ -364,6 +418,7 @@ export function OfficeBottomBar({
         {/* React */}
         <Tooltip content="Send a reaction" side="top">
           <button
+            ref={reactBtnRef}
             type="button"
             data-testid="react-toggle"
             aria-expanded={reactOpen}
