@@ -1673,6 +1673,9 @@ PROP_KINDS.forEach((kind, col) => {
   drawProp(kind).blitInto(propBuf, propW, col, 0, 2);
 });
 
+const REFINED_PETS_PATH = resolve(here, "../source/pets.png");
+const REFINED_PROPS_PATH = resolve(here, "../source/props.png");
+
 mkdirSync(OUT_DIR, { recursive: true });
 const rebuildTiles = process.argv.includes("--rebuild-tiles");
 const tileAtlasOut = resolve(OUT_DIR, "office-tiles.png");
@@ -1686,8 +1689,18 @@ if (rebuildTiles) {
   );
 }
 writeFileSync(resolve(OUT_DIR, "avatars.png"), encodePng(avW, avH, avBuf));
-writeFileSync(resolve(OUT_DIR, "pets.png"), encodePng(petW, petH, petBuf));
-writeFileSync(resolve(OUT_DIR, "props.png"), encodePng(propW, propH, propBuf));
+const petsOut = resolve(OUT_DIR, "pets.png");
+if (!rebuildTiles && existsSync(REFINED_PETS_PATH)) {
+  copyFileSync(REFINED_PETS_PATH, petsOut);
+} else {
+  writeFileSync(petsOut, encodePng(petW, petH, petBuf));
+}
+const propsOut = resolve(OUT_DIR, "props.png");
+if (!rebuildTiles && existsSync(REFINED_PROPS_PATH)) {
+  copyFileSync(REFINED_PROPS_PATH, propsOut);
+} else {
+  writeFileSync(propsOut, encodePng(propW, propH, propBuf));
+}
 writeFileSync(
   TILES_META_OUT,
   JSON.stringify(

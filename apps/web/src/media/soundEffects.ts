@@ -202,21 +202,24 @@ class OfficeSoundEngine {
   }
 
   /** Species-specific soft happy sound when petting an office animal. */
-  playPetChirp(species: "cat" | "dog" | "bird" | "bunny" = "cat") {
+  playPetChirp(
+    species: "cat" | "dog" | "bird" | "bunny" | "fox" | "red_panda" | "frog" | "tuxedo_cat" = "cat",
+  ) {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const t = ctx.currentTime;
-    if (species === "dog") {
-      // Gentle playful puppy yip (two quick rising barks)
+    if (species === "dog" || species === "fox") {
+      // Gentle playful yip (fox is slightly higher pitched)
+      const base = species === "fox" ? 460 : 340;
       for (let i = 0; i < 2; i++) {
         const start = t + i * 0.13;
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         osc.type = "triangle";
-        osc.frequency.setValueAtTime(340, start);
-        osc.frequency.exponentialRampToValueAtTime(580, start + 0.05);
-        osc.frequency.exponentialRampToValueAtTime(280, start + 0.1);
-        gain.gain.setValueAtTime(0.06, start);
+        osc.frequency.setValueAtTime(base, start);
+        osc.frequency.exponentialRampToValueAtTime(base * 1.7, start + 0.05);
+        osc.frequency.exponentialRampToValueAtTime(base * 0.85, start + 0.1);
+        gain.gain.setValueAtTime(0.055, start);
         gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.11);
         osc.connect(gain).connect(ctx.destination);
         osc.start(start);
@@ -242,13 +245,30 @@ class OfficeSoundEngine {
       }
       return;
     }
-    if (species === "bunny") {
-      // Soft high bunny squeak
+    if (species === "frog") {
+      // Friendly double ribbit
+      for (let i = 0; i < 2; i++) {
+        const start = t + i * 0.14;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sawtooth";
+        osc.frequency.setValueAtTime(180, start);
+        osc.frequency.exponentialRampToValueAtTime(420, start + 0.07);
+        gain.gain.setValueAtTime(0.035, start);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.09);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.1);
+      }
+      return;
+    }
+    if (species === "bunny" || species === "red_panda") {
+      // Soft high squeak / chirp
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = "sine";
-      osc.frequency.setValueAtTime(880, t);
-      osc.frequency.exponentialRampToValueAtTime(1240, t + 0.08);
+      osc.frequency.setValueAtTime(species === "red_panda" ? 720 : 880, t);
+      osc.frequency.exponentialRampToValueAtTime(species === "red_panda" ? 1100 : 1240, t + 0.08);
       gain.gain.setValueAtTime(0.04, t);
       gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.11);
       osc.connect(gain).connect(ctx.destination);
@@ -256,13 +276,14 @@ class OfficeSoundEngine {
       osc.stop(t + 0.12);
       return;
     }
-    // Cat: soft upward chirp
+    // Cat / tuxedo cat: soft upward chirp
+    const pitch = species === "tuxedo_cat" ? 420 : 520;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = "sine";
-    osc.frequency.setValueAtTime(520, t);
-    osc.frequency.exponentialRampToValueAtTime(780, t + 0.12);
-    osc.frequency.exponentialRampToValueAtTime(620, t + 0.22);
+    osc.frequency.setValueAtTime(pitch, t);
+    osc.frequency.exponentialRampToValueAtTime(pitch * 1.5, t + 0.12);
+    osc.frequency.exponentialRampToValueAtTime(pitch * 1.2, t + 0.22);
     gain.gain.setValueAtTime(0.055, t);
     gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.24);
     osc.connect(gain).connect(ctx.destination);

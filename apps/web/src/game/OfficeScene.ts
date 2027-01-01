@@ -12,8 +12,11 @@ import {
   OBJECT_SPECS,
   PET_FRAMES,
   PET_SPECIES_ORDER,
+  PET_TILE_SIZE,
   PLAYER_SPEED,
-  PROP_FRAME,
+  PROP_FRAMES,
+  PROP_ROW,
+  PROP_TILE_SIZE,
   TILE_SIZE,
   areaAt,
   canEnterSlot,
@@ -199,6 +202,8 @@ export class OfficeScene extends Phaser.Scene {
   private monitorGlows = new Map<string, Phaser.GameObjects.Rectangle>();
   private lampGlows = new Map<string, Phaser.GameObjects.Arc>();
   private speakerBubbles = new Map<string, Phaser.GameObjects.Text>();
+  private speakerSprites = new Map<string, Phaser.GameObjects.Sprite>();
+  private gongSprites = new Map<string, Phaser.GameObjects.Sprite>();
   private lastObjectSeq = new Map<string, number>();
   private plantSprites: { img: Phaser.GameObjects.Image; phase: number }[] = [];
   private lastSelfSeatId = "";
@@ -259,12 +264,12 @@ export class OfficeScene extends Phaser.Scene {
       frameHeight: TILE_SIZE,
     });
     this.load.spritesheet("pets", ASSETS.pets, {
-      frameWidth: TILE_SIZE,
-      frameHeight: TILE_SIZE,
+      frameWidth: PET_TILE_SIZE,
+      frameHeight: PET_TILE_SIZE,
     });
     this.load.spritesheet("props", ASSETS.props, {
-      frameWidth: TILE_SIZE,
-      frameHeight: TILE_SIZE,
+      frameWidth: PROP_TILE_SIZE,
+      frameHeight: PROP_TILE_SIZE,
     });
   }
 
@@ -563,15 +568,16 @@ export class OfficeScene extends Phaser.Scene {
       }
     }
 
-    // 7b. Register animated states for all office pet species (cat, dog, bird, bunny)
+    // 7b. Register animated states for all 8 office pet species (12 frames each in 48×48 sheet)
     PET_SPECIES_ORDER.forEach((species, row) => {
       const base = row * PET_FRAMES;
       const defs: [string, number[], number][] = [
         [`pet-${species}-idle`, [base + 0, base + 1], 1.6],
         [`pet-${species}-walk-right`, [base + 2, base + 3], 6],
         [`pet-${species}-walk-left`, [base + 4, base + 5], 6],
-        [`pet-${species}-sleep`, [base + 6], 1],
-        [`pet-${species}-happy`, [base + 7, base + 0], 5],
+        [`pet-${species}-sleep`, [base + 6, base + 7], 1.4],
+        [`pet-${species}-happy`, [base + 8, base + 9], 5],
+        [`pet-${species}-play`, [base + 10, base + 11], 4],
       ];
       for (const [key, frames, frameRate] of defs) {
         if (!this.anims.exists(key)) {
@@ -584,6 +590,25 @@ export class OfficeScene extends Phaser.Scene {
         }
       }
     });
+
+    // 7c. Register 4-frame animations for interactive props (TV, Speaker, Arcade, Gong)
+    for (const [propKey, row, frameRate] of [
+      ["tv", PROP_ROW.tv, 2.2],
+      ["speaker", PROP_ROW.speaker, 4],
+      ["arcade", PROP_ROW.arcade, 3],
+      ["gong", PROP_ROW.gong, 6],
+    ] as const) {
+      const key = `prop-${propKey}`;
+      if (!this.anims.exists(key)) {
+        const base = row * PROP_FRAMES;
+        this.anims.create({
+          key,
+          frames: [0, 1, 2, 3].map((f) => ({ key: "props", frame: base + f })),
+          frameRate,
+          repeat: propKey === "gong" ? 2 : -1,
+        });
+      }
+    }
 
     // 8. Labelled local audio bot for solo demo visitors (zero LiveKit minutes)
     if (this.isDemo) {
@@ -1408,7 +1433,7 @@ export class OfficeScene extends Phaser.Scene {
         const startFrame = row * PET_FRAMES;
         this.petPos.set(obj.id, { x: obj.x, y: obj.y });
         this.petFacing.set(obj.id, "right");
-        const sp = this.add.sprite(obj.x, obj.y, "pets", startFrame).setDepth(obj.y);
+        const sp = this.add.sprite(obj.x, obj.y, "pets", startFrame).setScale(0.75).setDepth(obj.y);
         if (!this.reducedMotion) sp.play(`pet-${species}-idle`);
         this.petSprites.set(obj.id, sp);
         const bubble = this.add
@@ -1426,9 +1451,17 @@ export class OfficeScene extends Phaser.Scene {
           .setDepth(2020);
         this.petBubbles.set(obj.id, bubble);
       } else if (obj.kind === "tv") {
-        this.add.image(obj.x, obj.y, "props", PROP_FRAME.tv).setDepth(obj.y + 8);
+        const tv = this.add
+          .sprite(obj.x, obj.y, "props", PROP_ROW.tv * PROP_FRAMES)
+          .setScale(0.75)
+          .setDepth(obj.y + 8);
+        if (!this.reducedMotion) tv.play("prop-tv");
       } else if (obj.kind === "speaker") {
-        this.add.image(obj.x, obj.y, "props", PROP_FRAME.speaker).setDepth(obj.y + 4);
+        const spk = this.add
+          .sprite(obj.x, obj.y, "props", PROP_ROW.speaker * PROP_FRAMES)
+          .setScale(0.75)
+          .setDepth(obj.y + 4);
+        this.speakerSprites.set(obj.id, spk);
         const noteTxt = this.add
           .text(obj.x, obj.y - 16, "🎵", { fontSize: "11px", resolution: 2 })
           .setOrigin(0.5, 1)
@@ -1436,9 +1469,17 @@ export class OfficeScene extends Phaser.Scene {
           .setDepth(2015);
         this.speakerBubbles.set(obj.id, noteTxt);
       } else if (obj.kind === "arcade") {
-        this.add.image(obj.x, obj.y, "props", PROP_FRAME.arcade).setDepth(obj.y + 4);
+        const arc = this.add
+          .sprite(obj.x, obj.y, "props", PROP_ROW.arcade * PROP_FRAMES)
+          .setScale(0.75)
+          .setDepth(obj.y + 4);
+        if (!this.reducedMotion) arc.play("prop-arcade");
       } else if (obj.kind === "gong") {
-        this.add.image(obj.x, obj.y, "props", PROP_FRAME.gong).setDepth(obj.y + 4);
+        const gong = this.add
+          .sprite(obj.x, obj.y, "props", PROP_ROW.gong * PROP_FRAMES)
+          .setScale(0.75)
+          .setDepth(obj.y + 4);
+        this.gongSprites.set(obj.id, gong);
       }
     }
   }
@@ -1561,6 +1602,8 @@ export class OfficeScene extends Phaser.Scene {
         if (st.kind === "gong") {
           soundEngine.playGong();
           this.spawnConfetti(st.x, st.y, 32);
+          const gongSp = this.gongSprites.get(id);
+          if (gongSp && !this.reducedMotion) gongSp.play("prop-gong");
         } else if (nearSound) {
           if (st.kind === "coffee_machine") soundEngine.playCoffeeBrew();
           else if (st.kind === "water_cooler") soundEngine.playWaterPour();
@@ -1580,6 +1623,15 @@ export class OfficeScene extends Phaser.Scene {
           }
         }
       } else if (st.kind === "speaker") {
+        const spk = this.speakerSprites.get(id);
+        if (spk) {
+          if (st.toggled && !this.reducedMotion) {
+            spk.play("prop-speaker", true);
+          } else {
+            spk.stop();
+            spk.setFrame(PROP_ROW.speaker * PROP_FRAMES);
+          }
+        }
         const bubble = this.speakerBubbles.get(id);
         if (bubble) {
           bubble.setVisible(st.toggled);
@@ -1615,7 +1667,7 @@ export class OfficeScene extends Phaser.Scene {
         if (this.reducedMotion) {
           sp.stop();
           const staticFrame =
-            st.mood === "sleep" ? base + 6 : st.mood === "happy" ? base + 7 : base + 0;
+            st.mood === "sleep" ? base + 6 : st.mood === "happy" ? base + 8 : base + 0;
           sp.setFrame(staticFrame);
         } else if (st.mood === "happy") {
           sp.play({ key: `pet-${species}-happy`, repeat: -1 }, true);

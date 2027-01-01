@@ -227,13 +227,13 @@ describe("assets", () => {
     const petsPng = readFileSync(
       fileURLToPath(new URL("../../../apps/web/public/assets/pets.png", import.meta.url)),
     );
-    expect(petsPng.readUInt32BE(16)).toBe(8 * 32);
-    expect(petsPng.readUInt32BE(20)).toBe(4 * 32);
+    expect(petsPng.readUInt32BE(16)).toBe(12 * 48);
+    expect(petsPng.readUInt32BE(20)).toBe(8 * 48);
 
     const propsPng = readFileSync(
       fileURLToPath(new URL("../../../apps/web/public/assets/props.png", import.meta.url)),
     );
-    expect(propsPng.readUInt32BE(16)).toBe(4 * 32);
-    expect(propsPng.readUInt32BE(20)).toBe(32);
+    expect(propsPng.readUInt32BE(16)).toBe(4 * 48);
+    expect(propsPng.readUInt32BE(20)).toBe(10 * 48);
   });
 });

@@ -1,16 +1,31 @@
 import type { TemplateId } from "./protocol";
 
-export type PetSpecies = "cat" | "dog" | "bird" | "bunny";
+export type PetSpecies =
+  "cat" | "dog" | "bird" | "bunny" | "fox" | "red_panda" | "frog" | "tuxedo_cat";
 
-export const PET_FRAMES = 8;
-export const PET_SPECIES_ORDER: readonly PetSpecies[] = ["cat", "dog", "bird", "bunny"] as const;
+export const PET_TILE_SIZE = 48;
+export const PET_FRAMES = 12;
+export const PET_SPECIES_ORDER: readonly PetSpecies[] = [
+  "cat",
+  "dog",
+  "bird",
+  "bunny",
+  "fox",
+  "red_panda",
+  "frog",
+  "tuxedo_cat",
+] as const;
 
-/** Maps a pet object id (e.g. "pet-mochi", "pet-biscuit") to its row in `pets.png`. */
+/** Maps a pet object id (e.g. "pet-mochi", "pet-rusty") to its species in `pets.png`. */
 export function petSpeciesForId(objectId: string): PetSpecies {
   const id = objectId.toLowerCase();
   if (id.includes("biscuit") || id.includes("dog") || id.includes("corgi")) return "dog";
   if (id.includes("pip") || id.includes("bird") || id.includes("budgie")) return "bird";
   if (id.includes("clover") || id.includes("bunny") || id.includes("rabbit")) return "bunny";
+  if (id.includes("rusty") || id.includes("fox")) return "fox";
+  if (id.includes("boba") || id.includes("panda")) return "red_panda";
+  if (id.includes("pebble") || id.includes("frog")) return "frog";
+  if (id.includes("shadow") || id.includes("tuxedo")) return "tuxedo_cat";
   return "cat";
 }
 
@@ -18,11 +33,19 @@ export function petRowForId(objectId: string): number {
   return PET_SPECIES_ORDER.indexOf(petSpeciesForId(objectId));
 }
 
-export const PROP_FRAME = {
+export const PROP_TILE_SIZE = 48;
+export const PROP_FRAMES = 4;
+export const PROP_ROW = {
   tv: 0,
   speaker: 1,
   arcade: 2,
   gong: 3,
+  coffee: 4,
+  lava_lamp: 5,
+  bonsai: 6,
+  turntable: 7,
+  pet_bowls: 8,
+  desk_lamp: 9,
 } as const;
 
 /**
