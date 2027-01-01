@@ -216,7 +216,10 @@ describe("assets", () => {
     const png = readFileSync(
       fileURLToPath(new URL("../../../apps/web/public/assets/avatars.png", import.meta.url)),
     );
-    expect(png.readUInt32BE(16)).toBe(AVATAR_COUNT * AVATAR_FRAMES * 32);
-    expect(png.readUInt32BE(20)).toBe(4 * 32);
+    const width = png.readUInt32BE(16);
+    const height = png.readUInt32BE(20);
+    expect(width).toBe(AVATAR_FRAMES * 32);
+    expect(height).toBe(AVATAR_COUNT * 4 * 32);
+    expect(Math.max(width, height)).toBeLessThanOrEqual(2048);
   });
 });

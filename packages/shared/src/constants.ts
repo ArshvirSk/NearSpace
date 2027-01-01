@@ -28,7 +28,7 @@ export const MOVE_BUDGET_MAX_MS = 500;
 export const SERVER_COLLISION_SLACK = 2;
 
 export const AVATAR_COUNT = 14;
-export const AVATAR_FRAMES = 4;
+export const AVATAR_FRAMES = 16;
 export const MAX_NAME_LENGTH = 24;
 
 export const MAX_PEOPLE_HARD_CAP = 40;

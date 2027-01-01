@@ -5,7 +5,7 @@ import { ASSETS } from "@nearspace/shared";
 
 /**
  * Interactive top-down office preview in motion for the Home hero.
- * Rendered directly on top of the real Studio map (`/assets/map-preview-studio.png`, 832×576 px)
+ * Rendered directly on top of the real Studio map (`/assets/map-preview-studio.webp`, 832×576 px)
  * showing teammates walking between Engineering, Central Lounge, and Meeting Room A.
  * Respects `prefers-reduced-motion: reduce`.
  */

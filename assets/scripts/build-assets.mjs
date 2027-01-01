@@ -3,17 +3,19 @@
 //  - Missing modern office tiles (monitors, laptops, whiteboards, glass walls, office doors, windows,
 //    coffee machine, reception sign, wood/slate/studio floors, soft shadows) drawn on the exact same
 //    16×16 grid using Kenney's palette & warm shading, then scaled 2× (nearest-neighbor).
-//  - 14 avatars (4 directions × 4 frames: idle, idle-breathe, walk-a, walk-b), 16×16 → 32×32.
+//  - 14 avatars (4 directions × 16 frames: idle, walk, talk, and emotes), 16×16 → 32×32.
+//    Packed as 16 frame columns by 56 avatar-direction rows (512×1792 px).
 //
 // Run: node assets/scripts/build-assets.mjs (or pnpm assets:build)
 
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { deflateSync, inflateSync } from "node:zlib";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const KENNEY_PATH = resolve(here, "../source/kenney-indoor/roguelikeIndoor_transparent.png");
+const REFINED_TILES_PATH = resolve(here, "../source/office-tiles.png");
 const OUT_DIR = resolve(here, "../../apps/web/public/assets");
 const TILES_META_OUT = resolve(here, "../maps/tiles.json");
 
@@ -995,7 +997,7 @@ tileNames.forEach((name, idx) => {
   tileIndex[name] = idx;
 });
 
-// ---------- 14 Avatars (16×16 → integer 2× = 32×32, 4 dirs × 4 frames: idle, breathe, walkA, walkB) ----------
+// ---------- 14 Avatars (32×32 cells, 4 dirs × 16 frames including talk and six emotes) ----------
 const AVATARS = [
   { shirt: "#c66527", pants: "#494949", hair: "#3b2618", skin: "#f0c8a0" },
   { shirt: "#2f6fed", pants: "#3f4654", hair: "#5a3418", skin: "#dfa578" },
@@ -1013,9 +1015,9 @@ const AVATARS = [
   { shirt: "#8ac926", pants: "#404642", hair: "#5c3c24", skin: "#865233" },
 ];
 const DIRS = ["down", "left", "right", "up"];
-const FRAMES = 4; // 0: idle, 1: idle-breathe, 2: walkA, 3: walkB
+const FRAMES = 16;
 
-function drawAvatar(a, dir, frame) {
+function drawAvatar(a, dir, frame, avatarIndex) {
   const s = new Sprite16();
   const shirt = hex(a.shirt);
   const shirtHi = [
@@ -1029,85 +1031,248 @@ function drawAvatar(a, dir, frame) {
   const skin = hex(a.skin);
   const outline = hex("#36291f");
   const eye = hex("#261c16");
+  const accent = hex(
+    [
+      "#f0bc55",
+      "#87c9ee",
+      "#a9d783",
+      "#e7ae58",
+      "#d9b2ff",
+      "#f2a7c1",
+      "#85d8cc",
+      "#b7c8dc",
+      "#ffb18f",
+      "#e4ca89",
+      "#a3c7b3",
+      "#f2b2bb",
+      "#a9c7ff",
+      "#cae47f",
+    ][avatarIndex],
+  );
+  const hairStyle = [
+    "short",
+    "side",
+    "curl",
+    "bun",
+    "long",
+    "fringe",
+    "short",
+    "cap",
+    "curl",
+    "bob",
+    "long",
+    "bun",
+    "side",
+    "cap",
+  ][avatarIndex];
+  const talking = frame === 4 || frame === 5;
+  const wave = frame === 6 || frame === 7;
+  const clap = frame === 8 || frame === 9;
+  const thumbsUp = frame === 10;
+  const heart = frame === 11;
+  const raiseHand = frame === 12;
+  const dance = frame === 13 || frame === 14;
+  const cheer = frame === 15;
+  const walking = frame === 2 || frame === 3;
+  const breathe = frame === 1 || frame === 5;
+  const sideFacing = dir === "left" || dir === "right";
 
-  // Ground contact shadow
-  s.rect(4, 14, 8, 2, hex("#3a2d1f", 70));
+  // Small contact shadow keeps every pose grounded on the office floor.
+  s.rect(4, 14, 8, 2, hex("#3a2d1f", 72));
+  const legL =
+    walking && frame === 2
+      ? -1
+      : walking && frame === 3
+        ? 1
+        : dance && frame === 13
+          ? -1
+          : dance && frame === 14
+            ? 1
+            : 0;
+  const legR = -legL;
+  const legLX = sideFacing ? 6 : 5 + (legL < 0 ? 0 : legL);
+  const legRX = sideFacing ? 8 : 9 + (legR < 0 ? 0 : legR);
+  const legLHeight = 3 - Math.max(0, legL);
+  const legRHeight = 3 - Math.max(0, legR);
+  const legLSoleY = 12 + legLHeight - 1;
+  const legRSoleY = 12 + legRHeight - 1;
+  s.rect(legLX, 12, 2, legLHeight, pants);
+  s.rect(legRX, 12, 2, legRHeight, pants);
+  s.hline(legLX, legLSoleY, 2, outline);
+  s.hline(legRX, legRSoleY, 2, outline);
+  s.set(legLX, legLSoleY, hex("#6f5848"));
+  s.set(legRX, legRSoleY, hex("#6f5848"));
 
-  const breathe = frame === 1 ? 1 : 0;
-  const stepL = frame === 2 ? -1 : 0;
-  const stepR = frame === 3 ? -1 : 0;
-
-  // Legs
-  s.rect(5, 12 + stepL, 2, 3, pants);
-  s.rect(9, 12 + stepR, 2, 3, pants);
-  s.hline(5, 14 + stepL, 2, outline);
-  s.hline(9, 14 + stepR, 2, outline);
-
-  // Torso (warm pixel outline matching Kenney characters)
-  const ty = 7 + breathe;
-  s.rect(4, ty, 8, 5, outline);
-  s.rect(5, ty + 1, 6, 4, shirt);
-  s.hline(5, ty + 1, 6, shirtHi);
-  // Arms swing slightly on walk frames
-  const armL = frame === 2 ? 1 : frame === 3 ? -1 : 0;
-  const armR = -armL;
-  if (dir === "left") {
-    s.rect(7, ty + 1 + armL, 2, 4, shirt);
-    s.set(7, ty + 4 + armL, skin);
-  } else if (dir === "right") {
-    s.rect(7, ty + 1 + armR, 2, 4, shirt);
-    s.set(8, ty + 4 + armR, skin);
+  const bob = breathe ? 1 : 0;
+  const ty = 7 + bob;
+  if (sideFacing) {
+    s.rect(5, ty, 6, 5, outline);
+    s.rect(6, ty + 1, 4, 4, shirt);
+    s.hline(6, ty + 1, 4, shirtHi);
+    s.set(dir === "left" ? 9 : 6, ty + 3, accent);
   } else {
-    s.rect(3, ty + 1 + armL, 1, 3, shirt);
-    s.set(3, ty + 4 + armL, skin);
-    s.rect(12, ty + 1 + armR, 1, 3, shirt);
-    s.set(12, ty + 4 + armR, skin);
+    s.rect(4, ty, 8, 5, outline);
+    s.rect(5, ty + 1, 6, 4, shirt);
+    s.hline(5, ty + 1, 6, shirtHi);
+    // Collar, lanyard and a small pocket add identity without changing the silhouette.
+    s.set(7, ty + 1, hex("#f7e5c3"));
+    s.set(8, ty + 1, hex("#f7e5c3"));
+    s.vline(8, ty + 2, 2, accent);
+    s.rect(9, ty + 3, 2, 1, accent);
   }
 
-  // Head
-  const hy = 2 + breathe;
-  s.rect(4, hy, 8, 6, outline);
-  s.rect(5, hy + 1, 6, 4, skin);
+  const swing = walking ? (frame === 2 ? 1 : -1) : dance ? (frame === 13 ? -1 : 1) : 0;
+  if (sideFacing) {
+    const armX = dir === "left" ? 3 : 11;
+    const handX = dir === "left" ? 2 : 13;
+    s.rect(armX, ty + 1 + swing, 2, 3, shirt);
+    s.set(handX, ty + 4 + swing, skin);
+  } else {
+    s.rect(3, ty + 1 + swing, 1, 3, shirt);
+    s.set(3, ty + 4 + swing, skin);
+    s.rect(12, ty + 1 - swing, 1, 3, shirt);
+    s.set(12, ty + 4 - swing, skin);
+  }
 
-  // Hair
+  // Head and hair.
+  const hy = 2 + bob;
+  if (sideFacing) {
+    s.rect(5, hy, 6, 6, outline);
+    s.rect(6, hy + 1, 4, 4, skin);
+  } else {
+    s.rect(4, hy, 8, 6, outline);
+    s.rect(5, hy + 1, 6, 4, skin);
+  }
   if (dir === "up") {
     s.rect(4, hy, 8, 5, hair);
+    s.hline(5, hy + 4, 6, hex("#513a2b"));
   } else {
-    s.rect(4, hy, 8, 2, hair);
+    if (sideFacing) {
+      const backX = dir === "left" ? 10 : 5;
+      s.rect(5, hy, 6, 2, hair);
+      if (hairStyle === "cap") {
+        s.rect(5, hy, 6, 2, hex("#4b5264"));
+        s.rect(dir === "left" ? 6 : 9, hy + 1, 2, 1, accent);
+      } else if (hairStyle === "curl") {
+        s.set(6, hy - 1, hair);
+        s.set(9, hy - 1, hair);
+        s.set(backX, hy + 2, hair);
+      } else if (hairStyle === "bun") {
+        s.rect(backX, hy - 1, 2, 2, hair);
+      } else if (hairStyle === "long" || hairStyle === "bob") {
+        s.rect(backX, hy + 1, 2, hairStyle === "bob" ? 3 : 4, hair);
+      } else if (hairStyle === "side" || hairStyle === "fringe") {
+        s.rect(backX, hy + 1, 2, 3, hair);
+      } else {
+        s.set(backX, hy + 2, hair);
+      }
+    } else {
+      s.rect(4, hy, 8, 2, hair);
+      if (hairStyle === "curl") {
+        for (const x of [4, 7, 10, 12]) s.set(x, hy + 2, hair);
+        s.set(5, hy - 1, hair);
+        s.set(10, hy - 1, hair);
+      } else if (hairStyle === "cap") {
+        s.rect(4, hy, 8, 2, hex("#4b5264"));
+        s.rect(9, hy + 1, 5, 1, accent);
+      } else if (hairStyle === "bun") {
+        s.rect(10, hy - 1, 3, 2, hair);
+        s.set(12, hy + 1, hair);
+      } else if (hairStyle === "side" || hairStyle === "fringe") {
+        s.rect(dir === "right" ? 4 : 9, hy + 1, 3, 3, hair);
+      } else if (hairStyle === "long" || hairStyle === "bob") {
+        s.rect(4, hy + 1, 2, 4, hair);
+        s.rect(10, hy + 1, 2, hairStyle === "bob" ? 3 : 4, hair);
+      } else {
+        s.set(4, hy + 2, hair);
+        s.set(11, hy + 2, hair);
+      }
+    }
     if (dir === "down") {
-      s.set(4, hy + 2, hair);
-      s.set(11, hy + 2, hair);
       s.set(6, hy + 3, eye);
       s.set(9, hy + 3, eye);
-    } else if (dir === "left") {
-      s.rect(9, hy + 1, 3, 3, hair);
-      s.set(5, hy + 3, eye);
-      s.set(7, hy + 3, eye);
-    } else if (dir === "right") {
-      s.rect(4, hy + 1, 3, 3, hair);
-      s.set(8, hy + 3, eye);
-      s.set(10, hy + 3, eye);
+      s.set(7, hy + 5, talking && frame === 5 ? hex("#6f2d25") : hex("#8b5140"));
+      if (talking && frame === 5) s.set(7, hy + 5, hex("#f5d3b7"));
+      if (avatarIndex % 5 === 1 || avatarIndex === 8) {
+        s.hline(5, hy + 3, 2, hex("#57423b"));
+        s.hline(9, hy + 3, 2, hex("#57423b"));
+        s.set(5, hy + 4, hex("#57423b"));
+        s.set(10, hy + 4, hex("#57423b"));
+      }
+    } else if (sideFacing) {
+      const featureX = dir === "left" ? 6 : 9;
+      const noseX = dir === "left" ? 5 : 10;
+      s.set(featureX, hy + 3, eye);
+      s.set(noseX, hy + 4, skin);
+      s.set(featureX, hy + 5, talking && frame === 5 ? hex("#f5d3b7") : hex("#8b5140"));
     }
+  }
+
+  // Gesture silhouettes are clear even at the game's native 32px sprite size.
+  if (wave) {
+    s.rect(2, 7, 2, 3, outline);
+    s.set(2, 6, skin);
+    s.set(3, 5 + (frame === 7 ? 0 : 1), skin);
+    s.set(1, 5 + (frame === 7 ? 1 : 2), skin);
+    s.set(3, 4 + (frame === 7 ? 0 : 1), skin);
+  } else if (raiseHand || cheer) {
+    s.rect(2, 5, 2, 5, shirt);
+    s.set(2, 4, skin);
+    s.set(1, 3, skin);
+    if (cheer) {
+      s.rect(12, 5, 2, 5, shirt);
+      s.set(13, 4, skin);
+      s.set(14, 3, skin);
+    }
+  } else if (thumbsUp) {
+    s.rect(12, 7, 2, 3, shirt);
+    s.rect(13, 5, 2, 3, skin);
+    s.set(14, 4, skin);
+  } else if (clap) {
+    s.rect(3, 9, 3, 2, shirt);
+    s.rect(10, 9, 3, 2, shirt);
+    s.set(frame === 8 ? 7 : 8, 10, skin);
+    s.set(frame === 8 ? 8 : 7, 10, skin);
+  } else if (heart) {
+    s.rect(3, 6, 2, 3, shirt);
+    s.rect(11, 6, 2, 3, shirt);
+    s.set(6, 7, skin);
+    s.set(9, 7, skin);
+    s.set(7, 8, hex("#d55c76"));
+    s.set(8, 8, hex("#d55c76"));
+    s.set(7, 9, hex("#d55c76"));
+  } else if (dance) {
+    s.rect(2, frame === 13 ? 7 : 5, 2, 3, shirt);
+    s.set(2, frame === 13 ? 6 : 4, skin);
+    s.rect(12, frame === 13 ? 5 : 7, 2, 3, shirt);
+    s.set(13, frame === 13 ? 4 : 6, skin);
   }
   return s;
 }
 
-const avW = AVATARS.length * FRAMES * TILE_PX;
-const avH = DIRS.length * TILE_PX;
+const avW = FRAMES * TILE_PX;
+const avH = AVATARS.length * DIRS.length * TILE_PX;
 const avBuf = Buffer.alloc(avW * avH * 4);
 AVATARS.forEach((a, ai) => {
   DIRS.forEach((dir, di) => {
     for (let f = 0; f < FRAMES; f++) {
-      drawAvatar(a, dir, f).blitInto(avBuf, avW, ai * FRAMES + f, di, 2);
+      drawAvatar(a, dir, f, ai).blitInto(avBuf, avW, f, ai * DIRS.length + di, 2);
     }
   });
 });
 
 mkdirSync(OUT_DIR, { recursive: true });
-writeFileSync(
-  resolve(OUT_DIR, "office-tiles.png"),
-  encodePng(ATLAS_COLS * TILE_PX, ATLAS_ROWS * TILE_PX, atlasBuf),
-);
+const rebuildTiles = process.argv.includes("--rebuild-tiles");
+const tileAtlasOut = resolve(OUT_DIR, "office-tiles.png");
+if (rebuildTiles) {
+  writeFileSync(tileAtlasOut, encodePng(ATLAS_COLS * TILE_PX, ATLAS_ROWS * TILE_PX, atlasBuf));
+} else if (existsSync(REFINED_TILES_PATH)) {
+  copyFileSync(REFINED_TILES_PATH, tileAtlasOut);
+} else {
+  throw new Error(
+    `Refined tileset source missing at ${REFINED_TILES_PATH}; restore it or pass --rebuild-tiles for the procedural atlas.`,
+  );
+}
 writeFileSync(resolve(OUT_DIR, "avatars.png"), encodePng(avW, avH, avBuf));
 writeFileSync(
   TILES_META_OUT,
@@ -1118,6 +1283,18 @@ writeFileSync(
       rows: ATLAS_ROWS,
       avatarCount: AVATARS.length,
       avatarFrames: FRAMES,
+      avatarLayout: "avatar-major-direction-rows",
+      avatarStates: {
+        idle: [0, 1],
+        walk: [2, 3],
+        talk: [4, 5],
+        wave: [6, 7],
+        clap: [8, 9],
+        thumbs_up: [10],
+        heart: [11],
+        raise_hand: [12],
+        dance: [13, 14, 15],
+      },
       index: tileIndex,
     },
     null,
@@ -1125,5 +1302,5 @@ writeFileSync(
   ) + "\n",
 );
 console.log(
-  `Built ${tileNames.length} v2 tiles (${ATLAS_COLS}x${ATLAS_ROWS}) and ${AVATARS.length} avatars (${FRAMES} frames × 4 dirs)`,
+  `Built ${tileNames.length} v2 tiles (${ATLAS_COLS}x${ATLAS_ROWS}) and ${AVATARS.length} avatars (${FRAMES} frames × 4 dirs; ${avW}x${avH})`,
 );

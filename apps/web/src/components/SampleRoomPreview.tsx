@@ -39,6 +39,7 @@ export function SampleRoomPreview() {
   useEffect(() => {
     let destroyed = false;
     let game: { destroy: (rm: boolean) => void } | null = null;
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
     void import("phaser").then(({ default: Phaser }) => {
       if (destroyed || !hostRef.current) return;
@@ -111,18 +112,30 @@ export function SampleRoomPreview() {
         ) {
           const x = tx * TILE + 16;
           const y = ty * TILE + 24;
-          const cols = tilesV2.avatarCount * tilesV2.avatarFrames;
-          const baseFrame = dirRow * cols + avatarIdx * tilesV2.avatarFrames;
+          const baseFrame = (avatarIdx * 4 + dirRow) * tilesV2.avatarFrames;
+          const avatarStates = tilesV2.avatarStates as { idle: number[]; talk: number[] };
 
           const idleKey = `idle-${avatarIdx}-${dirRow}`;
           if (!this.anims.exists(idleKey)) {
             this.anims.create({
               key: idleKey,
-              frames: [
-                { key: "avatarsV2", frame: baseFrame },
-                { key: "avatarsV2", frame: baseFrame + 1 },
-              ],
+              frames: avatarStates.idle.map((step) => ({
+                key: "avatarsV2",
+                frame: baseFrame + step,
+              })),
               frameRate: 1.8,
+              repeat: -1,
+            });
+          }
+          const talkKey = `talk-${avatarIdx}-${dirRow}`;
+          if (!this.anims.exists(talkKey)) {
+            this.anims.create({
+              key: talkKey,
+              frames: avatarStates.talk.map((step) => ({
+                key: "avatarsV2",
+                frame: baseFrame + step,
+              })),
+              frameRate: 5,
               repeat: -1,
             });
           }
@@ -132,18 +145,25 @@ export function SampleRoomPreview() {
               .circle(x, y - 4, 15, 0x10b981, 0.16)
               .setStrokeStyle(2, 0x10b981, 0.9)
               .setDepth(y + 1);
-            this.tweens.add({
-              targets: ring,
-              scale: { from: 0.95, to: 1.22 },
-              alpha: { from: 0.9, to: 0.3 },
-              duration: 900,
-              yoyo: true,
-              repeat: -1,
-            });
+            if (!reducedMotion) {
+              this.tweens.add({
+                targets: ring,
+                scale: { from: 0.95, to: 1.22 },
+                alpha: { from: 0.9, to: 0.3 },
+                duration: 900,
+                yoyo: true,
+                repeat: -1,
+              });
+            }
           }
 
           const sp = this.add.sprite(x, y - 10, "avatarsV2", baseFrame).setDepth(y);
-          sp.play(idleKey);
+          if (reducedMotion) {
+            const firstFrame = speaking ? avatarStates.talk[0] : avatarStates.idle[0];
+            sp.setFrame(baseFrame + (firstFrame ?? 0));
+          } else {
+            sp.play(speaking ? talkKey : idleKey);
+          }
 
           const label = this.add
             .text(x, y - 31, name, {

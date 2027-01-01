@@ -118,8 +118,8 @@ function AvatarPreview({ id, size = 48 }: { id: number; size?: number }) {
         width: size,
         height: size,
         backgroundImage: `url(${ASSETS.avatars})`,
-        backgroundSize: `${AVATAR_COUNT * AVATAR_FRAMES * 32 * scale}px ${4 * 32 * scale}px`,
-        backgroundPosition: `${-id * AVATAR_FRAMES * 32 * scale}px 0`,
+        backgroundSize: `${AVATAR_FRAMES * 32 * scale}px ${AVATAR_COUNT * 4 * 32 * scale}px`,
+        backgroundPosition: `0 ${-id * 4 * 32 * scale}px`,
         imageRendering: "pixelated",
       }}
     />

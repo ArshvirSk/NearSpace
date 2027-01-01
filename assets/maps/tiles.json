@@ -3,7 +3,44 @@
   "cols": 16,
   "rows": 8,
   "avatarCount": 14,
-  "avatarFrames": 4,
+  "avatarFrames": 16,
+  "avatarLayout": "avatar-major-direction-rows",
+  "avatarStates": {
+    "idle": [
+      0,
+      1
+    ],
+    "walk": [
+      2,
+      3
+    ],
+    "talk": [
+      4,
+      5
+    ],
+    "wave": [
+      6,
+      7
+    ],
+    "clap": [
+      8,
+      9
+    ],
+    "thumbs_up": [
+      10
+    ],
+    "heart": [
+      11
+    ],
+    "raise_hand": [
+      12
+    ],
+    "dance": [
+      13,
+      14,
+      15
+    ]
+  },
   "index": {
     "FLOOR_WARM_A": 0,
     "FLOOR_WARM_B": 1,

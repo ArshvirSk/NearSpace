@@ -8,8 +8,8 @@ export const ASSETS = {
   tileset: "/assets/office-tiles.png",
   avatars: "/assets/avatars.png",
   mapPreviews: {
-    studio: "/assets/map-preview-studio.png",
-    company: "/assets/map-preview-company.png",
-    campus: "/assets/map-preview-campus.png",
+    studio: "/assets/map-preview-studio.webp",
+    company: "/assets/map-preview-company.webp",
+    campus: "/assets/map-preview-campus.webp",
   } satisfies Record<TemplateId, string>,
 } as const;

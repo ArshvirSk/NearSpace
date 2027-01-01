@@ -59,11 +59,11 @@ export interface SceneData {
 
 /** Rows of the avatar sheet, in order. */
 const DIR_ROW: Record<Direction, number> = { down: 0, left: 1, right: 2, up: 3 };
-const SHEET_COLUMNS = AVATAR_COUNT * AVATAR_FRAMES;
-const frameOf = (avatarId: number, dir: Direction, step: number) =>
-  DIR_ROW[dir] * SHEET_COLUMNS +
-  Math.max(0, Math.min(AVATAR_COUNT - 1, avatarId)) * AVATAR_FRAMES +
-  step;
+const AVATAR_STATES = tilesV2.avatarStates as Record<string, number[]>;
+const frameOf = (avatarId: number, dir: Direction, step: number) => {
+  const safeAvatar = Math.max(0, Math.min(AVATAR_COUNT - 1, avatarId));
+  return (safeAvatar * 4 + DIR_ROW[dir]) * AVATAR_FRAMES + step;
+};
 
 const IDX = tilesV2.index as Record<string, number>;
 const tileId = (key: string): number => IDX[key] ?? 0;
@@ -93,6 +93,14 @@ const EMOTE_EMOJI: Record<string, string> = {
   heart: "❤️",
   raise_hand: "✋",
   dance: "💃",
+};
+const EMOTE_ANIMATION: Record<string, string> = {
+  wave: "wave",
+  clap: "clap",
+  thumbs_up: "thumbs_up",
+  heart: "heart",
+  raise_hand: "raise_hand",
+  dance: "dance",
 };
 
 /** How quickly remote avatars catch up with the server position (per second). */
@@ -525,21 +533,19 @@ export class OfficeScene extends Phaser.Scene {
     // 6d. Interactive office objects: warm lamp pools + pixel-art Office Pet (Mochi the cat)
     this.initObjectVisuals();
 
-    // 7. Create idle breathing + walk animations for all 14 avatars
+    // 7. Register every named avatar state for all 14 characters and four directions.
     for (let a = 0; a < AVATAR_COUNT; a++) {
       for (const dir of Object.keys(DIR_ROW) as Direction[]) {
-        this.anims.create({
-          key: `idle-${a}-${dir}`,
-          frames: [0, 1].map((s) => ({ key: "avatarsV2", frame: frameOf(a, dir, s) })),
-          frameRate: 1.8,
-          repeat: -1,
-        });
-        this.anims.create({
-          key: `walk-${a}-${dir}`,
-          frames: [2, 0, 3, 0].map((s) => ({ key: "avatarsV2", frame: frameOf(a, dir, s) })),
-          frameRate: 8,
-          repeat: -1,
-        });
+        for (const [state, steps] of Object.entries(AVATAR_STATES)) {
+          const frameRate =
+            state === "idle" ? 1.8 : state === "walk" ? 4 : state === "talk" ? 5 : 6;
+          this.anims.create({
+            key: `${state}-${a}-${dir}`,
+            frames: steps.map((s) => ({ key: "avatarsV2", frame: frameOf(a, dir, s) })),
+            frameRate,
+            repeat: -1,
+          });
+        }
       }
     }
 
@@ -1324,8 +1330,15 @@ export class OfficeScene extends Phaser.Scene {
   }
 
   private show(f: Figure, dir: Direction, moving: boolean) {
-    const animKey = `${moving ? "walk" : "idle"}-${f.avatarId}-${dir}`;
-    if (this.anims.exists(animKey)) {
+    const state = moving
+      ? "walk"
+      : EMOTE_ANIMATION[f.emote] || (f.voiceLevel > 6 ? "talk" : "idle");
+    const animKey = `${state}-${f.avatarId}-${dir}`;
+    const firstFrame = AVATAR_STATES[state]?.[0] ?? 0;
+    if (this.reducedMotion && !moving) {
+      f.sprite.stop();
+      f.sprite.setFrame(frameOf(f.avatarId, dir, firstFrame));
+    } else if (this.anims.exists(animKey)) {
       f.sprite.play({ key: animKey, repeat: -1 }, true);
     } else {
       f.sprite.stop();
@@ -2334,9 +2347,7 @@ export class OfficeScene extends Phaser.Scene {
     }
 
     this.placeFigure(this.me, this.pos.x, this.pos.y, time);
-    if (moved !== this.me.moving || this.dir !== this.me.dir) {
-      this.show(this.me, this.dir, moved);
-    }
+    this.show(this.me, this.dir, moved);
     this.sendMove(time, moved);
   }
 
@@ -2459,7 +2470,7 @@ export class OfficeScene extends Phaser.Scene {
         ? this.facingForSeat(remoteSeat, id, p.areaId)
         : (p.direction as Direction) || "down";
       const moving = p.moving || Math.hypot(p.x - nx, p.y - ny) > 1.5;
-      if (dir !== f.dir || moving !== f.moving) this.show(f, dir, moving);
+      this.show(f, dir, moving);
     }
     for (const [id, f] of this.others) {
       if (!players.has(id)) {
