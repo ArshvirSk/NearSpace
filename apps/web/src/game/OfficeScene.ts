@@ -18,6 +18,7 @@ import {
   PROP_ROW,
   PROP_TILE_SIZE,
   TILE_SIZE,
+  applyClosedSlotWalls,
   areaAt,
   canEnterSlot,
   compileFloorData,
@@ -327,8 +328,24 @@ export class OfficeScene extends Phaser.Scene {
     return this.compiledFloorCache;
   }
 
+  private activeMapCache: {
+    baseMap: OfficeMap;
+    slotsRef: ResolvedSlot[];
+    map: OfficeMap;
+  } | null = null;
+
   private activeMap(): OfficeMap {
-    return this.getCompiledFloor().map;
+    const baseMap = this.getCompiledFloor().map;
+    if (
+      this.activeMapCache &&
+      this.activeMapCache.baseMap === baseMap &&
+      this.activeMapCache.slotsRef === this.resolvedSlots
+    ) {
+      return this.activeMapCache.map;
+    }
+    const map = applyClosedSlotWalls(baseMap, this.resolvedSlots);
+    this.activeMapCache = { baseMap, slotsRef: this.resolvedSlots, map };
+    return map;
   }
 
   private activeMapJson(): TiledMapJson {
@@ -1134,6 +1151,7 @@ export class OfficeScene extends Phaser.Scene {
   }
 
   private renderSlotSigns() {
+    if (!this.sys || !this.sys.isActive()) return;
     for (const t of this.slotLabels.values()) t.destroy();
     this.slotLabels.clear();
     this.privateLabels.clear();

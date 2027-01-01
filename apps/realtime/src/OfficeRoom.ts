@@ -18,6 +18,7 @@ import {
   RECONNECT_WINDOW_S,
   RateLimiter,
   TEMPLATE_DEFINITIONS,
+  applyClosedSlotWalls,
   canEnterSlot,
   chatLoadSchema,
   chatMessageSchema,
@@ -236,6 +237,8 @@ export function createOfficeRoom(
     private compiledFloorCache: {
       templateId: TemplateId;
       floorRef: LayoutConfig["floorData"];
+      layoutRef: LayoutConfig;
+      teamsRef: TeamRecord[];
       map: OfficeMap;
     } | null = null;
 
@@ -244,17 +247,22 @@ export function createOfficeRoom(
       if (
         this.compiledFloorCache &&
         this.compiledFloorCache.templateId === this.templateId &&
-        this.compiledFloorCache.floorRef === floorRef
+        this.compiledFloorCache.floorRef === floorRef &&
+        this.compiledFloorCache.layoutRef === this.layoutConfig &&
+        this.compiledFloorCache.teamsRef === this.teamsCache
       ) {
         return this.compiledFloorCache.map;
       }
       const compiled = compileFloorData(floorRef ?? floorDataFromTemplate(this.templateId));
+      const mapWithClosedWalls = applyClosedSlotWalls(compiled.map, this.currentSlots());
       this.compiledFloorCache = {
         templateId: this.templateId,
         floorRef,
-        map: compiled.map,
+        layoutRef: this.layoutConfig,
+        teamsRef: this.teamsCache,
+        map: mapWithClosedWalls,
       };
-      return compiled.map;
+      return mapWithClosedWalls;
     }
 
     private areaInfoAt(x: number, y: number) {

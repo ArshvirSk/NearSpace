@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   TEMPLATE_DEFINITIONS,
+  TILE_SIZE,
+  applyClosedSlotWalls,
   canEnterSlot,
   effectiveAreaAt,
   findTeamSpawnPoint,
@@ -77,5 +79,36 @@ describe("templates & slots", () => {
     expect(slugifyTeamName("People & HR")).toBe("people-hr");
     expect(slugifyTeamName("  Design Team 2! ")).toBe("design-team-2");
     expect(slugifyTeamName("???")).toBe("team");
+  });
+
+  it("blocks perimeter wall tiles of dynamically closed slots while keeping the sliding door open", () => {
+    const base = getMapForTemplate("company");
+    const layout = parseLayoutConfig({
+      slots: {
+        "lounge-1": { slotId: "lounge-1", isClosed: true },
+      },
+    });
+    const resolved = resolveOfficeSlots("company", layout, []);
+    const lounge = resolved.find((s) => s.id === "lounge-1")!;
+    const withWalls = applyClosedSlotWalls(base, resolved);
+
+    const x0 = Math.floor(lounge.x / TILE_SIZE);
+    const y0 = Math.floor(lounge.y / TILE_SIZE);
+    const x1 = Math.floor((lounge.x + lounge.width) / TILE_SIZE) - 1;
+    const y1 = Math.floor((lounge.y + lounge.height) / TILE_SIZE) - 1;
+    const doorOnSouth = y0 <= 12;
+    const doorY = doorOnSouth ? y1 : y0;
+    const doorX = Math.floor((x0 + x1) / 2);
+
+    // Glass walls are now blocked (west wall + non-door south/north wall)
+    expect(withWalls.blocked[Math.floor((y0 + y1) / 2) * withWalls.tilesWide + x0]).toBe(1);
+    expect(withWalls.blocked[y0 * withWalls.tilesWide + x0 + 1]).toBe(1);
+    // 2-tile sliding door stays walkable (not newly blocked by applyClosedSlotWalls)
+    expect(withWalls.blocked[doorY * withWalls.tilesWide + doorX]).toBe(
+      base.blocked[doorY * base.tilesWide + doorX],
+    );
+    expect(withWalls.blocked[doorY * withWalls.tilesWide + doorX + 1]).toBe(
+      base.blocked[doorY * base.tilesWide + doorX + 1],
+    );
   });
 });

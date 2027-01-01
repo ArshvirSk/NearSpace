@@ -300,6 +300,49 @@ export function canEnterSlot(
 }
 
 /**
+ * Overlays collision tiles for dynamically-closed open slots (`areaId === "open" && isClosed`)
+ * matching the glass walls + 2-tile sliding door rendered by OfficeScene.
+ * Used identically by client prediction, A* pathfinding, and server move validation.
+ */
+export function applyClosedSlotWalls(baseMap: OfficeMap, slots: ResolvedSlot[]): OfficeMap {
+  const closedDynamic = slots.filter((s) => s.areaId === "open" && s.isClosed);
+  if (closedDynamic.length === 0) return baseMap;
+
+  const blocked = new Uint8Array(baseMap.blocked);
+  const { tilesWide, tilesHigh } = baseMap;
+  const mark = (tx: number, ty: number) => {
+    if (tx >= 0 && tx < tilesWide && ty >= 0 && ty < tilesHigh) {
+      blocked[ty * tilesWide + tx] = 1;
+    }
+  };
+
+  for (const s of closedDynamic) {
+    const x0 = Math.floor(s.x / TILE_SIZE);
+    const y0 = Math.floor(s.y / TILE_SIZE);
+    const x1 = Math.floor((s.x + s.width) / TILE_SIZE) - 1;
+    const y1 = Math.floor((s.y + s.height) / TILE_SIZE) - 1;
+    const doorOnSouth = y0 <= 12;
+    const doorX = Math.floor((x0 + x1) / 2);
+
+    for (let tx = x0; tx <= x1; tx++) {
+      const isDoorTile = tx === doorX || tx === doorX + 1;
+      if (y0 > 1 && !(!doorOnSouth && isDoorTile)) {
+        mark(tx, y0);
+      }
+      if (y1 < tilesHigh - 2 && !(doorOnSouth && isDoorTile)) {
+        mark(tx, y1);
+      }
+    }
+    for (let ty = y0; ty <= y1; ty++) {
+      if (x0 > 1) mark(x0, ty);
+      if (x1 < tilesWide - 2) mark(x1, ty);
+    }
+  }
+
+  return { ...baseMap, blocked };
+}
+
+/**
  * Computes the effective LiveKit/chat areaId at (x, y) given live template slots.
  * - Focus zones, Town Halls, private meeting rooms, and closed team areas each get their own areaId.
  * - Open team areas, lounge, cafeteria, and reception share the `"open"` floor.

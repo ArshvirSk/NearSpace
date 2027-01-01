@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   TEAM_NAME_MAX_LENGTH,
   TEMPLATE_DEFINITIONS,
@@ -100,6 +100,22 @@ export function ManageOfficeModal({
   const [newAccess, setNewAccess] = useState<AccessMode>("everyone");
   const [newSlotId, setNewSlotId] = useState<string>("");
   const [copiedSlug, setCopiedSlug] = useState<string | null>(null);
+  const [slotColorDraft, setSlotColorDraft] = useState<Record<string, string>>({});
+  const colorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (colorTimerRef.current) clearTimeout(colorTimerRef.current);
+    };
+  }, []);
+
+  function scheduleSlotColor(slotId: string, color: string) {
+    setSlotColorDraft((prev) => ({ ...prev, [slotId]: color }));
+    if (colorTimerRef.current) clearTimeout(colorTimerRef.current);
+    colorTimerRef.current = setTimeout(() => {
+      onUpdateSlot({ slotId, color });
+    }, 250);
+  }
 
   if (!open) return null;
 
@@ -257,10 +273,14 @@ export function ManageOfficeModal({
                     <input
                       type="color"
                       aria-label={`Color for ${activeSlot.name}`}
-                      value={activeSlot.color}
-                      onChange={(e) =>
-                        onUpdateSlot({ slotId: activeSlot.id, color: e.target.value })
-                      }
+                      value={slotColorDraft[activeSlot.id] ?? activeSlot.color}
+                      onChange={(e) => scheduleSlotColor(activeSlot.id, e.target.value)}
+                      onBlur={(e) => {
+                        if (colorTimerRef.current) clearTimeout(colorTimerRef.current);
+                        if (e.target.value !== activeSlot.color) {
+                          onUpdateSlot({ slotId: activeSlot.id, color: e.target.value });
+                        }
+                      }}
                       className="h-8 w-8 cursor-pointer rounded border-0 bg-transparent"
                     />
                     <input
