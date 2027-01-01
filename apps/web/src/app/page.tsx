@@ -7,7 +7,7 @@ import { Badge, Card, ThemeToggle } from "@/components/ui";
 export default function Home() {
   return (
     <div className="min-h-screen bg-bg text-fg">
-      <header className="border-b border-border bg-surface/80 backdrop-blur-md">
+      <header className="relative z-30 border-b border-border bg-surface/80 backdrop-blur-md">
         <nav className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-6 py-3.5">
           <Link
             href="/"

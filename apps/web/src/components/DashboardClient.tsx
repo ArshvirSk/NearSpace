@@ -154,7 +154,7 @@ export function DashboardClient({ ownerId, ownerEmail, initialOffices }: Dashboa
 
   return (
     <div className="min-h-screen bg-bg text-fg">
-      <header className="border-b border-border bg-surface/80 backdrop-blur-md">
+      <header className="relative z-30 border-b border-border bg-surface/80 backdrop-blur-md">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-3.5">
           <Link
             href="/"
