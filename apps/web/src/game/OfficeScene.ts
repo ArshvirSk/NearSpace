@@ -208,9 +208,11 @@ export class OfficeScene extends Phaser.Scene {
   private plantSprites: { img: Phaser.GameObjects.Image; phase: number }[] = [];
   private lastSelfSeatId = "";
   private petSprites = new Map<string, Phaser.GameObjects.Sprite>();
+  private petShadows = new Map<string, Phaser.GameObjects.Ellipse>();
   private petBubbles = new Map<string, Phaser.GameObjects.Text>();
   private petPos = new Map<string, Vec2>();
   private petFacing = new Map<string, "left" | "right">();
+  private petHopPhase = new Map<string, number>();
   private spotlightTex?: Phaser.Textures.CanvasTexture;
   private spotlightImg?: Phaser.GameObjects.Image;
   private spotlightEnabled = true;
@@ -1433,6 +1435,11 @@ export class OfficeScene extends Phaser.Scene {
         const startFrame = row * PET_FRAMES;
         this.petPos.set(obj.id, { x: obj.x, y: obj.y });
         this.petFacing.set(obj.id, "right");
+        this.petHopPhase.set(obj.id, 0);
+        const shadow = this.add
+          .ellipse(obj.x, obj.y + 11, 18, 6, 0x18181b, 0.22)
+          .setDepth(obj.y - 1);
+        this.petShadows.set(obj.id, shadow);
         const sp = this.add.sprite(obj.x, obj.y, "pets", startFrame).setScale(0.75).setDepth(obj.y);
         if (!this.reducedMotion) sp.play(`pet-${species}-idle`);
         this.petSprites.set(obj.id, sp);
@@ -1647,21 +1654,75 @@ export class OfficeScene extends Phaser.Scene {
         }
       } else if (st.kind === "pet") {
         const sp = this.petSprites.get(id);
+        const shadow = this.petShadows.get(id);
         const bubble = this.petBubbles.get(id);
         const pos = this.petPos.get(id);
         if (!sp || !bubble || !pos) continue;
-        const k = 1 - Math.exp(-dt * 2.8);
-        const dx = (st.x - pos.x) * k;
-        const dy = (st.y - pos.y) * k;
-        pos.x += dx;
-        pos.y += dy;
-        const isMoving = Math.hypot(st.x - pos.x, st.y - pos.y) > 1.5;
-        if (Math.abs(dx) > 0.08) {
-          this.petFacing.set(id, dx < 0 ? "left" : "right");
-        }
         const species = petSpeciesForId(id);
         const row = petRowForId(id);
         const base = row * PET_FRAMES;
+
+        const distLeft = Math.hypot(st.x - pos.x, st.y - pos.y);
+        const isMoving = distLeft > 1.5;
+
+        // Species-specific locomotion speed & vertical airborne trait
+        let lift = 0;
+        let speedRate = 2.8;
+        if (species === "bird") {
+          // Pip flies smoothly with buoyant wing-flutter lift
+          speedRate = 3.8;
+        } else if (species === "frog") {
+          // Pebble leaps in rhythmic frog jumps with brief landing pauses
+          speedRate = 4.2;
+        } else if (species === "bunny") {
+          // Clover hops briskly across tiles
+          speedRate = 3.6;
+        }
+
+        const k = 1 - Math.exp(-dt * speedRate);
+        let dx = (st.x - pos.x) * k;
+        let dy = (st.y - pos.y) * k;
+
+        if (!this.reducedMotion && isMoving) {
+          if (species === "bird") {
+            // Sustained flight altitude + rapid flutter bob
+            const flightFactor = Math.min(1, distLeft / 18);
+            lift = flightFactor * (11 + Math.sin(time * 0.026) * 3);
+          } else if (species === "frog") {
+            // Distinct parabolic frog leap cycle (pause on ground, then high spring arc)
+            const prevPhase = this.petHopPhase.get(id) ?? 0;
+            const nextPhase = (prevPhase + dt * 2.1) % 1;
+            this.petHopPhase.set(id, nextPhase);
+            if (nextPhase < 0.25) {
+              // Brief crouch before leaping
+              dx *= 0.15;
+              dy *= 0.15;
+              lift = 0;
+            } else {
+              const airT = (nextPhase - 0.25) / 0.75;
+              dx *= 1.45;
+              dy *= 1.45;
+              lift = Math.sin(airT * Math.PI) * 14;
+            }
+          } else if (species === "bunny") {
+            // Quick springy bunny hops
+            const prevPhase = this.petHopPhase.get(id) ?? 0;
+            const nextPhase = (prevPhase + dt * 3.2) % 1;
+            this.petHopPhase.set(id, nextPhase);
+            lift = Math.sin(nextPhase * Math.PI) * 9;
+          } else {
+            // Subtle natural trot bounce for 4-legged pets
+            lift = Math.abs(Math.sin(time * 0.014)) * 1.5;
+          }
+        } else {
+          this.petHopPhase.set(id, 0);
+        }
+
+        pos.x += dx;
+        pos.y += dy;
+        if (Math.abs(dx) > 0.08) {
+          this.petFacing.set(id, dx < 0 ? "left" : "right");
+        }
         const facing = this.petFacing.get(id) ?? "right";
 
         if (this.reducedMotion) {
@@ -1679,13 +1740,26 @@ export class OfficeScene extends Phaser.Scene {
           sp.play({ key: `pet-${species}-idle`, repeat: -1 }, true);
         }
 
-        const hop =
-          !this.reducedMotion && st.mood === "happy" ? Math.abs(Math.sin(time * 0.014)) * -5 : 0;
-        sp.setPosition(pos.x, pos.y + hop).setDepth(pos.y);
+        const happyHop =
+          !this.reducedMotion && st.mood === "happy"
+            ? Math.abs(Math.sin(time * 0.014)) * (species === "frog" || species === "bunny" ? 9 : 5)
+            : 0;
+        const totalLift = lift + happyHop;
+        sp.setPosition(pos.x, pos.y - totalLift).setDepth(
+          pos.y + (species === "bird" && isMoving ? 24 : 0),
+        );
+        if (shadow) {
+          const shadowScale = Math.max(0.5, 1 - totalLift / 28);
+          shadow
+            .setPosition(pos.x, pos.y + 11)
+            .setScale(shadowScale, shadowScale)
+            .setAlpha(Math.max(0.1, 0.22 - totalLift * 0.006))
+            .setDepth(pos.y - 1);
+        }
         if (st.mood === "happy") {
           bubble
             .setText("❤️")
-            .setPosition(pos.x, pos.y - 18 + hop)
+            .setPosition(pos.x, pos.y - 18 - totalLift)
             .setVisible(true);
         } else if (st.mood === "sleep") {
           const bob = this.reducedMotion ? 0 : Math.sin(time * 0.004) * 2;

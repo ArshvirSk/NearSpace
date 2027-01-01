@@ -418,11 +418,19 @@ export function createOfficeRoom(
             continue;
           }
           pet.mood = "walk";
+          const isBird = home.id.includes("pip") || home.id.includes("bird");
+          const isJumper =
+            home.id.includes("pebble") ||
+            home.id.includes("frog") ||
+            home.id.includes("clover") ||
+            home.id.includes("bunny");
+          const maxRange = isBird ? 175 : 135;
+          const stepScale = isBird || (isJumper && Math.random() < 0.45) ? 2 : 1;
           for (let tries = 0; tries < 6; tries++) {
             const [dx, dy] = dirs[Math.floor(Math.random() * dirs.length)]!;
-            const nx = pet.x + dx;
-            const ny = pet.y + dy;
-            if (Math.hypot(nx - home.x, ny - home.y) <= 135 && !isBoxBlocked(map, nx, ny)) {
+            const nx = pet.x + dx * stepScale;
+            const ny = pet.y + dy * stepScale;
+            if (Math.hypot(nx - home.x, ny - home.y) <= maxRange && !isBoxBlocked(map, nx, ny)) {
               pet.x = nx;
               pet.y = ny;
               break;
