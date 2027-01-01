@@ -140,6 +140,7 @@ export function createOfficeRoom(
     override state = new OfficeState();
     private officeId = "main";
     private ownerId: string | null = null;
+    private isDemo = false;
     private templateId: TemplateId = "company";
     private floorTheme: FloorTheme = "warm";
     private layoutConfig: LayoutConfig = { slots: {} };
@@ -280,16 +281,35 @@ export function createOfficeRoom(
       this.lastActivity.set(sessionId, Date.now());
     }
 
+    private async pruneDemoChat(maxAgeMs = 60 * 60 * 1000) {
+      if (!this.isDemo) return;
+      const cutoffIso = new Date(Date.now() - maxAgeMs).toISOString();
+      const deleted = await this.chatStore().clearMessagesOlderThan(this.officeId, cutoffIso);
+      if (deleted > 0) {
+        console.log(`demo chat pruned office=${this.officeId} count=${deleted}`);
+      }
+    }
+
     override onCreate(options?: OfficeRoomCreateOptions) {
       if (options?.roomId) this.roomId = options.roomId;
       this.officeId = options?.officeId ?? this.roomId;
       this.ownerId = options?.ownerId ?? null;
+      this.isDemo = Boolean(options?.isDemo);
       if (options?.templateId) this.templateId = options.templateId;
       if (options?.floorTheme) this.floorTheme = options.floorTheme;
       if (options?.layoutConfig) this.layoutConfig = parseLayoutConfig(options.layoutConfig);
       else this.layoutConfig = { ...EMPTY_LAYOUT_CONFIG, slots: {} };
       if (typeof options?.maxPeople === "number") {
         this.maxClients = Math.max(1, Math.min(MAX_PEOPLE_HARD_CAP, options.maxPeople));
+      }
+      if (this.isDemo) {
+        void this.pruneDemoChat();
+        this.clock.setInterval(
+          () => {
+            void this.pruneDemoChat();
+          },
+          15 * 60 * 1000,
+        );
       }
       if (store.isConfigured()) {
         void store
@@ -1474,7 +1494,10 @@ export function createOfficeRoom(
 
     override onDrop(client: Client, code?: number) {
       if (this.forcedDisconnects.has(client.sessionId)) return;
-      if (!this.state.players.has(client.sessionId)) return;
+      const dropped = this.state.players.get(client.sessionId);
+      if (!dropped) return;
+      dropped.emote = "";
+      dropped.voiceLevel = 0;
       const deferred = this.allowReconnection(client, reconnectWindowS);
       this.pendingReconnections.set(client.sessionId, deferred);
       void deferred
@@ -1533,6 +1556,9 @@ export function createOfficeRoom(
       this.forcedDisconnects.delete(client.sessionId);
       this.state.players.delete(client.sessionId);
       this.motion.delete(client.sessionId);
+      if (this.isDemo && this.state.players.size === 0) {
+        void this.pruneDemoChat();
+      }
       console.log(
         `leave office=${this.officeId} session=${client.sessionId} code=${code ?? "n/a"}`,
       );

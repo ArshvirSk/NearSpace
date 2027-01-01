@@ -120,6 +120,7 @@ export interface DataStore {
   blockUser(officeId: string, userId: string): Promise<void>;
   listMessages(officeId: string, areaId: string, limit: number): Promise<ChatRecord[]>;
   insertMessage(input: InsertMessageInput): Promise<ChatRecord>;
+  clearMessagesOlderThan(officeId: string, cutoffIso: string): Promise<number>;
 }
 
 export interface SupabaseConfig {
@@ -546,6 +547,21 @@ export class SupabaseDataStore implements DataStore {
     }
     return mapMessage(data);
   }
+
+  async clearMessagesOlderThan(officeId: string, cutoffIso: string): Promise<number> {
+    if (!this.client) return 0;
+    const { data, error } = await this.client
+      .from("messages")
+      .delete()
+      .eq("office_id", officeId)
+      .lt("created_at", cutoffIso)
+      .select("id");
+    if (error) {
+      console.log(`db error op=clearMessagesOlderThan code=${error.code}`);
+      return 0;
+    }
+    return data?.length ?? 0;
+  }
 }
 
 /** Simple in-memory fallback for local dev without Supabase and deterministic tests. */
@@ -691,5 +707,13 @@ export class InMemoryDataStore implements DataStore {
       this.messages.splice(0, this.messages.length - 500);
     }
     return rec;
+  }
+
+  async clearMessagesOlderThan(officeId: string, cutoffIso: string): Promise<number> {
+    const before = this.messages.length;
+    this.messages = this.messages.filter(
+      (m) => !(m.officeId === officeId && m.createdAt < cutoffIso),
+    );
+    return before - this.messages.length;
   }
 }

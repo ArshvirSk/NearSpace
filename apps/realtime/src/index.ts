@@ -1,12 +1,28 @@
 import { livekitConfigFromEnv, parseServerEnv, supabaseConfigFromEnv } from "./env";
 import { startServer } from "./server";
+import { InMemoryDataStore } from "./store";
 
 const env = parseServerEnv(process.env);
-const mediaConfigured = livekitConfigFromEnv(env) !== null;
-const supabaseConfigured = supabaseConfigFromEnv(env) !== null;
+const useTestDb = process.env.NEARSPACE_TEST_DB === "1";
+const mediaConfigured = !useTestDb && livekitConfigFromEnv(env) !== null;
+const supabaseConfigured = !useTestDb && supabaseConfigFromEnv(env) !== null;
 
-await startServer(env.PORT);
+const dataStore = useTestDb ? new InMemoryDataStore(false) : undefined;
+if (dataStore) {
+  dataStore.offices.set("demo-test-office", {
+    id: "demo-test-office",
+    ownerId: null,
+    name: "Nearspace Demo",
+    inviteCode: "demo",
+    isDemo: true,
+    templateId: "company",
+    floorTheme: "warm",
+    maxPeople: 30,
+  });
+}
+
+await startServer(env.PORT, dataStore ? { dataStore } : undefined);
 // Log lifecycle only. Never log tokens, secrets, audio, video or chat text.
 console.log(
-  `realtime listening on :${env.PORT} livekit=${mediaConfigured ? "configured" : "off"} supabase=${supabaseConfigured ? "configured" : "off"}`,
+  `realtime listening on :${env.PORT} livekit=${mediaConfigured ? "configured" : "off"} supabase=${supabaseConfigured ? "configured" : "off"}${useTestDb ? " mode=test-db" : ""}`,
 );
