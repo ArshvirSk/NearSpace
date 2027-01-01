@@ -1024,6 +1024,7 @@ function Office({
   const [selectedSpeakerId, setSelectedSpeakerId] = useState<string>(prefs.speakerDeviceId ?? "");
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastSeqRef = useRef(1);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const deviceToastShownRef = useRef(false);
   const [profileError, setProfileError] = useState<string | null>(null);
   const [selfName, setSelfName] = useState(initialSelfName);
@@ -1056,11 +1057,20 @@ function Office({
   }, []);
 
   const showToast = useCallback((title: string, description?: string, tone: ToastTone = "info") => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     const id = `t_${toastSeqRef.current++}`;
-    setToasts((prev) => [...prev.slice(-3), { id, title, description, tone }]);
-    setTimeout(() => {
+    // Replace rather than stack so notifications stay quiet and never pile up.
+    setToasts([{ id, title, description, tone }]);
+    const durationMs = description ? 3200 : 2100;
+    toastTimerRef.current = setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3600);
+    }, durationMs);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
   }, []);
 
   // Keep activeThreadRef synced for unread badge checks inside message listeners.
@@ -1493,15 +1503,11 @@ function Office({
       const key = e.key.toLowerCase();
       if (key === "m") {
         if (media.connection === "connected" && media.canPublish) {
-          const next = !media.micEnabled;
-          void mediaRef.current?.setMicEnabled(next);
-          showToast(next ? "Microphone on" : "Microphone muted");
+          void mediaRef.current?.setMicEnabled(!media.micEnabled);
         }
       } else if (key === "v") {
         if (media.connection === "connected" && media.canPublish) {
-          const next = !media.camEnabled;
-          void mediaRef.current?.setCamEnabled(next);
-          showToast(next ? "Camera on" : "Camera off");
+          void mediaRef.current?.setCamEnabled(!media.camEnabled);
         }
       } else if (key === "c") {
         setSidebarOpen((o) => !o);
@@ -1528,7 +1534,6 @@ function Office({
     statusRef.current = next;
     setStatus(next);
     room.send(MSG.status, { status: next });
-    showToast(`Status set to ${next}`);
     if (isDemo && next === "busy") {
       botConnectedRef.current = false;
       botAudioRef.current?.setVolume(0);
@@ -1562,23 +1567,19 @@ function Office({
   function goToHomeSpot() {
     if (homeSpot) {
       bus.emit("walkTo", homeSpot);
-      showToast("Walking to your home spot");
       return;
     }
     const slots = resolveOfficeSlots(templateId, layoutConfig, teams);
     const teamSlot = selfTeamId ? slots.find((s) => s.teamId === selfTeamId) : null;
     if (teamSlot) {
       bus.emit("walkTo", { x: teamSlot.spawnX, y: teamSlot.spawnY });
-      showToast(`Walking to ${teamSlot.name}`);
       return;
     }
     const rec = slots.find((s) => s.spaceType === "reception");
     if (layoutConfig.entryPoint) {
       bus.emit("walkTo", layoutConfig.entryPoint);
-      showToast("Walking to office entry");
     } else if (rec) {
       bus.emit("walkTo", { x: rec.spawnX, y: rec.spawnY });
-      showToast("Walking to Reception");
     }
   }
 
@@ -2127,8 +2128,8 @@ function Office({
           />
         )}
 
-        {/* v6 ToastStack for device confirmations & ephemeral feedback */}
-        <ToastStack toasts={toasts} onDismiss={dismissToast} />
+        {/* Compact bottom-centre whisper toast (never overlaps top-right status pill) */}
+        <ToastStack toasts={toasts} onDismiss={dismissToast} position="bottom-center" />
 
         {/* Ephemeral top-centre status chips (reconnecting, demo tutorial, raised hand, knocks) */}
         <div className="pointer-events-none absolute inset-x-0 top-16 z-20 flex flex-col items-center gap-2 px-3">
@@ -2507,14 +2508,10 @@ function Office({
           selectedSpeakerId={selectedSpeakerId}
           onRefreshDevices={() => void refreshDevices()}
           onToggleMic={() => {
-            const next = !media.micEnabled;
-            void mediaRef.current?.setMicEnabled(next);
-            showToast(next ? "Microphone on" : "Microphone muted");
+            void mediaRef.current?.setMicEnabled(!media.micEnabled);
           }}
           onToggleCam={() => {
-            const next = !media.camEnabled;
-            void mediaRef.current?.setCamEnabled(next);
-            showToast(next ? "Camera on" : "Camera off");
+            void mediaRef.current?.setCamEnabled(!media.camEnabled);
           }}
           onSelectMic={(id, label) => {
             setSelectedMicId(id);
@@ -2541,7 +2538,6 @@ function Office({
             room.send(MSG.emote, { emote });
             if (emote === "raise_hand") {
               setHandRaised(!willLower);
-              showToast(willLower ? "Hand lowered" : "Hand raised");
             }
           }}
           galleryOpen={galleryOpen}
@@ -2633,7 +2629,6 @@ function Office({
           }}
           onUpdateSlot={(input) => {
             room.send(MSG.ownerSlotUpdate, input);
-            showToast("Space updated live");
           }}
         />
 
