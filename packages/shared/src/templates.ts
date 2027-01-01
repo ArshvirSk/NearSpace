@@ -102,9 +102,11 @@ const slotRect = (
 
 const COMPANY_SLOTS: SlotDefinition[] = [
   slotRect("team-1", "Engineering", "team", "#2f6fed", 1, 1, 13, 12, 7, 10),
-  slotRect("team-2", "Design", "team", "#c66527", 15, 1, 27, 12, 21, 10),
-  slotRect("team-3", "Product", "team", "#3d5d82", 1, 16, 13, 25, 7, 25),
-  slotRect("focus-1", "Focus Zone", "focus", "#409c62", 30, 16, 36, 22, 32, 18),
+  slotRect("team-2", "Design", "team", "#c66527", 15, 1, 27, 11, 21, 10),
+  slotRect("team-3", "Product", "team", "#3d5d82", 1, 16, 13, 23, 7, 22),
+  slotRect("team-4", "Operations", "team", "#947738", 1, 25, 13, 30, 7, 26),
+  slotRect("central-lounge", "Central Lounge", "lounge", "#947738", 16, 14, 27, 20, 19, 17),
+  slotRect("focus-1", "Focus Zone", "focus", "#409c62", 30, 13, 36, 21, 33, 17),
   slotRect("meeting-a", "Meeting room A", "meeting_small", "#1d4ed8", 30, 1, 36, 8, 33, 7, {
     areaId: "room-a",
     isClosedByDefault: true,
@@ -113,9 +115,9 @@ const COMPANY_SLOTS: SlotDefinition[] = [
     areaId: "room-b",
     isClosedByDefault: true,
   }),
-  slotRect("cafe-1", "Cafeteria", "cafeteria", "#947738", 38, 16, 46, 23, 41, 19),
-  slotRect("lounge-1", "Lounge", "lounge", "#c66527", 30, 24, 46, 30, 34, 24),
-  slotRect("reception", "Reception", "reception", "#5b4128", 15, 22, 27, 30, 23, 27, {
+  slotRect("cafe-1", "Cafeteria", "cafeteria", "#947738", 38, 13, 46, 22, 42, 15),
+  slotRect("lounge-1", "Lounge", "lounge", "#c66527", 30, 24, 46, 30, 38, 27),
+  slotRect("reception", "Reception", "reception", "#5b4128", 15, 23, 27, 30, 23, 27, {
     editable: false,
   }),
 ];
@@ -135,24 +137,25 @@ const STUDIO_SLOTS: SlotDefinition[] = [
 ];
 
 const CAMPUS_SLOTS: SlotDefinition[] = [
-  slotRect("team-1", "Engineering", "team", "#2f6fed", 1, 1, 13, 12, 7, 10),
-  slotRect("team-2", "Design", "team", "#c66527", 15, 1, 27, 12, 21, 10),
-  slotRect("team-3", "Product", "team", "#3d5d82", 1, 16, 13, 25, 7, 25),
-  slotRect("team-4", "Operations", "team", "#409c62", 30, 16, 36, 22, 32, 18),
-  slotRect("team-5", "Growth", "team", "#947738", 38, 16, 46, 23, 41, 19),
-  slotRect("team-6", "People & HR", "team", "#7c3aed", 1, 26, 13, 30, 7, 27),
-  slotRect("team-7", "Sales", "team", "#0ea5e9", 15, 13, 27, 19, 21, 15),
-  slotRect("team-8", "Support", "team", "#ec4899", 29, 10, 46, 15, 34, 13),
-  slotRect("town-hall", "Town Hall", "town_hall", "#b45309", 30, 24, 46, 30, 34, 24),
-  slotRect("meeting-a", "Meeting room A", "meeting_small", "#1d4ed8", 30, 1, 36, 8, 33, 7, {
+  slotRect("team-1", "Engineering", "team", "#2f6fed", 1, 1, 11, 10, 6, 6),
+  slotRect("team-2", "Design", "team", "#c66527", 13, 1, 22, 10, 18, 8),
+  slotRect("team-7", "Sales", "team", "#0ea5e9", 24, 1, 33, 10, 29, 8),
+  slotRect("team-3", "Product", "team", "#3d5d82", 1, 13, 11, 22, 6, 17),
+  slotRect("team-6", "People & HR", "team", "#7c3aed", 1, 25, 11, 36, 6, 29),
+  slotRect("central-atrium", "Central Atrium", "lounge", "#947738", 14, 13, 33, 23, 21, 17),
+  slotRect("team-4", "Operations", "team", "#409c62", 36, 12, 44, 21, 41, 17),
+  slotRect("team-5", "Growth", "team", "#947738", 46, 12, 54, 21, 51, 17),
+  slotRect("team-8", "Support", "team", "#ec4899", 36, 25, 44, 36, 41, 30),
+  slotRect("town-hall", "Town Hall", "town_hall", "#b45309", 46, 25, 54, 36, 50, 28),
+  slotRect("meeting-a", "Meeting room A", "meeting_small", "#1d4ed8", 36, 1, 43, 8, 39, 7, {
     areaId: "room-a",
     isClosedByDefault: true,
   }),
-  slotRect("meeting-b", "Meeting room B", "meeting_large", "#1d4ed8", 38, 1, 46, 8, 42, 7, {
+  slotRect("meeting-b", "Meeting room B", "meeting_large", "#1d4ed8", 45, 1, 54, 8, 49, 7, {
     areaId: "room-b",
     isClosedByDefault: true,
   }),
-  slotRect("reception", "Reception", "reception", "#5b4128", 15, 22, 27, 30, 23, 27, {
+  slotRect("reception", "Reception", "reception", "#5b4128", 14, 26, 33, 36, 23, 33, {
     editable: false,
   }),
 ];
@@ -180,7 +183,7 @@ export const TEMPLATE_DEFINITIONS: Record<TemplateId, TemplateDefinition> = {
       { name: "Engineering", color: "#2f6fed", slotId: "team-1" },
       { name: "Design", color: "#c66527", slotId: "team-2" },
       { name: "Product", color: "#3d5d82", slotId: "team-3" },
-      { name: "Operations", color: "#409c62", slotId: "focus-1" },
+      { name: "Operations", color: "#947738", slotId: "team-4" },
     ],
     slots: COMPANY_SLOTS,
   },

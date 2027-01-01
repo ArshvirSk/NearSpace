@@ -29,6 +29,16 @@ if (dataStore) {
     floorTheme: "warm",
     maxPeople: 10,
   });
+  dataStore.offices.set("campus-test-office", {
+    id: "campus-test-office",
+    ownerId: null,
+    name: "Nearspace Campus",
+    inviteCode: "campus-test",
+    isDemo: false,
+    templateId: "campus",
+    floorTheme: "warm",
+    maxPeople: 40,
+  });
 }
 
 await startServer(env.PORT, dataStore ? { dataStore } : undefined);

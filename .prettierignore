@@ -11,4 +11,5 @@ next-env.d.ts
 packages/shared/src/map/office.json
 packages/shared/src/map/office-v2.json
 packages/shared/src/map/studio.json
+packages/shared/src/map/campus.json
 apps/web/public/assets

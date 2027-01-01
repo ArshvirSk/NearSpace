@@ -4,6 +4,7 @@ import {
   canEnterSlot,
   effectiveAreaAt,
   findTeamSpawnPoint,
+  getMapForTemplate,
   isBoxBlocked,
   officeMap,
   parseLayoutConfig,
@@ -22,9 +23,10 @@ describe("templates & slots", () => {
     expect(TEMPLATE_DEFINITIONS.campus.slots.some((s) => s.defaultType === "town_hall")).toBe(true);
 
     for (const tpl of Object.values(TEMPLATE_DEFINITIONS)) {
+      const tplMap = getMapForTemplate(tpl.id);
       for (const s of tpl.slots) {
         expect(
-          isBoxBlocked(officeMap, s.spawnX, s.spawnY),
+          isBoxBlocked(tplMap, s.spawnX, s.spawnY),
           `${tpl.id}/${s.id} spawn should be walkable`,
         ).toBe(false);
       }

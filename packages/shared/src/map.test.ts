@@ -7,10 +7,14 @@ import {
   DEMO_BOT,
   PLAYER_SPEED,
   SPEED_TOLERANCE,
+  TEMPLATE_DEFINITIONS,
   TILE_SIZE,
   areaAt,
+  campusMap,
   createMoveBudget,
   findPath,
+  getMapForTemplate,
+  getMapJsonForTemplate,
   isBoxBlocked,
   isTileBlocked,
   moveWithSlide,
@@ -18,6 +22,7 @@ import {
   studioMap,
   validateMove,
   zoneNameAt,
+  type TemplateId,
 } from "./index";
 
 const tileCentre = (tx: number, ty: number) => ({
@@ -54,7 +59,7 @@ describe("office map", () => {
       [31, 2],
       [45, 2],
       [34, 24],
-      [3, 8],
+      [3, 9],
       [32, 18],
       [41, 19],
     ] as const) {
@@ -87,6 +92,54 @@ describe("studio map (26x18)", () => {
       for (const p of path) expect(isBoxBlocked(studioMap, p.x, p.y)).toBe(false);
     }
   });
+});
+
+describe("all templates: real furniture in every area & reachable spawns", () => {
+  it("gives Campus its own 56x38 map with 2 meeting rooms, Town Hall, and 8 teams", () => {
+    expect(campusMap.tilesWide).toBe(56);
+    expect(campusMap.tilesHigh).toBe(38);
+    expect(isBoxBlocked(campusMap, campusMap.spawn.x, campusMap.spawn.y)).toBe(false);
+    const a = tileCentre(39, 7);
+    const b = tileCentre(49, 7);
+    expect(areaAt(campusMap, a.x, a.y)).toBe("room-a");
+    expect(areaAt(campusMap, b.x, b.y)).toBe("room-b");
+  });
+
+  for (const tplId of ["studio", "company", "campus"] as TemplateId[]) {
+    it(`${tplId}: every slot has real furniture and a reachable walkable spawn`, () => {
+      const m = getMapForTemplate(tplId);
+      const json = getMapJsonForTemplate(tplId);
+      const furnitureLayer = json.layers.find(
+        (l) => l.type === "tilelayer" && l.name === "furniture",
+      );
+      const chairsLayer = json.layers.find((l) => l.type === "tilelayer" && l.name === "chairs");
+      expect(furnitureLayer?.type).toBe("tilelayer");
+      const fData =
+        furnitureLayer && furnitureLayer.type === "tilelayer" ? furnitureLayer.data : [];
+      const cData = chairsLayer && chairsLayer.type === "tilelayer" ? chairsLayer.data : [];
+
+      for (const slot of TEMPLATE_DEFINITIONS[tplId].slots) {
+        expect(isBoxBlocked(m, slot.spawnX, slot.spawnY), `${tplId}/${slot.id} spawn`).toBe(false);
+        if (Math.hypot(slot.spawnX - m.spawn.x, slot.spawnY - m.spawn.y) > TILE_SIZE) {
+          const path = findPath(m, m.spawn, { x: slot.spawnX, y: slot.spawnY });
+          expect(path.length, `${tplId}/${slot.id} reachable`).toBeGreaterThan(0);
+        }
+
+        const x0 = Math.floor(slot.x / TILE_SIZE);
+        const y0 = Math.floor(slot.y / TILE_SIZE);
+        const x1 = Math.floor((slot.x + slot.width) / TILE_SIZE) - 1;
+        const y1 = Math.floor((slot.y + slot.height) / TILE_SIZE) - 1;
+        let furnishedTiles = 0;
+        for (let ty = y0; ty <= y1; ty++) {
+          for (let tx = x0; tx <= x1; tx++) {
+            const idx = ty * m.tilesWide + tx;
+            if ((fData[idx] ?? 0) > 0 || (cData[idx] ?? 0) > 0) furnishedTiles++;
+          }
+        }
+        expect(furnishedTiles, `${tplId}/${slot.id} furniture count`).toBeGreaterThan(0);
+      }
+    });
+  }
 });
 
 describe("moveWithSlide", () => {
@@ -134,9 +187,9 @@ describe("validateMove", () => {
     expect(validateMove(map, b, start, to, 60_000)).toEqual({ ok: false, reason: "speed" });
   });
   it("rejects a move through a wall even when the speed is fine", () => {
-    // Desk at tile (4,4)-(6,5). Stand just left of it and step into it.
-    const from = tileCentre(3, 4);
-    const to = { x: from.x + 20, y: from.y };
+    // Desk at tile (5,4). Stand just right of it at (6,4) and step left into it.
+    const from = tileCentre(6, 4);
+    const to = { x: from.x - 20, y: from.y };
     const b = createMoveBudget(0);
     b.px = 1000;
     expect(validateMove(map, b, from, to, 0)).toEqual({ ok: false, reason: "wall" });

@@ -317,9 +317,9 @@ describe("OfficeRoom", () => {
     a.room.send(MSG.mediaToken, {});
     await waitFor(() => token?.areaId === "open");
 
-    // Walk up into the clear corridor between desks and lounge, then through the room-a doorway (col 32, row 9).
-    await a.walk(a.pos().x, 15.5 * 32);
-    await a.walk(32.5 * 32, 15.5 * 32);
+    // Walk up into the main east-west corridor (row 12), right to room-a doorway (col 32, row 9), then inside.
+    await a.walk(a.pos().x, 12.5 * 32);
+    await a.walk(32.5 * 32, 12.5 * 32);
     await a.walk(32.5 * 32, 7.5 * 32);
     await waitFor(() => a.room.state.players.get(a.room.sessionId)?.areaId === "room-a");
     await waitFor(() => fakeMedia.removed.some((r) => r.areaId === "open"));
@@ -330,9 +330,9 @@ describe("OfficeRoom", () => {
     const inside = await join("Insider");
     const outside = await join("Outsider");
 
-    // Walk insider into room-a.
-    await inside.walk(inside.pos().x, 15.5 * 32);
-    await inside.walk(32.5 * 32, 15.5 * 32);
+    // Walk insider into room-a via the main corridor (row 12).
+    await inside.walk(inside.pos().x, 12.5 * 32);
+    await inside.walk(32.5 * 32, 12.5 * 32);
     await inside.walk(32.5 * 32, 7.5 * 32);
     await waitFor(() => inside.room.state.players.get(inside.room.sessionId)?.areaId === "room-a");
 

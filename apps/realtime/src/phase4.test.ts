@@ -232,8 +232,8 @@ describe("Phase 4 auth, chat, status and owner controls", () => {
           await sleep(66);
         }
       };
-      await walkTo(cur.x, 15.5 * 32);
-      await walkTo(32.5 * 32, 15.5 * 32);
+      await walkTo(cur.x, 12.5 * 32);
+      await walkTo(32.5 * 32, 12.5 * 32);
       await walkTo(32.5 * 32, 7.5 * 32);
       await waitFor(() => owner.state.players.get(owner.sessionId)?.areaId === "room-a");
 

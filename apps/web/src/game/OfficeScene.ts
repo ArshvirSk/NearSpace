@@ -221,10 +221,7 @@ export class OfficeScene extends Phaser.Scene {
     const map = this.activeMap();
     const zX = this.scale.width / map.widthPx;
     const zY = this.scale.height / map.heightPx;
-    if (this.templateId === "studio") {
-      return Math.min(zX, zY);
-    }
-    return Math.max(zX, zY, 1);
+    return Math.min(zX, zY);
   }
 
   private updateCameraBoundsForZoom(zoom: number) {
@@ -886,8 +883,13 @@ export class OfficeScene extends Phaser.Scene {
         this.privateLabels.set(s.areaId, sign);
         this.slotLabels.set(s.id, sign);
       } else if (s.spaceType === "reception") {
-        const recX = this.templateId === "studio" ? s.x + s.width / 2 : s.x + 3.5 * TILE_SIZE;
-        const recY = this.templateId === "studio" ? s.y + 2.45 * TILE_SIZE : s.y + 1.15 * TILE_SIZE;
+        const recX = s.x + s.width / 2;
+        const recY =
+          this.templateId === "studio"
+            ? s.y + 2.45 * TILE_SIZE
+            : this.templateId === "campus"
+              ? s.y + 4.25 * TILE_SIZE
+              : s.y + 3.45 * TILE_SIZE;
         const sign = this.add
           .text(recX, recY, `${this.officeName} · RECEPTION`, {
             fontFamily: "system-ui, sans-serif",
@@ -903,7 +905,7 @@ export class OfficeScene extends Phaser.Scene {
         this.slotLabels.set(s.id, sign);
       } else if (s.spaceType === "focus") {
         const sign = this.add
-          .text(s.x + s.width / 2, s.y + s.height - 8, `${s.name} · Quiet`, {
+          .text(s.x + s.width / 2, s.y + 16, `${s.name} · Quiet`, {
             fontFamily: "system-ui, sans-serif",
             fontSize: "9.5px",
             fontStyle: "bold",
@@ -912,26 +914,20 @@ export class OfficeScene extends Phaser.Scene {
             padding: { x: 6, y: 2 },
             resolution: 2,
           })
-          .setOrigin(0.5, 1)
+          .setOrigin(0.5, 0)
           .setDepth(1450);
         this.slotLabels.set(s.id, sign);
       } else {
         const labelY =
-          this.templateId === "studio"
-            ? s.spaceType === "cafeteria"
-              ? s.y + 1.2 * TILE_SIZE
-              : s.id === "team-1"
-                ? s.y + 10
-                : s.id === "team-2"
-                  ? s.y + 14
-                  : s.y + 12
+          s.spaceType === "cafeteria"
+            ? s.y + 1.2 * TILE_SIZE
             : s.spaceType === "lounge" || s.spaceType === "town_hall"
-              ? s.y + 12
-              : s.spaceType === "cafeteria"
-                ? s.y + 10
-                : s.id === "team-3"
-                  ? s.y + 28
-                  : s.y + 42;
+              ? s.y + 8
+              : this.templateId === "studio"
+                ? s.id === "team-1"
+                  ? s.y + 10
+                  : s.y + 14
+                : s.y + 36;
         const labelX =
           this.templateId === "studio" && s.id === "team-1"
             ? s.x + 4.35 * TILE_SIZE

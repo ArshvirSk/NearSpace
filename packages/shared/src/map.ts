@@ -1,5 +1,6 @@
 import officeJson from "./map/office-v2.json";
 import studioJson from "./map/studio.json";
+import campusJson from "./map/campus.json";
 import { PLAYER_HALF_SIZE, TILE_SIZE } from "./constants";
 import type { TemplateId } from "./protocol";
 
@@ -134,12 +135,19 @@ export const officeMap: OfficeMap = parseOfficeMap(officeMapJson);
 export const studioMapJson = studioJson as unknown as TiledMapJson;
 export const studioMap: OfficeMap = parseOfficeMap(studioMapJson);
 
+export const campusMapJson = campusJson as unknown as TiledMapJson;
+export const campusMap: OfficeMap = parseOfficeMap(campusMapJson);
+
 export function getMapJsonForTemplate(templateId: TemplateId): TiledMapJson {
-  return templateId === "studio" ? studioMapJson : officeMapJson;
+  if (templateId === "studio") return studioMapJson;
+  if (templateId === "campus") return campusMapJson;
+  return officeMapJson;
 }
 
 export function getMapForTemplate(templateId: TemplateId): OfficeMap {
-  return templateId === "studio" ? studioMap : officeMap;
+  if (templateId === "studio") return studioMap;
+  if (templateId === "campus") return campusMap;
+  return officeMap;
 }
 
 export function isTileBlocked(map: OfficeMap, tx: number, ty: number): boolean {

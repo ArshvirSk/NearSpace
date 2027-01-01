@@ -94,13 +94,16 @@ test("two people see each other move, proximity updates, and walls hold", async 
       .toBeLessThan(4);
     expect(Math.abs(bSeesBefore.y - endA.y)).toBeGreaterThan(60);
 
-    // Step back down to the clear south corridor, then walk left into the outer wall for 8 seconds:
+    // Step up to the clear east-west corridor (row 24, y ~ 784), then walk left into the outer wall:
     // the box must stay inside the map and proximity must disconnect once beyond 200 px.
-    await a.keyboard.down("s");
-    await a.waitForTimeout(700);
-    await a.keyboard.up("s");
+    await a.keyboard.down("w");
+    await a.waitForFunction(
+      () => Number(document.querySelector("[data-testid=hud]")?.getAttribute("data-y")) < 792,
+      { timeout: 5000 },
+    );
+    await a.keyboard.up("w");
     await a.keyboard.down("a");
-    await a.waitForTimeout(8000);
+    await a.waitForTimeout(5500);
     await a.keyboard.up("a");
     const wall = await hud(a);
     expect(wall.x).toBeGreaterThanOrEqual(32 + 10 - 1);
@@ -122,10 +125,10 @@ test("private room isolates audience from open floor", async ({ browser }, testI
   try {
     await expect.poll(async () => (await hud(a)).people).toBe(2);
 
-    // Move A up into the clear corridor (y ~ 500), right to doorway col 32 (x ~ 1040), then into room-a.
+    // Move A up into the main corridor (row 12, y ~ 400), right to doorway col 32 (x ~ 1040), then into room-a.
     await a.keyboard.down("w");
     await a.waitForFunction(
-      () => Number(document.querySelector("[data-testid=hud]")?.getAttribute("data-y")) < 520,
+      () => Number(document.querySelector("[data-testid=hud]")?.getAttribute("data-y")) < 410,
       { timeout: 8000 },
     );
     await a.keyboard.up("w");
