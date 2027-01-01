@@ -121,14 +121,15 @@ const COMPANY_SLOTS: SlotDefinition[] = [
 ];
 
 const STUDIO_SLOTS: SlotDefinition[] = [
-  slotRect("team-1", "Engineering", "team", "#2f6fed", 1, 1, 13, 12, 7, 10),
-  slotRect("team-2", "Design", "team", "#c66527", 15, 1, 27, 12, 21, 10),
-  slotRect("meeting-a", "Meeting room A", "meeting_small", "#1d4ed8", 30, 1, 36, 8, 33, 7, {
+  slotRect("team-1", "Engineering", "team", "#2f6fed", 1, 1, 7, 8, 5, 5),
+  slotRect("team-2", "Design", "team", "#c66527", 1, 11, 7, 16, 5, 14),
+  slotRect("lounge-1", "Central Lounge", "lounge", "#947738", 10, 2, 16, 9, 11, 5),
+  slotRect("cafe-1", "Coffee Bar", "cafeteria", "#947738", 19, 12, 24, 16, 21, 13),
+  slotRect("meeting-a", "Meeting room A", "meeting_small", "#1d4ed8", 19, 1, 24, 8, 21, 7, {
     areaId: "room-a",
     isClosedByDefault: true,
   }),
-  slotRect("lounge-1", "Lounge", "lounge", "#c66527", 30, 24, 46, 30, 34, 24),
-  slotRect("reception", "Reception", "reception", "#5b4128", 15, 22, 27, 30, 23, 27, {
+  slotRect("reception", "Reception", "reception", "#5b4128", 10, 12, 16, 16, 13, 15, {
     editable: false,
   }),
 ];

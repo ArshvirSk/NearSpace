@@ -15,6 +15,7 @@ import {
   isTileBlocked,
   moveWithSlide,
   officeMap as map,
+  studioMap,
   validateMove,
   zoneNameAt,
 } from "./index";
@@ -60,6 +61,30 @@ describe("office map", () => {
       const path = findPath(map, map.spawn, tileCentre(tx, ty));
       expect(path.length, `target ${tx},${ty}`).toBeGreaterThan(0);
       for (const p of path) expect(isBoxBlocked(map, p.x, p.y)).toBe(false);
+    }
+  });
+});
+
+describe("studio map (26x18)", () => {
+  it("is 26x18, has walkable spawn, private Meeting room A, and reachable areas", () => {
+    expect(studioMap.tilesWide).toBe(26);
+    expect(studioMap.tilesHigh).toBe(18);
+    expect(isBoxBlocked(studioMap, studioMap.spawn.x, studioMap.spawn.y)).toBe(false);
+    expect(areaAt(studioMap, studioMap.spawn.x, studioMap.spawn.y)).toBe("open");
+    const roomA = tileCentre(21, 5);
+    expect(areaAt(studioMap, roomA.x, roomA.y)).toBe("room-a");
+    expect(studioMap.doors.length).toBe(1);
+    for (const [tx, ty] of [
+      [3, 4], // Engineering chair
+      [3, 14], // Design chair
+      [12, 6], // Central Lounge chair
+      [20, 3], // Meeting room A north chair (behind table)
+      [20, 6], // Meeting room A south chair (in front of table)
+      [20, 15], // Coffee bar bistro chair
+    ] as const) {
+      const path = findPath(studioMap, studioMap.spawn, tileCentre(tx, ty));
+      expect(path.length, `studio target ${tx},${ty}`).toBeGreaterThan(0);
+      for (const p of path) expect(isBoxBlocked(studioMap, p.x, p.y)).toBe(false);
     }
   });
 });

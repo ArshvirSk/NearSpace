@@ -1,5 +1,7 @@
 import officeJson from "./map/office-v2.json";
+import studioJson from "./map/studio.json";
 import { PLAYER_HALF_SIZE, TILE_SIZE } from "./constants";
+import type { TemplateId } from "./protocol";
 
 export interface Vec2 {
   x: number;
@@ -128,6 +130,17 @@ export function parseOfficeMap(json: TiledMapJson): OfficeMap {
 /** The raw Tiled JSON (given to Phaser) and its parsed form (used for rules). One file, two views. */
 export const officeMapJson = officeJson as unknown as TiledMapJson;
 export const officeMap: OfficeMap = parseOfficeMap(officeMapJson);
+
+export const studioMapJson = studioJson as unknown as TiledMapJson;
+export const studioMap: OfficeMap = parseOfficeMap(studioMapJson);
+
+export function getMapJsonForTemplate(templateId: TemplateId): TiledMapJson {
+  return templateId === "studio" ? studioMapJson : officeMapJson;
+}
+
+export function getMapForTemplate(templateId: TemplateId): OfficeMap {
+  return templateId === "studio" ? studioMap : officeMap;
+}
 
 export function isTileBlocked(map: OfficeMap, tx: number, ty: number): boolean {
   if (tx < 0 || ty < 0 || tx >= map.tilesWide || ty >= map.tilesHigh) return true;
