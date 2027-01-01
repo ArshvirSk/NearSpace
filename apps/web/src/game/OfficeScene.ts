@@ -1449,17 +1449,10 @@ export class OfficeScene extends Phaser.Scene {
       f.voiceRing.setVisible(false);
     }
 
-    // Floating emote bubble OR idle "Zzz" after 60s of stillness / away
-    const emoji = EMOTE_EMOJI[f.emote];
+    // Idle "Zzz" after 60s of stillness / away (reactions use floating emojis only)
     const isIdleZzz =
-      !emoji && (f.status === "away" || performance.now() - f.lastActiveAt > 60_000);
-    if (emoji) {
-      const bob = this.reducedMotion ? 0 : Math.sin(time * 0.008) * 2.5;
-      f.emoteText
-        .setText(emoji)
-        .setPosition(x, y - 46 + seatY + bob)
-        .setVisible(true);
-    } else if (isIdleZzz) {
+      !f.emote && (f.status === "away" || performance.now() - f.lastActiveAt > 60_000);
+    if (isIdleZzz) {
       const bob = this.reducedMotion ? 0 : Math.sin(time * 0.004) * 2;
       f.emoteText
         .setText("Zzz")
