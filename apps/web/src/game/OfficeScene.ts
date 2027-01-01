@@ -20,9 +20,9 @@ import {
   TILE_SIZE,
   areaAt,
   canEnterSlot,
+  compileFloorData,
   findPath,
-  getMapForTemplate,
-  getMapJsonForTemplate,
+  floorDataFromTemplate,
   isBoxBlocked,
   moveWithSlide,
   nearestObject,
@@ -293,12 +293,38 @@ export class OfficeScene extends Phaser.Scene {
     });
   }
 
+  private compiledFloorCache: {
+    templateId: TemplateId;
+    floorRef: LayoutConfig["floorData"];
+    map: OfficeMap;
+    tiledJson: TiledMapJson;
+  } | null = null;
+
+  private getCompiledFloor() {
+    const floorRef = this.layoutConfig.floorData;
+    if (
+      this.compiledFloorCache &&
+      this.compiledFloorCache.templateId === this.templateId &&
+      this.compiledFloorCache.floorRef === floorRef
+    ) {
+      return this.compiledFloorCache;
+    }
+    const compiled = compileFloorData(floorRef ?? floorDataFromTemplate(this.templateId));
+    this.compiledFloorCache = {
+      templateId: this.templateId,
+      floorRef,
+      map: compiled.map,
+      tiledJson: compiled.tiledJson,
+    };
+    return this.compiledFloorCache;
+  }
+
   private activeMap(): OfficeMap {
-    return getMapForTemplate(this.templateId);
+    return this.getCompiledFloor().map;
   }
 
   private activeMapJson(): TiledMapJson {
-    return getMapJsonForTemplate(this.templateId);
+    return this.getCompiledFloor().tiledJson;
   }
 
   private minFillZoom() {

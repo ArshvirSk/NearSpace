@@ -19,12 +19,13 @@ import {
   TEMPLATE_DEFINITIONS,
   canEnterSlot,
   chatMessageSchema,
+  compileFloorData,
   createMoveBudget,
   effectiveAreaAt,
   emoteMessageSchema,
   emptyMessageSchema,
   findTeamSpawnPoint,
-  getMapForTemplate,
+  floorDataFromTemplate,
   isBoxBlocked,
   joinOptionsSchema,
   knockRequestSchema,
@@ -228,8 +229,28 @@ export function createOfficeRoom(
       );
     }
 
+    private compiledFloorCache: {
+      templateId: TemplateId;
+      floorRef: LayoutConfig["floorData"];
+      map: OfficeMap;
+    } | null = null;
+
     private currentMap(): OfficeMap {
-      return getMapForTemplate(this.templateId);
+      const floorRef = this.layoutConfig.floorData;
+      if (
+        this.compiledFloorCache &&
+        this.compiledFloorCache.templateId === this.templateId &&
+        this.compiledFloorCache.floorRef === floorRef
+      ) {
+        return this.compiledFloorCache.map;
+      }
+      const compiled = compileFloorData(floorRef ?? floorDataFromTemplate(this.templateId));
+      this.compiledFloorCache = {
+        templateId: this.templateId,
+        floorRef,
+        map: compiled.map,
+      };
+      return compiled.map;
     }
 
     private areaInfoAt(x: number, y: number) {

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { TEMPLATE_MAX_PEOPLE, TILE_SIZE } from "./constants";
+import { floorDataSchema } from "./floorData";
 import { areaAt, type OfficeMap } from "./map";
 import type { AccessMode, PublicTeamInfo, TemplateId } from "./protocol";
 
@@ -36,6 +37,7 @@ export const entryPointSchema = z.object({
 export const layoutConfigSchema = z.object({
   slots: z.record(z.string().min(1).max(48), slotOverrideSchema).default({}),
   entryPoint: entryPointSchema.optional(),
+  floorData: floorDataSchema.optional(),
 });
 export type LayoutConfig = z.infer<typeof layoutConfigSchema>;
 

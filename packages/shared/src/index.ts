@@ -1,5 +1,7 @@
 export * from "./assets";
+export * from "./catalog";
 export * from "./constants";
+export * from "./floorData";
 export * from "./objects";
 export * from "./protocol";
 export * from "./map";
