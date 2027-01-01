@@ -2172,7 +2172,6 @@ export class OfficeScene extends Phaser.Scene {
     this.spotlightImg.setVisible(true);
 
     const map = this.activeMap();
-    const self = this.room.state.players.get(this.room.sessionId);
     const inAreaRect =
       map.areas.find(
         (a) =>
@@ -2185,13 +2184,13 @@ export class OfficeScene extends Phaser.Scene {
     const inRoomSlot =
       this.resolvedSlots.find(
         (s) =>
-          (s.isClosed || s.areaId !== "open") &&
+          s.isClosed &&
           this.pos.x >= s.x &&
           this.pos.x < s.x + s.width &&
           this.pos.y >= s.y &&
           this.pos.y < s.y + s.height,
       ) ?? null;
-    const isInsideRoom = Boolean(inAreaRect || inRoomSlot || (self && self.areaId !== "open"));
+    const isInsideRoom = Boolean(inAreaRect || inRoomSlot);
     if (inAreaRect) {
       this.lastRoomRect = {
         x: inAreaRect.x,
