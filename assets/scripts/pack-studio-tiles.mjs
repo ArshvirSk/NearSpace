@@ -154,16 +154,30 @@ put("ROUND_TABLE", await slice(128, 192, 64, 64));
 put("DESK_DUAL_MON", await slice(192, 128, 64, 64));
 put("DESK_TABLET", await slice(256, 128, 64, 64));
 
-// 6. Seating (chairs contain-fitted so proportions stay crisp and centered on 32×32)
-put("CHAIR_MOD_D", await slice(192, 192, 32, 64, T, T, "contain"));
-put("CHAIR_MOD_U", await slice(224, 192, 32, 64, T, T, "contain"));
-put("CHAIR_MOD_R", await slice(288, 192, 32, 64, T, T, "contain"));
-put("CHAIR_MOD_L", await slice(256, 192, 32, 64, T, T, "contain"));
+// 6. Seating (pack 32×64 chair sprites to 26×32 centered in 32×32 so chairs are wider than seated avatars)
+async function sliceChair(left, top) {
+  const chair = await sharp(STUDIO_PNG)
+    .extract({ left, top, width: 32, height: 64 })
+    .resize(26, 32, { kernel: sharp.kernel.nearest, fit: "fill" })
+    .png()
+    .toBuffer();
+  return sharp({
+    create: { width: T, height: T, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } },
+  })
+    .composite([{ input: chair, left: 3, top: 0 }])
+    .png()
+    .toBuffer();
+}
 
-put("CHAIR_WOOD_D", await slice(320, 192, 32, 64, T, T, "contain"));
-put("CHAIR_WOOD_U", await slice(352, 192, 32, 64, T, T, "contain"));
-put("CHAIR_WOOD_R", await slice(416, 192, 32, 64, T, T, "contain"));
-put("CHAIR_WOOD_L", await slice(384, 192, 32, 64, T, T, "contain"));
+put("CHAIR_MOD_D", await sliceChair(192, 192));
+put("CHAIR_MOD_U", await sliceChair(224, 192));
+put("CHAIR_MOD_R", await sliceChair(288, 192));
+put("CHAIR_MOD_L", await sliceChair(256, 192));
+
+put("CHAIR_WOOD_D", await sliceChair(320, 192));
+put("CHAIR_WOOD_U", await sliceChair(352, 192));
+put("CHAIR_WOOD_R", await sliceChair(416, 192));
+put("CHAIR_WOOD_L", await sliceChair(384, 192));
 
 const [srL, srM, srR] = await sliceRow(448, 192, 128, 64, 3);
 put("SOFA_RUST_L", srL);
