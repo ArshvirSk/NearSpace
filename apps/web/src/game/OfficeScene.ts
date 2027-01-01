@@ -38,7 +38,7 @@ import {
   type TiledMapJson,
   type Vec2,
 } from "@nearspace/shared";
-import type { GameBus } from "./events";
+import type { GameBus, MapContextTarget } from "./events";
 
 export interface SceneData {
   room: Room<OfficeState>;
@@ -173,6 +173,13 @@ export class OfficeScene extends Phaser.Scene {
   private seatHoverRing!: Phaser.GameObjects.Arc;
   private seatHoverTip!: Phaser.GameObjects.Text;
   private monitorGlows = new Map<string, Phaser.GameObjects.Rectangle>();
+  private spotlightTex?: Phaser.Textures.CanvasTexture;
+  private spotlightImg?: Phaser.GameObjects.Image;
+  private spotlightEnabled = true;
+  private spotlightStrength = 0.42;
+  private roomSpotlightBlend = 0;
+  private lastRoomRect: { x: number; y: number; w: number; h: number } | null = null;
+  private lastSpotlightKey = "";
   private baseZoom = 1.45;
   private userZoomOffset = 0;
   private targetZoom = 1.45;
@@ -463,6 +470,21 @@ export class OfficeScene extends Phaser.Scene {
       .setVisible(false)
       .setDepth(2200);
 
+    // 6c. Visual-only smooth spotlight overlay (1/4-scale canvas, depth 1350: above walls/furniture,
+    // below signs, hover tips, player names, emotes, and knock alerts so everything stays readable).
+    if (this.textures.exists("spotlight-overlay")) this.textures.remove("spotlight-overlay");
+    const spotW = Math.ceil(map.widthPx / 4);
+    const spotH = Math.ceil(map.heightPx / 4);
+    const spotTex = this.textures.createCanvas("spotlight-overlay", spotW, spotH);
+    if (spotTex) {
+      this.spotlightTex = spotTex;
+      this.spotlightImg = this.add
+        .image(0, 0, "spotlight-overlay")
+        .setOrigin(0, 0)
+        .setScale(4)
+        .setDepth(1350);
+    }
+
     // 7. Create idle breathing + walk animations for all 14 avatars
     for (let a = 0; a < AVATAR_COUNT; a++) {
       for (const dir of Object.keys(DIR_ROW) as Direction[]) {
@@ -545,9 +567,17 @@ export class OfficeScene extends Phaser.Scene {
       Phaser.Input.Keyboard.KeyCodes.SPACE,
     ]);
 
+    // Disable default browser context menu on the map canvas so our custom menu opens cleanly.
+    this.input.mouse?.disableContextMenu();
+
     // Left-click hold + drag pans/explores the map with smooth inertia, then glides back to avatar.
     // Quick left-click without dragging still triggers click-to-move.
+    // Right-click opens the custom map context menu.
     this.input.on("pointerdown", (pointer: Phaser.Input.Pointer) => {
+      if (pointer.rightButtonDown() && !this.isTypingInInput()) {
+        this.handleRightClick(pointer);
+        return;
+      }
       if (!pointer.leftButtonDown() || this.isTypingInInput()) return;
       this.isPointerDown = true;
       this.isDraggingCamera = false;
@@ -776,6 +806,32 @@ export class OfficeScene extends Phaser.Scene {
       this.lastFollowPathAt = 0;
     });
 
+    const offFindMe = this.bus.on("findMe", () => {
+      this.resumeFollow();
+      this.cameras.main.pan(this.pos.x, this.pos.y, this.reducedMotion ? 0 : 280, "Sine.easeOut");
+      this.spawnRipple(this.pos.x, this.pos.y, 0x2f6fed);
+    });
+
+    const offSpotlight = this.bus.on("setSpotlight", ({ enabled, strength }) => {
+      this.spotlightEnabled = enabled;
+      this.spotlightStrength = Math.max(0.1, Math.min(0.75, strength));
+      this.lastSpotlightKey = "";
+      if (this.spotlightImg) this.spotlightImg.setVisible(enabled);
+    });
+
+    const offClaimSeat = this.bus.on("claimSeat", (seatId) => {
+      const seat = this.activeMap().seats.find((s) => s.id === seatId);
+      if (seat) {
+        this.resumeFollow();
+        this.walkToAndClaimSeat(seat);
+      }
+    });
+
+    const offLeaveSeat = this.bus.on("leaveSeat", () => {
+      this.pendingSeatId = null;
+      this.room.send(MSG.seatLeave, {});
+    });
+
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.recenterTimer?.remove(false);
       this.recenterTimer = undefined;
@@ -787,6 +843,10 @@ export class OfficeScene extends Phaser.Scene {
       offAdmit();
       offManage();
       offFollow();
+      offFindMe();
+      offSpotlight();
+      offClaimSeat();
+      offLeaveSeat();
     });
   }
 
@@ -1192,9 +1252,202 @@ export class OfficeScene extends Phaser.Scene {
     this.updateCamera(deltaMs);
     this.updateOthers(time, deltaMs);
     this.updateMonitorGlows(time);
+    this.updateSpotlight(deltaMs);
     this.updateDoors();
     this.updateProximityRing(deltaMs);
     this.updateHud(time);
+  }
+
+  private handleRightClick(pointer: Phaser.Input.Pointer) {
+    const wx = pointer.worldX;
+    const wy = pointer.worldY;
+    const map = this.activeMap();
+    const selfPlayer = this.room.state.players.get(this.room.sessionId);
+    const ev = pointer.event as MouseEvent;
+    const screenX = ev?.clientX ?? pointer.x;
+    const screenY = ev?.clientY ?? pointer.y;
+
+    let target: MapContextTarget | null = null;
+
+    // 1. Person under cursor
+    for (const [sid, p] of this.room.state.players.entries()) {
+      if (sid === this.room.sessionId) continue;
+      if (Math.hypot(wx - p.x, wy - (p.y - 8)) <= 22) {
+        target = {
+          kind: "person",
+          sessionId: sid,
+          name: p.name,
+          x: p.x,
+          y: p.y,
+          areaId: p.areaId,
+          status: p.status,
+        };
+        break;
+      }
+    }
+
+    // 2. Closed door under cursor (static meeting room door or dynamic closed-area door)
+    if (!target) {
+      const allDoors = [...this.doors, ...this.dynamicDoors];
+      const nearDoor = allDoors.find((d) => Math.hypot(wx - d.cx, wy - d.cy) <= 30);
+      if (nearDoor) {
+        // Find the closed slot closest to this door
+        const doorSlot =
+          this.resolvedSlots.find(
+            (s) =>
+              s.isClosed &&
+              nearDoor.cx >= s.x - TILE_SIZE &&
+              nearDoor.cx <= s.x + s.width + TILE_SIZE &&
+              nearDoor.cy >= s.y - TILE_SIZE &&
+              nearDoor.cy <= s.y + s.height + TILE_SIZE,
+          ) ?? null;
+        if (doorSlot) {
+          const allowed =
+            !selfPlayer ||
+            this.admittedSlots.has(doorSlot.id) ||
+            canEnterSlot(doorSlot, {
+              isOwner: selfPlayer.isOwner,
+              teamId: selfPlayer.teamId || null,
+            });
+          target = {
+            kind: "door",
+            slotId: doorSlot.id,
+            slotName: doorSlot.name,
+            x: doorSlot.spawnX,
+            y: doorSlot.spawnY,
+            canEnter: allowed,
+            ...(allowed
+              ? {}
+              : {
+                  reason:
+                    doorSlot.accessMode === "team_only"
+                      ? "Team-only room — knock to ask someone inside to let you in."
+                      : "Closed room.",
+                }),
+          };
+        }
+      }
+    }
+
+    // 3. Seat under cursor
+    if (!target) {
+      const seat = seatAt(map, wx, wy, 18);
+      if (seat) {
+        const occId = this.room.state.seats.get(seat.id) ?? null;
+        const occName = occId ? (this.room.state.players.get(occId)?.name ?? null) : null;
+        target = {
+          kind: "seat",
+          seatId: seat.id,
+          x: seat.x,
+          y: seat.y,
+          approachX: seat.approachX,
+          approachY: seat.approachY,
+          occupantSessionId: occId,
+          occupantName: occName,
+          isSelf: occId === this.room.sessionId,
+        };
+      }
+    }
+
+    // 4. Floor
+    if (!target) {
+      target = {
+        kind: "floor",
+        x: Math.round(wx),
+        y: Math.round(wy),
+        walkable: !isBoxBlocked(map, wx, wy),
+      };
+    }
+
+    this.bus.emit("mapContextMenu", { screenX, screenY, worldX: wx, worldY: wy, target });
+  }
+
+  private updateSpotlight(deltaMs: number) {
+    if (!this.spotlightTex || !this.spotlightImg) return;
+    if (!this.spotlightEnabled) {
+      this.spotlightImg.setVisible(false);
+      return;
+    }
+    this.spotlightImg.setVisible(true);
+
+    const self = this.room.state.players.get(this.room.sessionId);
+    const inRoomSlot =
+      this.resolvedSlots.find(
+        (s) =>
+          (s.isClosed || s.areaId !== "open") &&
+          this.pos.x >= s.x &&
+          this.pos.x < s.x + s.width &&
+          this.pos.y >= s.y &&
+          this.pos.y < s.y + s.height,
+      ) ?? null;
+    const isInsideRoom = Boolean(inRoomSlot || (self && self.areaId !== "open"));
+    if (inRoomSlot) {
+      this.lastRoomRect = {
+        x: inRoomSlot.x,
+        y: inRoomSlot.y,
+        w: inRoomSlot.width,
+        h: inRoomSlot.height,
+      };
+    }
+
+    const targetBlend = isInsideRoom && this.lastRoomRect ? 1 : 0;
+    const step = this.reducedMotion ? 1 : Math.min(1, (deltaMs / 1000) * 5.5);
+    this.roomSpotlightBlend += (targetBlend - this.roomSpotlightBlend) * step;
+    if (Math.abs(targetBlend - this.roomSpotlightBlend) < 0.01) {
+      this.roomSpotlightBlend = targetBlend;
+    }
+
+    const qx = Math.round(this.pos.x / 2);
+    const qy = Math.round(this.pos.y / 2);
+    const qb = Math.round(this.roomSpotlightBlend * 50);
+    const qs = Math.round(this.spotlightStrength * 100);
+    const key = `${qx},${qy},${qb},${qs},${this.lastRoomRect?.x ?? -1}`;
+    if (key === this.lastSpotlightKey) return;
+    this.lastSpotlightKey = key;
+
+    const ctx = this.spotlightTex.getContext();
+    const w = this.spotlightTex.width;
+    const h = this.spotlightTex.height;
+    ctx.clearRect(0, 0, w, h);
+    ctx.globalCompositeOperation = "source-over";
+    ctx.fillStyle = `rgba(10, 14, 24, ${this.spotlightStrength.toFixed(3)})`;
+    ctx.fillRect(0, 0, w, h);
+
+    ctx.globalCompositeOperation = "destination-out";
+
+    // Open-floor hearing circle (matches CONNECT_RADIUS = 160 px with soft feathered edge)
+    const circleAlpha = 1 - this.roomSpotlightBlend;
+    if (circleAlpha > 0.01) {
+      const cx = this.pos.x / 4;
+      const cy = this.pos.y / 4;
+      const innerR = (CONNECT_RADIUS * 0.78) / 4;
+      const outerR = (CONNECT_RADIUS * 1.12) / 4;
+      const grad = ctx.createRadialGradient(cx, cy, innerR, cx, cy, outerR);
+      grad.addColorStop(0, `rgba(0,0,0,${circleAlpha.toFixed(3)})`);
+      grad.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Closed-room full-room illumination with soft border fade (walls & doors stay readable)
+    if (this.roomSpotlightBlend > 0.01 && this.lastRoomRect) {
+      const pad = 28;
+      const rx = Math.max(0, (this.lastRoomRect.x - pad) / 4);
+      const ry = Math.max(0, (this.lastRoomRect.y - pad) / 4);
+      const rw = (this.lastRoomRect.w + pad * 2) / 4;
+      const rh = (this.lastRoomRect.h + pad * 2) / 4;
+      ctx.save();
+      ctx.globalAlpha = this.roomSpotlightBlend;
+      ctx.filter = "blur(4px)";
+      ctx.fillStyle = "#000000";
+      ctx.fillRect(rx, ry, rw, rh);
+      ctx.restore();
+    }
+
+    ctx.globalCompositeOperation = "source-over";
+    this.spotlightTex.refresh();
   }
 
   private updateSeatHover(pointer: Phaser.Input.Pointer) {

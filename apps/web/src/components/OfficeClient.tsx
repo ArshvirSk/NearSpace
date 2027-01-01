@@ -44,7 +44,8 @@ import { ScreenShareView } from "@/components/ScreenShareView";
 import { SmallScreenGuard } from "@/components/SmallScreenGuard";
 import { SelfViewTile, VideoTiles } from "@/components/VideoTiles";
 import { ThemeToggle } from "@/components/ui/ThemeProvider";
-import { createBus, type GameBus, type HudInfo } from "@/game/events";
+import { createBus, type GameBus, type HudInfo, type MapContextMenuPayload } from "@/game/events";
+import { MapContextMenu, type ContextMenuItem } from "@/components/MapContextMenu";
 import { getPublicEnv, realtimeHttpBaseUrl } from "@/lib/env";
 import { createBrowserSupabase } from "@/lib/supabase/client";
 import { MediaController, type MediaSnapshot } from "@/media/MediaController";
@@ -711,6 +712,44 @@ function Office({
   const [camPickerOpen, setCamPickerOpen] = useState(false);
   const [reactOpen, setReactOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [contextMenu, setContextMenu] = useState<MapContextMenuPayload | null>(null);
+  const [spotlightEnabled, setSpotlightEnabled] = useState<boolean>(() => {
+    if (typeof window === "undefined") return true;
+    try {
+      const raw = window.localStorage.getItem("nearspace:spotlight");
+      if (!raw) return true;
+      const parsed = JSON.parse(raw) as { enabled?: boolean };
+      return parsed.enabled !== false;
+    } catch {
+      return true;
+    }
+  });
+  const [spotlightStrength, setSpotlightStrength] = useState<number>(() => {
+    if (typeof window === "undefined") return 0.42;
+    try {
+      const raw = window.localStorage.getItem("nearspace:spotlight");
+      if (!raw) return 0.42;
+      const parsed = JSON.parse(raw) as { strength?: number };
+      return typeof parsed.strength === "number"
+        ? Math.max(0.15, Math.min(0.7, parsed.strength))
+        : 0.42;
+    } catch {
+      return 0.42;
+    }
+  });
+  const [homeSpot, setHomeSpot] = useState<{ x: number; y: number } | null>(() => {
+    if (typeof window === "undefined") return null;
+    try {
+      const raw = window.localStorage.getItem(`nearspace:homeSpot:${room.roomId}`);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as { x?: number; y?: number };
+      return typeof parsed.x === "number" && typeof parsed.y === "number"
+        ? { x: parsed.x, y: parsed.y }
+        : null;
+    } catch {
+      return null;
+    }
+  });
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [incomingKnock, setIncomingKnock] = useState<KnockIncomingPayload | null>(null);
@@ -886,6 +925,10 @@ function Office({
     const offRestricted = bus.on("restrictedSlotClicked", (info) => {
       setRestrictedPrompt(info);
     });
+    const offContextMenu = bus.on("mapContextMenu", (payload) => {
+      setSelectedPerson(null);
+      setContextMenu(payload);
+    });
 
     const handleDrop = () => {
       if (kickedRef.current) return;
@@ -1011,6 +1054,7 @@ function Office({
       room.onLeave.remove(handleLeave);
       offHud();
       offRestricted();
+      offContextMenu();
       offHistory();
       offChatNew();
       offError();
@@ -1131,6 +1175,180 @@ function Office({
       botConnectedRef.current = false;
       botAudioRef.current?.setVolume(0);
       setBotState((prev) => ({ ...prev, connected: false, volume: 0 }));
+    }
+  }
+
+  useEffect(() => {
+    bus.emit("setSpotlight", { enabled: spotlightEnabled, strength: spotlightStrength });
+    try {
+      window.localStorage.setItem(
+        "nearspace:spotlight",
+        JSON.stringify({ enabled: spotlightEnabled, strength: spotlightStrength }),
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [bus, spotlightEnabled, spotlightStrength]);
+
+  function saveHomeSpot(x: number, y: number) {
+    const next = { x: Math.round(x), y: Math.round(y) };
+    setHomeSpot(next);
+    try {
+      window.localStorage.setItem(`nearspace:homeSpot:${room.roomId}`, JSON.stringify(next));
+    } catch {
+      // ignore storage errors
+    }
+    showToast("Saved as your home spot.");
+  }
+
+  function goToHomeSpot() {
+    if (homeSpot) {
+      bus.emit("walkTo", homeSpot);
+      showToast("Walking to your home spot");
+      return;
+    }
+    const slots = resolveOfficeSlots(templateId, layoutConfig, teams);
+    const teamSlot = selfTeamId ? slots.find((s) => s.teamId === selfTeamId) : null;
+    if (teamSlot) {
+      bus.emit("walkTo", { x: teamSlot.spawnX, y: teamSlot.spawnY });
+      showToast(`Walking to ${teamSlot.name}`);
+      return;
+    }
+    const rec = slots.find((s) => s.spaceType === "reception");
+    if (layoutConfig.entryPoint) {
+      bus.emit("walkTo", layoutConfig.entryPoint);
+      showToast("Walking to office entry");
+    } else if (rec) {
+      bus.emit("walkTo", { x: rec.spawnX, y: rec.spawnY });
+      showToast("Walking to Reception");
+    }
+  }
+
+  function getContextMenuSpec(payload: MapContextMenuPayload): {
+    title: string;
+    subtitle?: string;
+    items: Omit<ContextMenuItem, "onSelect">[];
+  } {
+    const { target } = payload;
+    if (target.kind === "person") {
+      return {
+        title: target.name,
+        subtitle: `Status: ${target.status}`,
+        items: [
+          { id: "walk-to", label: `Walk to ${target.name}` },
+          {
+            id: "follow",
+            label: following?.sessionId === target.sessionId ? "Stop following" : "Follow",
+          },
+          { id: "wave", label: "Wave", hint: "👋" },
+          { id: "message", label: "Message" },
+        ],
+      };
+    }
+
+    if (target.kind === "seat") {
+      if (target.isSelf) {
+        return {
+          title: "Your seat",
+          items: [{ id: "stand-up", label: "Stand up", hint: "E" }],
+        };
+      }
+      if (target.occupantSessionId) {
+        return {
+          title: "Seat",
+          items: [
+            {
+              id: "seat-taken",
+              label: target.occupantName ? `Taken by ${target.occupantName}` : "Seat taken",
+              disabled: true,
+            },
+          ],
+        };
+      }
+      return {
+        title: "Seat",
+        items: [{ id: "take-seat", label: "Take seat", hint: "E" }],
+      };
+    }
+
+    if (target.kind === "door") {
+      if (target.canEnter) {
+        return {
+          title: target.slotName,
+          items: [{ id: "open-door", label: "Open & walk in" }],
+        };
+      }
+      return {
+        title: target.slotName,
+        subtitle: target.reason,
+        items: [{ id: "knock-door", label: "Knock" }],
+      };
+    }
+
+    const floorItems: Omit<ContextMenuItem, "onSelect">[] = [];
+    if (target.walkable) {
+      floorItems.push(
+        { id: "go-here", label: "Go here" },
+        { id: "set-home", label: "Set as my home spot" },
+      );
+      if (selfIsOwner) {
+        floorItems.push({ id: "set-entry", label: "Set office entry", hint: "Owner" });
+      }
+    } else {
+      floorItems.push({ id: "blocked", label: "Can't walk here", disabled: true });
+    }
+    return { title: "Office floor", items: floorItems };
+  }
+
+  function handleContextMenuAction(payload: MapContextMenuPayload, actionId: string) {
+    const { target } = payload;
+    if (target.kind === "person") {
+      if (actionId === "walk-to") {
+        bus.emit("walkTo", { x: target.x, y: target.y });
+        showToast(`Walking to ${target.name}`);
+      } else if (actionId === "follow") {
+        if (following?.sessionId === target.sessionId) {
+          setFollowing(null);
+          bus.emit("followPerson", null);
+          showToast(`Stopped following ${target.name}`);
+        } else {
+          setFollowing({ sessionId: target.sessionId, name: target.name });
+          bus.emit("followPerson", target.sessionId);
+          showToast(`Following ${target.name}`);
+        }
+      } else if (actionId === "wave") {
+        room.send(MSG.emote, { emote: "wave", targetSessionId: target.sessionId });
+        showToast(`Waved at ${target.name}`);
+      } else if (actionId === "message") {
+        setPanelTab("chat");
+        setPanelOpen(true);
+      }
+      return;
+    }
+    if (target.kind === "seat") {
+      if (actionId === "stand-up") bus.emit("leaveSeat", undefined);
+      else if (actionId === "take-seat") bus.emit("claimSeat", target.seatId);
+      return;
+    }
+    if (target.kind === "door") {
+      if (actionId === "open-door") {
+        bus.emit("walkTo", { x: target.x, y: target.y });
+        showToast(`Walking into ${target.slotName}`);
+      } else if (actionId === "knock-door") {
+        room.send(MSG.knockRequest, { slotId: target.slotId });
+        showToast(`Knocked on ${target.slotName}`);
+      }
+      return;
+    }
+    if (target.kind === "floor") {
+      if (actionId === "go-here") {
+        bus.emit("walkTo", { x: target.x, y: target.y });
+      } else if (actionId === "set-home") {
+        saveHomeSpot(target.x, target.y);
+      } else if (actionId === "set-entry") {
+        room.send(MSG.ownerEntrySet, { x: target.x, y: target.y });
+        showToast("Updated office entry point.");
+      }
     }
   }
 
@@ -1641,7 +1859,7 @@ function Office({
             }}
           />
           <div
-            aria-label="Map zoom controls"
+            aria-label="Map zoom and navigation controls"
             data-testid="map-zoom-controls"
             className="pointer-events-auto flex items-center gap-0.5 rounded-xl border border-white/15 bg-zinc-900/90 p-1 text-[11px] text-white shadow-xl backdrop-blur-md"
           >
@@ -1668,6 +1886,27 @@ function Office({
               className="rounded-lg px-2 py-0.5 hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             >
               +
+            </button>
+            <span className="mx-0.5 h-3.5 w-px bg-white/15" aria-hidden />
+            <button
+              type="button"
+              aria-label="Go to home spot"
+              data-testid="btn-home-spot"
+              onClick={goToHomeSpot}
+              title={homeSpot ? "Walk to your home spot" : "Walk to home / reception"}
+              className="rounded-lg px-2 py-0.5 text-white/90 hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              Home
+            </button>
+            <button
+              type="button"
+              aria-label="Find me"
+              data-testid="btn-find-me"
+              onClick={() => bus.emit("findMe", undefined)}
+              title="Center camera on your avatar"
+              className="rounded-lg px-2 py-0.5 text-white/90 hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              Find me
             </button>
           </div>
         </div>
@@ -1990,6 +2229,45 @@ function Office({
                 ))}
               </div>
             </div>
+            <div className="flex flex-col gap-1.5 border-t border-white/10 pt-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] text-white/70">Hearing spotlight</span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={spotlightEnabled}
+                  data-testid="spotlight-toggle"
+                  onClick={() => setSpotlightEnabled((v) => !v)}
+                  className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold transition ${
+                    spotlightEnabled ? "bg-accent text-white" : "bg-white/15 text-white/70"
+                  }`}
+                >
+                  {spotlightEnabled ? "On" : "Off"}
+                </button>
+              </div>
+              {spotlightEnabled && (
+                <label className="flex items-center gap-2 text-[11px] text-white/75">
+                  <span className="shrink-0">Dim</span>
+                  <input
+                    type="range"
+                    min={0.15}
+                    max={0.7}
+                    step={0.05}
+                    value={spotlightStrength}
+                    aria-label="Spotlight strength"
+                    data-testid="spotlight-strength"
+                    onChange={(e) => setSpotlightStrength(Number(e.target.value))}
+                    className="h-1.5 w-full accent-accent"
+                  />
+                  <span className="w-7 text-right tabular-nums">
+                    {Math.round(spotlightStrength * 100)}%
+                  </span>
+                </label>
+              )}
+              <span className="text-[10px] text-white/50">
+                Visual cue only — never replaces room privacy.
+              </span>
+            </div>
             <button
               type="button"
               onClick={() => {
@@ -2001,6 +2279,20 @@ function Office({
               Keyboard &amp; mouse shortcuts (?)
             </button>
           </div>
+        )}
+
+        {contextMenu && (
+          <MapContextMenu
+            screenX={contextMenu.screenX}
+            screenY={contextMenu.screenY}
+            title={getContextMenuSpec(contextMenu).title}
+            subtitle={getContextMenuSpec(contextMenu).subtitle}
+            items={getContextMenuSpec(contextMenu).items.map((item) => ({
+              ...item,
+              onSelect: () => handleContextMenuAction(contextMenu, item.id),
+            }))}
+            onClose={() => setContextMenu(null)}
+          />
         )}
 
         {/* 3-zone Bottom control bar: Left (Status + Profile) · Centre (Mic, Cam, Share, React) · Right (People, Chat, Map, Settings, Manage, Leave) */}

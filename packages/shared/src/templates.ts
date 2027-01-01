@@ -28,8 +28,14 @@ export const slotOverrideSchema = z.object({
 });
 export type SlotOverride = z.infer<typeof slotOverrideSchema>;
 
+export const entryPointSchema = z.object({
+  x: z.number().finite(),
+  y: z.number().finite(),
+});
+
 export const layoutConfigSchema = z.object({
   slots: z.record(z.string().min(1).max(48), slotOverrideSchema).default({}),
+  entryPoint: entryPointSchema.optional(),
 });
 export type LayoutConfig = z.infer<typeof layoutConfigSchema>;
 

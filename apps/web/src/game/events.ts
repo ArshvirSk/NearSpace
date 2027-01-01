@@ -36,6 +36,52 @@ export interface HudInfo {
   others: { x: number; y: number }[];
 }
 
+export type MapContextTarget =
+  | { kind: "floor"; x: number; y: number; walkable: boolean }
+  | {
+      kind: "person";
+      sessionId: string;
+      name: string;
+      x: number;
+      y: number;
+      areaId: string;
+      status: string;
+    }
+  | {
+      kind: "seat";
+      seatId: string;
+      x: number;
+      y: number;
+      approachX: number;
+      approachY: number;
+      occupantSessionId: string | null;
+      occupantName: string | null;
+      isSelf: boolean;
+    }
+  | {
+      kind: "door";
+      slotId: string;
+      slotName: string;
+      x: number;
+      y: number;
+      canEnter: boolean;
+      reason?: string;
+    };
+
+export interface MapContextMenuPayload {
+  screenX: number;
+  screenY: number;
+  worldX: number;
+  worldY: number;
+  target: MapContextTarget;
+}
+
+export interface SpotlightSettings {
+  enabled: boolean;
+  /** Dimming opacity outside the spotlight (0.15 to 0.70). */
+  strength: number;
+}
+
 export interface GameEvents {
   hud: HudInfo;
   /** The server closed our connection or the reconnect window expired. */
@@ -46,8 +92,18 @@ export interface GameEvents {
   setFloorTheme: FloorTheme;
   /** Adjust camera zoom (+delta, -delta, or "fit"). */
   setZoom: number | "fit";
+  /** Center camera on self avatar with a locator ripple. */
+  findMe: undefined;
+  /** Update visual-only spotlight overlay settings. */
+  setSpotlight: SpotlightSettings;
   /** Walk avatar toward a world position using A* pathfinding (never bypasses closed doors). */
   walkTo: Vec2;
+  /** Walk to a specific seat and claim it atomically. */
+  claimSeat: string;
+  /** Stand up from current seat. */
+  leaveSeat: undefined;
+  /** Custom right-click context menu on the map canvas. */
+  mapContextMenu: MapContextMenuPayload;
   /** Live update of teams and template slot overrides from server. */
   officeConfig: OfficeConfigPayload;
   /** Temporary door pass granted by an insider admitting a knock. */

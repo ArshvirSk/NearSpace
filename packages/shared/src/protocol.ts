@@ -156,6 +156,11 @@ export const ownerSpeakerSetSchema = z.object({
   isSpeaker: z.boolean(),
 });
 
+export const ownerEntrySetSchema = z.object({
+  x: z.number().finite(),
+  y: z.number().finite(),
+});
+
 export const knockRequestSchema = z.object({
   slotId: z.string().min(1).max(48),
 });
@@ -213,6 +218,7 @@ export const MSG = {
   ownerSlotUpdate: "owner:slot:update",
   ownerAssignTeam: "owner:assign:team",
   ownerSpeakerSet: "owner:speaker:set",
+  ownerEntrySet: "owner:entry:set",
   officeConfig: "office:config",
   knockRequest: "knock:request",
   knockIncoming: "knock:incoming",

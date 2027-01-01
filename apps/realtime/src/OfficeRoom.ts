@@ -30,6 +30,7 @@ import {
   mediaTokenRequestSchema,
   moveMessageSchema,
   ownerAssignTeamSchema,
+  ownerEntrySetSchema,
   ownerRemoveSchema,
   ownerSlotUpdateSchema,
   ownerSpeakerSetSchema,
@@ -611,6 +612,29 @@ export function createOfficeRoom(
           targetClient.send(MSG.profileUpdated, reply);
         }
         this.relocateStrandedPlayers();
+      });
+
+      this.onMessage(MSG.ownerEntrySet, async (client, raw: unknown) => {
+        const parsed = ownerEntrySetSchema.safeParse(raw);
+        if (!parsed.success) return;
+        if (!(await this.isAuthorizedOwner(client))) {
+          const err: ServerErrorPayload = {
+            code: "forbidden",
+            scope: "room",
+            message: "Only the office owner can set the office entry.",
+          };
+          client.send(MSG.error, err);
+          return;
+        }
+        const map = this.currentMap();
+        if (isBoxBlocked(map, parsed.data.x, parsed.data.y)) return;
+        this.touch(client.sessionId);
+        this.layoutConfig = {
+          ...this.layoutConfig,
+          entryPoint: { x: Math.round(parsed.data.x), y: Math.round(parsed.data.y) },
+        };
+        await this.chatStore().updateOfficeLayout(this.officeId, this.layoutConfig);
+        this.broadcastConfig();
       });
 
       this.onMessage(MSG.ownerSpeakerSet, async (client, raw: unknown) => {
@@ -1598,7 +1622,12 @@ export function createOfficeRoom(
         this.teamsCache.map(toPublicTeam),
       );
       const map = this.currentMap();
-      const targetSpawn = restoredSpot ?? findTeamSpawnPoint(slots, auth.teamId, map.spawn);
+      const defaultEntry =
+        this.layoutConfig.entryPoint &&
+        !isBoxBlocked(map, this.layoutConfig.entryPoint.x, this.layoutConfig.entryPoint.y)
+          ? this.layoutConfig.entryPoint
+          : map.spawn;
+      const targetSpawn = restoredSpot ?? findTeamSpawnPoint(slots, auth.teamId, defaultEntry);
       const spot = restoredSpot ?? pickSpawnNear(map, targetSpawn, taken);
       const player = new PlayerState();
       player.userId = auth.userId;
