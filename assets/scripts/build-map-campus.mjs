@@ -311,14 +311,22 @@ function buildCampusMap() {
   set(furniture, 31, 13, "COUNTER_PLATES");
   set(furniture, 32, 13, "COUNTER_COFFEE");
   set(furniture, 33, 13, "PLANT_A");
-  set(furniture, 30, 16, "ROUND_TABLE");
-  set(chairs, 29, 16, "CHAIR_WOOD_R");
-  set(chairs, 31, 16, "CHAIR_WOOD_L");
+  // Communal 3-tile break-room dining table + mug shelf + south bistro table
+  set(furniture, 29, 16, "DESK_PLAIN_L");
+  set(furniture, 30, 16, "DESK_PLAIN_M");
+  set(furniture, 31, 16, "DESK_PLAIN_R");
+  for (const cx of [29, 30, 31]) {
+    set(chairs, cx, 15, "CHAIR_WOOD_D");
+    set(chairs, cx, 17, "CHAIR_WOOD_U");
+  }
+  set(furniture, 33, 16, "SHELF_M");
+  set(furniture, 28, 18, "PLANT_B");
   set(furniture, 30, 21, "ROUND_TABLE");
   set(chairs, 29, 21, "CHAIR_WOOD_R");
   set(chairs, 31, 21, "CHAIR_WOOD_L");
 
-  // Reception (S-center, x=14..33, y=26..36) — reception desk, chair facing south, waiting lounges
+  // Reception (S-center, x=14..33, y=26..36) — reception desk, welcome rug, waiting lounges
+  rug(22, 31, 25, 34, "RUG_GOLD");
   set(furniture, 22, 28, "DESK_FRONT_L");
   set(furniture, 23, 28, "DESK_FRONT_M");
   set(furniture, 24, 28, "DESK_FRONT_M");
@@ -347,6 +355,12 @@ function buildCampusMap() {
   set(furniture, 32, 28, "LAMP_STAND");
   set(furniture, 20, 35, "PLANT_B");
   set(furniture, 27, 35, "PLANT_A");
+
+  // Corridor accents (keeps all main walkways 2–3+ tiles wide)
+  set(furniture, 13, 11, "PLANT_A");
+  set(furniture, 35, 11, "PROP_KANBAN");
+  set(furniture, 13, 23, "PLANT_A");
+  set(furniture, 35, 23, "PLANT_B");
 
   // Team 4: Operations (E-mid-W, x=36..44, y=12..21) — 6 workstations, water cooler, shelves
   rug(37, 13, 43, 20, "RUG_GREEN");

@@ -323,16 +323,22 @@ function buildCompanyMap() {
   set(furniture, 44, 13, "COUNTER_BOTTLES");
   set(furniture, 45, 13, "COUNTER_COFFEE");
   set(furniture, 46, 13, "PLANT_A");
-  // 3 bistro tables with chairs facing tables
-  set(furniture, 40, 17, "ROUND_TABLE");
-  set(chairs, 39, 17, "CHAIR_WOOD_R");
-  set(chairs, 41, 17, "CHAIR_WOOD_L");
-  set(furniture, 44, 17, "ROUND_TABLE");
-  set(chairs, 43, 17, "CHAIR_WOOD_R");
-  set(chairs, 45, 17, "CHAIR_WOOD_L");
-  set(furniture, 42, 20, "ROUND_TABLE");
-  set(chairs, 41, 20, "CHAIR_WOOD_R");
-  set(chairs, 43, 20, "CHAIR_WOOD_L");
+  // 2 bistro tables + 3-tile communal dining table + east-wall cabinet
+  set(furniture, 40, 16, "ROUND_TABLE");
+  set(chairs, 39, 16, "CHAIR_WOOD_R");
+  set(chairs, 41, 16, "CHAIR_WOOD_L");
+  set(furniture, 44, 16, "ROUND_TABLE");
+  set(chairs, 43, 16, "CHAIR_WOOD_R");
+  set(chairs, 45, 16, "CHAIR_WOOD_L");
+  set(furniture, 41, 20, "DESK_PLAIN_L");
+  set(furniture, 42, 20, "DESK_PLAIN_M");
+  set(furniture, 43, 20, "DESK_PLAIN_R");
+  for (const cx of [41, 42, 43]) {
+    set(chairs, cx, 19, "CHAIR_WOOD_D");
+    set(chairs, cx, 21, "CHAIR_WOOD_U");
+  }
+  set(furniture, 46, 16, "SHELF_R");
+  set(furniture, 46, 18, "PLANT_A");
   set(furniture, 38, 21, "PLANT_B");
   set(furniture, 46, 21, "LAMP_STAND");
 
@@ -362,22 +368,31 @@ function buildCompanyMap() {
   set(furniture, 30, 30, "PLANT_A");
   set(furniture, 46, 30, "PLANT_B");
 
-  // Reception (S-center, x=15..27, y=23..30) — reception desk, chair facing south, waiting nooks
+  // Reception (S-center, x=15..27, y=23..30) — reception desk, welcome rug, waiting sofa & nooks
+  rug(21, 27, 24, 29, "RUG_GOLD");
   set(furniture, 19, 25, "DESK_FRONT_L");
   set(furniture, 20, 25, "DESK_FRONT_M");
   set(furniture, 21, 25, "DESK_FRONT_R");
   set(chairs, 20, 24, "CHAIR_MOD_D");
   set(furniture, 18, 25, "PLANT_A");
   set(furniture, 22, 25, "PLANT_B");
-  // Visitor waiting nooks flanking entrance
+  // Visitor waiting nooks & sofa flanking entrance
   set(furniture, 16, 27, "ROUND_TABLE");
   set(chairs, 15, 27, "CHAIR_WOOD_R");
   set(chairs, 17, 27, "CHAIR_WOOD_L");
+  set(furniture, 15, 29, "SOFA_GREEN_L");
+  set(furniture, 16, 29, "SOFA_GREEN_M");
+  set(furniture, 17, 29, "SOFA_GREEN_R");
   set(furniture, 26, 27, "ROUND_TABLE");
   set(chairs, 25, 27, "CHAIR_WOOD_R");
   set(chairs, 27, 27, "CHAIR_WOOD_L");
-  set(furniture, 18, 29, "LAMP_STAND");
+  set(furniture, 14, 29, "LAMP_STAND");
   set(furniture, 27, 29, "PLANT_A");
+
+  // Corridor accents (keeps all main walkways 2–3+ tiles wide)
+  set(furniture, 14, 11, "PLANT_A");
+  set(furniture, 28, 11, "PROP_KANBAN");
+  set(furniture, 28, 22, "PLANT_B");
 
   const tileLayer = (id, name, data) => ({
     id,
