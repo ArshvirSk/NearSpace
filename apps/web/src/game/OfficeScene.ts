@@ -784,11 +784,16 @@ export class OfficeScene extends Phaser.Scene {
     // Right-click opens the custom map context menu.
     this.input.on("pointerdown", (pointer: Phaser.Input.Pointer) => {
       if (pointer.event && pointer.event.target !== this.game.canvas) return;
-      if (pointer.rightButtonDown() && !this.isTypingInInput()) {
+      // Clicking directly on the map canvas releases focus from any sidebar/chat input
+      // so WASD and arrow keys immediately resume controlling the avatar.
+      if (this.isTypingInInput() && document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+      if (pointer.rightButtonDown()) {
         this.handleRightClick(pointer);
         return;
       }
-      if (!pointer.leftButtonDown() || this.isTypingInInput()) return;
+      if (!pointer.leftButtonDown()) return;
       this.isPointerDown = true;
       this.isDraggingCamera = false;
       this.dragStartX = pointer.x;

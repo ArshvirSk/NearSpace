@@ -2052,7 +2052,16 @@ function Office({
 
       {/* Main map stage — clear of floating panels except toasts and video tiles */}
       <div className="relative h-full min-w-0 flex-1 overflow-hidden bg-surface-subtle">
-        <div ref={host} className="absolute inset-0" data-testid="game" />
+        <div
+          ref={host}
+          className="absolute inset-0"
+          data-testid="game"
+          onPointerDown={() => {
+            if (document.activeElement instanceof HTMLElement) {
+              document.activeElement.blur();
+            }
+          }}
+        />
 
         {/* Optional circular camera bubble over the local avatar on the floor */}
         {showCameraBubble && media.localVideoTrack && selfScreenPos && (
