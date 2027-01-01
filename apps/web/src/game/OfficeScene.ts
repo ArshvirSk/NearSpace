@@ -470,18 +470,18 @@ export class OfficeScene extends Phaser.Scene {
       .setVisible(false)
       .setDepth(2200);
 
-    // 6c. Visual-only smooth spotlight overlay (1/4-scale canvas, depth 1350: above walls/furniture,
-    // below signs, hover tips, player names, emotes, and knock alerts so everything stays readable).
+    // 6c. Visual-only smooth spotlight overlay (1/2-scale canvas for crisp defined edges, depth 1350:
+    // above walls/furniture, below signs, hover tips, player names, emotes, and knock alerts).
     if (this.textures.exists("spotlight-overlay")) this.textures.remove("spotlight-overlay");
-    const spotW = Math.ceil(map.widthPx / 4);
-    const spotH = Math.ceil(map.heightPx / 4);
+    const spotW = Math.ceil(map.widthPx / 2);
+    const spotH = Math.ceil(map.heightPx / 2);
     const spotTex = this.textures.createCanvas("spotlight-overlay", spotW, spotH);
     if (spotTex) {
       this.spotlightTex = spotTex;
       this.spotlightImg = this.add
         .image(0, 0, "spotlight-overlay")
         .setOrigin(0, 0)
-        .setScale(4)
+        .setScale(2)
         .setDepth(1350);
     }
 
@@ -1415,38 +1415,46 @@ export class OfficeScene extends Phaser.Scene {
 
     ctx.globalCompositeOperation = "destination-out";
 
-    // Open-floor hearing circle (matches CONNECT_RADIUS = 160 px with soft feathered edge)
+    // Open-floor hearing circle: crisp, defined edge matching CONNECT_RADIUS (160 px)
     const circleAlpha = 1 - this.roomSpotlightBlend;
     if (circleAlpha > 0.01) {
-      const cx = this.pos.x / 4;
-      const cy = this.pos.y / 4;
-      const innerR = (CONNECT_RADIUS * 0.78) / 4;
-      const outerR = (CONNECT_RADIUS * 1.12) / 4;
-      const grad = ctx.createRadialGradient(cx, cy, innerR, cx, cy, outerR);
-      grad.addColorStop(0, `rgba(0,0,0,${circleAlpha.toFixed(3)})`);
-      grad.addColorStop(1, "rgba(0,0,0,0)");
-      ctx.fillStyle = grad;
+      const cx = this.pos.x / 2;
+      const cy = this.pos.y / 2;
+      const r = CONNECT_RADIUS / 2;
+      ctx.fillStyle = `rgba(0,0,0,${circleAlpha.toFixed(3)})`;
       ctx.beginPath();
-      ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Closed-room full-room illumination with soft border fade (walls & doors stay readable)
+    // Closed-room full-room illumination with crisp defined boundary
     if (this.roomSpotlightBlend > 0.01 && this.lastRoomRect) {
-      const pad = 28;
-      const rx = Math.max(0, (this.lastRoomRect.x - pad) / 4);
-      const ry = Math.max(0, (this.lastRoomRect.y - pad) / 4);
-      const rw = (this.lastRoomRect.w + pad * 2) / 4;
-      const rh = (this.lastRoomRect.h + pad * 2) / 4;
+      const pad = 16;
+      const rx = Math.max(0, (this.lastRoomRect.x - pad) / 2);
+      const ry = Math.max(0, (this.lastRoomRect.y - pad) / 2);
+      const rw = (this.lastRoomRect.w + pad * 2) / 2;
+      const rh = (this.lastRoomRect.h + pad * 2) / 2;
       ctx.save();
       ctx.globalAlpha = this.roomSpotlightBlend;
-      ctx.filter = "blur(4px)";
       ctx.fillStyle = "#000000";
-      ctx.fillRect(rx, ry, rw, rh);
+      ctx.beginPath();
+      ctx.roundRect(rx, ry, rw, rh, 6);
+      ctx.fill();
       ctx.restore();
     }
 
     ctx.globalCompositeOperation = "source-over";
+    // Subtle crisp rim on the open-floor hearing boundary so the edge reads cleanly
+    if (circleAlpha > 0.05) {
+      const cx = this.pos.x / 2;
+      const cy = this.pos.y / 2;
+      const r = CONNECT_RADIUS / 2;
+      ctx.strokeStyle = `rgba(255, 255, 255, ${(0.26 * circleAlpha).toFixed(3)})`;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     this.spotlightTex.refresh();
   }
 
