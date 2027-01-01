@@ -407,19 +407,24 @@ export function OfficeSidebar({
       className="z-30 flex h-full w-72 shrink-0 flex-col border-r border-border bg-surface text-fg"
     >
       {/* Top header: Office name menu + Invite + Collapse */}
-      <div className="flex items-center justify-between gap-1 border-b border-border px-3 py-2.5">
+      <div className="flex items-center justify-between gap-1.5 border-b border-border px-2.5 py-2.5">
         <Menu
           align="left"
           label="Office menu"
           items={officeMenuItems}
+          className="min-w-0 flex-1"
           trigger={
             <button
               type="button"
               data-testid="office-menu-trigger"
-              className="flex min-w-0 items-center gap-1.5 rounded-[var(--radius-sm)] px-1.5 py-1 text-left transition hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              className="flex w-full min-w-0 items-center gap-1 rounded-[var(--radius-sm)] px-1.5 py-1 text-left transition hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             >
               <span className="truncate text-sm font-semibold text-fg">{officeName}</span>
-              {isDemo && <Badge tone="accent">Demo</Badge>}
+              {isDemo && (
+                <Badge tone="accent" className="shrink-0">
+                  Demo
+                </Badge>
+              )}
               <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted" />
             </button>
           }

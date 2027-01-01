@@ -202,7 +202,7 @@ export function OfficeBottomBar({
   return (
     <div
       data-testid="bottom-bar"
-      className="pointer-events-none fixed bottom-3 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2.5"
+      className="pointer-events-none absolute bottom-3 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2.5"
     >
       {/* Quick reactions popover anchored above bottom bar */}
       {reactOpen && (

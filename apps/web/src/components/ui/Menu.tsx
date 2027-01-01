@@ -22,6 +22,7 @@ export interface MenuProps {
   side?: "top" | "bottom";
   label?: string;
   testId?: string;
+  className?: string;
 }
 
 export function Menu({
@@ -31,6 +32,7 @@ export function Menu({
   side = "bottom",
   label = "Menu",
   testId,
+  className = "",
 }: MenuProps) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -52,7 +54,7 @@ export function Menu({
   }, [open]);
 
   return (
-    <div ref={rootRef} className="relative inline-block" data-testid={testId}>
+    <div ref={rootRef} className={`relative inline-block ${className}`} data-testid={testId}>
       <div
         onClick={() => setOpen((o) => !o)}
         onKeyDown={(e) => {
