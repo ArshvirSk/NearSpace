@@ -113,6 +113,112 @@ class OfficeSoundEngine {
     }
   }
 
+  /** Filtered steam hiss + espresso drip for the coffee machine. */
+  playCoffeeBrew() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const len = Math.floor(ctx.sampleRate * 0.9);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) ch[i] = (Math.random() * 2 - 1) * 0.35;
+    const noise = ctx.createBufferSource();
+    noise.buffer = buf;
+    const filter = ctx.createBiquadFilter();
+    filter.type = "bandpass";
+    filter.frequency.setValueAtTime(2400, t);
+    filter.Q.setValueAtTime(1.4, t);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.linearRampToValueAtTime(0.08, t + 0.12);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.88);
+    noise.connect(filter).connect(gain).connect(ctx.destination);
+    noise.start(t);
+    noise.stop(t + 0.9);
+  }
+
+  /** Rising bubbly water-filling glugs for the water cooler. */
+  playWaterPour() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    for (let i = 0; i < 6; i++) {
+      const start = t + i * 0.11;
+      const baseFreq = 320 + i * 55;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(baseFreq, start);
+      osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.45, start + 0.085);
+      gain.gain.setValueAtTime(0.06, start);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.095);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.1);
+    }
+  }
+
+  /** Three crisp crunchy bites for grabbing/munching a snack. */
+  playMunch() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    for (let i = 0; i < 3; i++) {
+      const start = t + i * 0.18;
+      const len = Math.floor(ctx.sampleRate * 0.08);
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const ch = buf.getChannelData(0);
+      for (let j = 0; j < len; j++) ch[j] = (Math.random() * 2 - 1) * (1 - j / len);
+      const noise = ctx.createBufferSource();
+      noise.buffer = buf;
+      const filter = ctx.createBiquadFilter();
+      filter.type = "bandpass";
+      filter.frequency.setValueAtTime(1100 + i * 160, start);
+      filter.Q.setValueAtTime(2.2, start);
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.14, start);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.075);
+      noise.connect(filter).connect(gain).connect(ctx.destination);
+      noise.start(start);
+      noise.stop(start + 0.08);
+    }
+  }
+
+  /** Tactile click for toggling a floor lamp. */
+  playSwitch() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "square";
+    osc.frequency.setValueAtTime(620, t);
+    osc.frequency.exponentialRampToValueAtTime(220, t + 0.03);
+    gain.gain.setValueAtTime(0.04, t);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.035);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.04);
+  }
+
+  /** Soft happy chirp when petting Mochi the office cat. */
+  playPetChirp() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(520, t);
+    osc.frequency.exponentialRampToValueAtTime(780, t + 0.12);
+    osc.frequency.exponentialRampToValueAtTime(620, t + 0.22);
+    gain.gain.setValueAtTime(0.055, t);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.24);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.25);
+  }
+
   /** Updates proximity lounge speaker volume (0..1). Plays gentle lo-fi chords only when > 0. */
   setSpeakerProximity(volume01: number) {
     const clamped = this.muted ? 0 : Math.max(0, Math.min(1, volume01));

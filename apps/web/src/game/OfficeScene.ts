@@ -1527,6 +1527,7 @@ export class OfficeScene extends Phaser.Scene {
   }
 
   private findObjectUnderPoint(wx: number, wy: number): MapObjectDef | null {
+    // Pet is mobile: only hit-test its live position, never its static spawn tile (prevents ghost hover).
     const petDef = this.activeMap().objects.find((o) => o.id === "pet-mochi");
     if (petDef && this.petSprite && Math.hypot(wx - this.petPos.x, wy - this.petPos.y) <= 22) {
       return {
@@ -1537,7 +1538,8 @@ export class OfficeScene extends Phaser.Scene {
         approachY: this.petPos.y,
       };
     }
-    return objectAt(this.activeMap(), wx, wy, 22);
+    const hit = objectAt(this.activeMap(), wx, wy, 22);
+    return hit && hit.kind !== "pet" ? hit : null;
   }
 
   private walkToAndInteractObject(obj: MapObjectDef, action: string) {
@@ -1594,9 +1596,16 @@ export class OfficeScene extends Phaser.Scene {
     for (const [id, st] of this.room.state.objects.entries()) {
       const prevSeq = this.lastObjectSeq.get(id);
       if (prevSeq !== undefined && st.seq !== prevSeq) {
+        const nearSound = Math.hypot(this.pos.x - st.x, this.pos.y - st.y) <= 220;
         if (st.kind === "gong") {
           soundEngine.playGong();
           this.spawnConfetti(st.x, st.y, 32);
+        } else if (nearSound) {
+          if (st.kind === "coffee_machine") soundEngine.playCoffeeBrew();
+          else if (st.kind === "water_cooler") soundEngine.playWaterPour();
+          else if (st.kind === "snack_shelf") soundEngine.playMunch();
+          else if (st.kind === "lamp") soundEngine.playSwitch();
+          else if (st.kind === "pet") soundEngine.playPetChirp();
         }
       }
       this.lastObjectSeq.set(id, st.seq);
@@ -2121,7 +2130,8 @@ export class OfficeScene extends Phaser.Scene {
                   approachY: this.petPos.y,
                 }
               : null;
-          const staticCandidate = nearestObject(map, this.pos.x, this.pos.y, 76);
+          const rawStatic = nearestObject(map, this.pos.x, this.pos.y, 76);
+          const staticCandidate = rawStatic && rawStatic.kind !== "pet" ? rawStatic : null;
           const closestObj =
             petCandidate && staticCandidate
               ? Math.hypot(petCandidate.x - this.pos.x, petCandidate.y - this.pos.y) <

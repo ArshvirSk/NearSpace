@@ -1245,23 +1245,29 @@ export function createOfficeRoom(
           );
         }
 
-        if (def.kind === "coffee_machine" && action === "brew") {
-          player.heldItem = "coffee";
-          player.posture = "coffee";
-          st.seq += 1;
+        const scheduleHeldClear = (item: string, durationMs: number) => {
           const prevHold = this.heldItemTimers.get(client.sessionId);
           if (prevHold) clearTimeout(prevHold);
           this.heldItemTimers.set(
             client.sessionId,
-            setTimeout(
-              () => {
-                const p = this.state.players.get(client.sessionId);
-                if (p && p.heldItem === "coffee") p.heldItem = "";
-                this.heldItemTimers.delete(client.sessionId);
-              },
-              3 * 60 * 1000,
-            ),
+            setTimeout(() => {
+              const p = this.state.players.get(client.sessionId);
+              if (p && p.heldItem === item) {
+                p.heldItem = "";
+                if (item === "coffee" && p.posture === "coffee") {
+                  p.posture = "standing";
+                }
+              }
+              this.heldItemTimers.delete(client.sessionId);
+            }, durationMs),
           );
+        };
+
+        if (def.kind === "coffee_machine" && action === "brew") {
+          player.heldItem = "coffee";
+          player.posture = "coffee";
+          st.seq += 1;
+          scheduleHeldClear("coffee", 150_000);
         } else if (def.kind === "lamp" && action === "toggle") {
           st.toggled = !st.toggled;
           st.seq += 1;
@@ -1278,9 +1284,11 @@ export function createOfficeRoom(
         } else if (def.kind === "water_cooler" && action === "sip") {
           player.heldItem = "water";
           st.seq += 1;
+          scheduleHeldClear("water", 25_000);
         } else if (def.kind === "snack_shelf" && action === "snack") {
           player.heldItem = "snack";
           st.seq += 1;
+          scheduleHeldClear("snack", 35_000);
         } else if (def.kind === "speaker" && action === "toggle") {
           st.toggled = !st.toggled;
           st.seq += 1;
