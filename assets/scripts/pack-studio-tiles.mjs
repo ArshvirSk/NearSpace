@@ -93,11 +93,12 @@ put("DIVIDER_SAGE", await buildMutedDivider(672, { r: 100, g: 128, b: 109 }));
 put("DIVIDER_RUST", await buildMutedDivider(704, { r: 158, g: 98, b: 72 }));
 put("DIVIDER_GOLD", await buildMutedDivider(736, { r: 168, g: 138, b: 80 }));
 
-// 3. Welcome mat & walls
+// 3. Welcome mat & walls (all wall tiles sliced from the exact same studio wall band so trim & color match 100%)
 put("WELCOME_MAT", await slice(0, 128, 64, 64));
+put("WALL_SOLID", await slice(32, 64, 10, 64));
 put("WALL_CAP", await slice(0, 64, 32, 64));
-put("WALL_WINDOW", await slice(32, 64, 32, 64));
-const [wbL, wbR] = await sliceRow(64, 64, 96, 64, 2);
+put("WALL_WINDOW", await slice(36, 64, 40, 64));
+const [wbL, wbR] = await sliceRow(76, 64, 80, 64, 2);
 put("WALL_WHITEBOARD_L", wbL);
 put("WALL_WHITEBOARD_R", wbR);
 
@@ -169,10 +170,10 @@ put("SOFA_RUST_L", srL);
 put("SOFA_RUST_M", srM);
 put("SOFA_RUST_R", srR);
 
-const [sgL, sgM, sgR] = await sliceRow(576, 192, 96, 64, 3);
-put("SOFA_GREEN_L", sgL);
-put("SOFA_GREEN_M", sgM);
-put("SOFA_GREEN_R", sgR);
+// Assemble 3 balanced sage cushions (left arm + cushion, seamless middle cushion, cushion + right arm)
+put("SOFA_GREEN_L", await slice(576, 192, 48, 64));
+put("SOFA_GREEN_M", await slice(584, 192, 40, 64));
+put("SOFA_GREEN_R", await slice(624, 192, 48, 64));
 
 // 7. Kitchenette counters
 const [cL, cM, cCoffee, cSink, cPlates, cBottles] = await sliceRow(0, 256, 192, 64, 6);
@@ -220,9 +221,9 @@ put("PROP_EASEL", await slice(640, 256, 32, 64, T, T, "contain"));
 put("PROP_KANBAN", await slice(672, 256, 32, 64, T, T, "contain"));
 put("PROP_WATER_COOLER", await slice(704, 256, 32, 64, T, T, "contain"));
 
-// Preserve only SHADOW_WALL (14) and WALL_SOLID (15) from the previous atlas onto a fresh transparent canvas
+// Preserve only SHADOW_WALL (14) from the previous atlas onto a fresh transparent canvas
 // so zero old sprite pixels peek behind transparent tiles.
-for (const keepName of ["SHADOW_WALL", "WALL_SOLID"]) {
+for (const keepName of ["SHADOW_WALL"]) {
   const idx = IDX[keepName];
   const kept = await sharp(BASE_TILES_PNG)
     .extract({ left: (idx % COLS) * T, top: Math.floor(idx / COLS) * T, width: T, height: T })
