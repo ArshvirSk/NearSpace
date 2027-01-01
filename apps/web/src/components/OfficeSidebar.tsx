@@ -17,6 +17,7 @@ import {
 import {
   ArrowLeft,
   ChevronDown,
+  ChevronRight,
   Copy,
   Hash,
   Keyboard,
@@ -517,13 +518,18 @@ export function OfficeSidebar({
               type="button"
               data-testid="nav-nearby-chat"
               onClick={() => onSelectThread({ kind: "nearby" })}
-              className="flex w-full items-center justify-between rounded-[var(--radius-sm)] px-2 py-1.5 text-left text-fg-subtle transition hover:bg-surface-hover hover:text-fg"
+              className="group flex w-full cursor-pointer items-center justify-between rounded-[var(--radius-sm)] px-2 py-1.5 text-left text-fg-subtle transition duration-150 hover:bg-surface-2 hover:text-fg active:scale-[0.98] active:bg-accent-soft/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             >
               <span className="flex items-center gap-2 truncate">
                 <MessageSquare className="h-3.5 w-3.5 shrink-0 text-accent" />
                 <span className="truncate font-medium">Nearby chat</span>
               </span>
-              {(unreadByKey[areaId] ?? 0) > 0 && <Badge tone="accent">{unreadByKey[areaId]}</Badge>}
+              <span className="flex items-center gap-1">
+                {(unreadByKey[areaId] ?? 0) > 0 && (
+                  <Badge tone="accent">{unreadByKey[areaId]}</Badge>
+                )}
+                <ChevronRight className="h-3.5 w-3.5 text-muted opacity-0 transition-opacity group-hover:opacity-100" />
+              </span>
             </button>
             <div className="mt-1 flex flex-col gap-0.5 pl-2">
               {nearbyPeople.map((p) => (
@@ -573,15 +579,18 @@ export function OfficeSidebar({
                     readOnly: !canManage,
                   })
                 }
-                className="flex w-full items-center justify-between rounded-[var(--radius-sm)] px-2 py-1.5 text-left text-fg-subtle transition hover:bg-surface-hover hover:text-fg"
+                className="group flex w-full cursor-pointer items-center justify-between rounded-[var(--radius-sm)] px-2 py-1.5 text-left text-fg-subtle transition duration-150 hover:bg-surface-2 hover:text-fg active:scale-[0.98] active:bg-accent-soft/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               >
                 <span className="flex items-center gap-2 truncate">
-                  <Megaphone className="h-3.5 w-3.5 shrink-0 text-muted" />
-                  <span className="truncate">announcements</span>
+                  <Megaphone className="h-3.5 w-3.5 shrink-0 text-muted transition-colors group-hover:text-fg" />
+                  <span className="truncate font-medium">announcements</span>
                 </span>
-                {(unreadByKey[ANNOUNCEMENTS_CHANNEL_ID] ?? 0) > 0 && (
-                  <Badge tone="accent">{unreadByKey[ANNOUNCEMENTS_CHANNEL_ID]}</Badge>
-                )}
+                <span className="flex items-center gap-1">
+                  {(unreadByKey[ANNOUNCEMENTS_CHANNEL_ID] ?? 0) > 0 && (
+                    <Badge tone="accent">{unreadByKey[ANNOUNCEMENTS_CHANNEL_ID]}</Badge>
+                  )}
+                  <ChevronRight className="h-3.5 w-3.5 text-muted opacity-0 transition-opacity group-hover:opacity-100" />
+                </span>
               </button>
 
               <button
@@ -594,15 +603,18 @@ export function OfficeSidebar({
                     label: "general",
                   })
                 }
-                className="flex w-full items-center justify-between rounded-[var(--radius-sm)] px-2 py-1.5 text-left text-fg-subtle transition hover:bg-surface-hover hover:text-fg"
+                className="group flex w-full cursor-pointer items-center justify-between rounded-[var(--radius-sm)] px-2 py-1.5 text-left text-fg-subtle transition duration-150 hover:bg-surface-2 hover:text-fg active:scale-[0.98] active:bg-accent-soft/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               >
                 <span className="flex items-center gap-2 truncate">
-                  <Hash className="h-3.5 w-3.5 shrink-0 text-muted" />
-                  <span className="truncate">general</span>
+                  <Hash className="h-3.5 w-3.5 shrink-0 text-muted transition-colors group-hover:text-fg" />
+                  <span className="truncate font-medium">general</span>
                 </span>
-                {(unreadByKey[GENERAL_CHANNEL_ID] ?? 0) > 0 && (
-                  <Badge tone="accent">{unreadByKey[GENERAL_CHANNEL_ID]}</Badge>
-                )}
+                <span className="flex items-center gap-1">
+                  {(unreadByKey[GENERAL_CHANNEL_ID] ?? 0) > 0 && (
+                    <Badge tone="accent">{unreadByKey[GENERAL_CHANNEL_ID]}</Badge>
+                  )}
+                  <ChevronRight className="h-3.5 w-3.5 text-muted opacity-0 transition-opacity group-hover:opacity-100" />
+                </span>
               </button>
 
               {accessibleTeams.map((team) => {
@@ -620,19 +632,22 @@ export function OfficeSidebar({
                         label: team.slug,
                       })
                     }
-                    className="flex w-full items-center justify-between rounded-[var(--radius-sm)] px-2 py-1.5 text-left text-fg-subtle transition hover:bg-surface-hover hover:text-fg"
+                    className="group flex w-full cursor-pointer items-center justify-between rounded-[var(--radius-sm)] px-2 py-1.5 text-left text-fg-subtle transition duration-150 hover:bg-surface-2 hover:text-fg active:scale-[0.98] active:bg-accent-soft/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                   >
                     <span className="flex items-center gap-2 truncate">
                       <span
                         className="h-2 w-2 shrink-0 rounded-full"
                         style={{ backgroundColor: team.color }}
                       />
-                      <span className="truncate">{team.name}</span>
+                      <span className="truncate font-medium">{team.name}</span>
                       {team.accessMode === "team_only" && (
                         <Lock className="h-3 w-3 shrink-0 text-muted" aria-label="Team only" />
                       )}
                     </span>
-                    {unread > 0 && <Badge tone="accent">{unread}</Badge>}
+                    <span className="flex items-center gap-1">
+                      {unread > 0 && <Badge tone="accent">{unread}</Badge>}
+                      <ChevronRight className="h-3.5 w-3.5 text-muted opacity-0 transition-opacity group-hover:opacity-100" />
+                    </span>
                   </button>
                 );
               })}
@@ -663,7 +678,7 @@ export function OfficeSidebar({
                           targetName: partner.name,
                         })
                       }
-                      className="flex w-full items-center justify-between rounded-[var(--radius-sm)] px-2 py-1.5 text-left text-fg-subtle transition hover:bg-surface-hover hover:text-fg"
+                      className="group flex w-full cursor-pointer items-center justify-between rounded-[var(--radius-sm)] px-2 py-1.5 text-left text-fg-subtle transition duration-150 hover:bg-surface-2 hover:text-fg active:scale-[0.98] active:bg-accent-soft/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                     >
                       <span className="flex min-w-0 items-center gap-2">
                         <span
@@ -673,9 +688,12 @@ export function OfficeSidebar({
                               : "bg-muted/40"
                           }`}
                         />
-                        <span className="truncate">{partner.name}</span>
+                        <span className="truncate font-medium">{partner.name}</span>
                       </span>
-                      {unread > 0 && <Badge tone="accent">{unread}</Badge>}
+                      <span className="flex items-center gap-1">
+                        {unread > 0 && <Badge tone="accent">{unread}</Badge>}
+                        <ChevronRight className="h-3.5 w-3.5 text-muted opacity-0 transition-opacity group-hover:opacity-100" />
+                      </span>
                     </button>
                   );
                 })}
