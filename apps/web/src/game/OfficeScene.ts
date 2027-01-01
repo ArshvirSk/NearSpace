@@ -200,7 +200,15 @@ export class OfficeScene extends Phaser.Scene {
   private seatHoverRing!: Phaser.GameObjects.Arc;
   private seatHoverTip!: Phaser.GameObjects.Text;
   private monitorGlows = new Map<string, Phaser.GameObjects.Rectangle>();
-  private lampGlows = new Map<string, Phaser.GameObjects.Arc>();
+  private lampGlows = new Map<string, Phaser.GameObjects.Image>();
+  private arcadeGlows: { img: Phaser.GameObjects.Image; phase: number }[] = [];
+  private serverLeds: { rect: Phaser.GameObjects.Rectangle; phase: number }[] = [];
+  private steamWisps: {
+    dot: Phaser.GameObjects.Arc;
+    ox: number;
+    oy: number;
+    phase: number;
+  }[] = [];
   private speakerBubbles = new Map<string, Phaser.GameObjects.Text>();
   private speakerSprites = new Map<string, Phaser.GameObjects.Sprite>();
   private gongSprites = new Map<string, Phaser.GameObjects.Sprite>();
@@ -378,7 +386,17 @@ export class OfficeScene extends Phaser.Scene {
       this.add.image(0, 0, "baked-floor").setOrigin(0, 0).setDepth(0);
     }
 
-    // 3. Y-depth sorted blocking layers: walls & furniture
+    // 3. Y-depth sorted blocking layers: walls & furniture + soft 2.5D drop shadows (depth 1.5)
+    const dropShadows = this.add.graphics().setDepth(1.5);
+    const castDropShadow = (tx: number, ty: number) => {
+      const sx = tx * TILE_SIZE;
+      const sy = (ty + 1) * TILE_SIZE;
+      dropShadows.fillStyle(0x140f0a, 0.16);
+      dropShadows.fillRect(sx, sy, TILE_SIZE, 3);
+      dropShadows.fillStyle(0x140f0a, 0.08);
+      dropShadows.fillRect(sx, sy + 3, TILE_SIZE, 3);
+    };
+
     const wallsData = getTileLayer(mapJson, "walls") ?? [];
     const glassVGid = tileId("GLASS_V") + 1;
     const wallCapGid = tileId("WALL_CAP") + 1;
@@ -397,10 +415,15 @@ export class OfficeScene extends Phaser.Scene {
         this.add
           .image(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, "tilesV2", gid - 1)
           .setDepth(depth);
+        // Cast soft downward shadow when the tile directly south is not another wall
+        if (gid !== wallCapGid && ty + 1 < H && (wallsData[(ty + 1) * W + tx] ?? 0) === 0) {
+          castDropShadow(tx, ty);
+        }
       }
     }
 
     const furnitureData = getTileLayer(mapJson, "furniture") ?? [];
+    const serverRackGid = tileId("PROP_SERVER_RACK") + 1;
     const dividerSet = new Set([
       tileId("DIVIDER_BLUE") + 1,
       tileId("DIVIDER_SAGE") + 1,
@@ -435,6 +458,25 @@ export class OfficeScene extends Phaser.Scene {
           this.add
             .image(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, "tilesV2", gid - 1)
             .setDepth(depth);
+        }
+        if (dividerSet.has(gid) && ty + 1 < H) {
+          castDropShadow(tx, ty);
+        }
+        if (gid === serverRackGid) {
+          const ledColors = [0x34d399, 0x38bdf8, 0xfbbf24];
+          for (let li = 0; li < 3; li++) {
+            const led = this.add
+              .rectangle(
+                tx * TILE_SIZE + 12 + li * 4,
+                ty * TILE_SIZE + 10 + li * 4,
+                2,
+                2,
+                ledColors[li],
+                0.85,
+              )
+              .setDepth(depth + 1);
+            this.serverLeds.push({ rect: led, phase: tx * 1.3 + ty * 0.9 + li * 2.1 });
+          }
         }
       }
     }
@@ -1137,12 +1179,12 @@ export class OfficeScene extends Phaser.Scene {
       }
       if (s.areaId !== "open") {
         const sign = this.add
-          .text(s.x + s.width / 2, s.y + s.height + 26, `${s.name} · Closed (0)`, {
+          .text(s.x + s.width / 2, s.y + s.height + 26, `● ${s.name} · Closed (0)`, {
             fontFamily: "system-ui, sans-serif",
-            fontSize: "10px",
+            fontSize: "9.5px",
             fontStyle: "bold",
-            color: s.color || "#1e3a8a",
-            backgroundColor: "#ffffffee",
+            color: "#f1f5f9",
+            backgroundColor: "#0f172ab8",
             padding: { x: 6, y: 2 },
             resolution: 2,
           })
@@ -1163,8 +1205,8 @@ export class OfficeScene extends Phaser.Scene {
             fontFamily: "system-ui, sans-serif",
             fontSize: "9.5px",
             fontStyle: "bold",
-            color: "#5b4128",
-            backgroundColor: "#fff8e8ee",
+            color: "#fef3c7",
+            backgroundColor: "#0f172ab3",
             padding: { x: 6, y: 2 },
             resolution: 2,
           })
@@ -1173,12 +1215,12 @@ export class OfficeScene extends Phaser.Scene {
         this.slotLabels.set(s.id, sign);
       } else if (s.spaceType === "focus") {
         const sign = this.add
-          .text(s.x + s.width / 2, s.y + 16, `${s.name} · Quiet`, {
+          .text(s.x + s.width / 2, s.y + 12, `${s.name} · Quiet`, {
             fontFamily: "system-ui, sans-serif",
             fontSize: "9.5px",
             fontStyle: "bold",
-            color: "#14532d",
-            backgroundColor: "#f0fdf4ee",
+            color: "#bbf7d0",
+            backgroundColor: "#0f172ab3",
             padding: { x: 6, y: 2 },
             resolution: 2,
           })
@@ -1189,13 +1231,15 @@ export class OfficeScene extends Phaser.Scene {
         const labelY =
           s.spaceType === "cafeteria"
             ? s.y + 1.2 * TILE_SIZE
-            : s.spaceType === "lounge" || s.spaceType === "town_hall"
-              ? s.y + 8
-              : this.templateId === "studio"
-                ? s.id === "team-1"
-                  ? s.y + 10
-                  : s.y + 14
-                : s.y + 36;
+            : s.spaceType === "lounge"
+              ? s.y + s.height - 16
+              : s.spaceType === "town_hall"
+                ? s.y + 8
+                : this.templateId === "studio"
+                  ? s.id === "team-1"
+                    ? s.y + 10
+                    : s.y + 14
+                  : s.y + 36;
         const labelX =
           this.templateId === "studio" && s.id === "team-1"
             ? s.x + 4.35 * TILE_SIZE
@@ -1206,8 +1250,8 @@ export class OfficeScene extends Phaser.Scene {
             fontFamily: "system-ui, sans-serif",
             fontSize: "9.5px",
             fontStyle: "bold",
-            color: s.color || "#374151",
-            backgroundColor: "#ffffffea",
+            color: "#f8fafc",
+            backgroundColor: "#0f172aad",
             padding: { x: 6, y: 2 },
             resolution: 2,
           })
@@ -1424,11 +1468,55 @@ export class OfficeScene extends Phaser.Scene {
   }
 
   private initObjectVisuals() {
+    // Shared soft radial glow textures (baked once, reused by all lamps & arcades)
+    if (!this.textures.exists("lamp-glow")) {
+      const tex = this.textures.createCanvas("lamp-glow", 96, 96);
+      if (tex) {
+        const ctx = tex.getContext();
+        const grad = ctx.createRadialGradient(48, 48, 2, 48, 48, 44);
+        grad.addColorStop(0, "rgba(255, 234, 165, 0.18)");
+        grad.addColorStop(0.45, "rgba(255, 224, 130, 0.06)");
+        grad.addColorStop(1, "rgba(255, 210, 100, 0)");
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, 96, 96);
+        tex.refresh();
+      }
+    }
+    if (!this.textures.exists("arcade-glow")) {
+      const tex = this.textures.createCanvas("arcade-glow", 80, 80);
+      if (tex) {
+        const ctx = tex.getContext();
+        const grad = ctx.createRadialGradient(40, 40, 2, 40, 40, 36);
+        grad.addColorStop(0, "rgba(56, 189, 248, 0.16)");
+        grad.addColorStop(0.5, "rgba(168, 85, 247, 0.06)");
+        grad.addColorStop(1, "rgba(56, 189, 248, 0)");
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, 80, 80);
+        tex.refresh();
+      }
+    }
+
     const map = this.activeMap();
     for (const obj of map.objects) {
       if (obj.kind === "lamp") {
-        const glow = this.add.circle(obj.x, obj.y + 4, 46, 0xfef08a, 0.24).setDepth(2);
+        const glow = this.add
+          .image(obj.x, obj.y + 4, "lamp-glow")
+          .setBlendMode(Phaser.BlendModes.ADD)
+          .setDepth(2);
         this.lampGlows.set(obj.id, glow);
+      } else if (obj.kind === "coffee_machine") {
+        for (let i = 0; i < 2; i++) {
+          const dot = this.add
+            .circle(obj.x + (i === 0 ? -2 : 2), obj.y - 10, 2, 0xffffff, 0.32)
+            .setDepth(obj.y + 18)
+            .setVisible(!this.reducedMotion);
+          this.steamWisps.push({
+            dot,
+            ox: obj.x + (i === 0 ? -2 : 2),
+            oy: obj.y - 10,
+            phase: i * Math.PI,
+          });
+        }
       } else if (obj.kind === "pet") {
         const row = petRowForId(obj.id);
         const species = petSpeciesForId(obj.id);
@@ -1443,17 +1531,15 @@ export class OfficeScene extends Phaser.Scene {
         const sp = this.add.sprite(obj.x, obj.y, "pets", startFrame).setScale(0.75).setDepth(obj.y);
         if (!this.reducedMotion) sp.play(`pet-${species}-idle`);
         this.petSprites.set(obj.id, sp);
+        // Borderless floating emote (shown only on interaction, e.g. ❤️; sleep uses built-in pixel z/Z)
         const bubble = this.add
           .text(obj.x, obj.y - 18, "", {
             fontFamily: "system-ui, sans-serif",
-            fontSize: "10px",
-            fontStyle: "bold",
-            color: "#ffffff",
-            backgroundColor: "#18181bd9",
-            padding: { x: 4, y: 1.5 },
+            fontSize: "12px",
             resolution: 2,
           })
           .setOrigin(0.5, 1)
+          .setShadow(0, 1, "rgba(0,0,0,0.45)", 2)
           .setVisible(false)
           .setDepth(2020);
         this.petBubbles.set(obj.id, bubble);
@@ -1481,6 +1567,11 @@ export class OfficeScene extends Phaser.Scene {
           .setScale(0.75)
           .setDepth(obj.y + 4);
         if (!this.reducedMotion) arc.play("prop-arcade");
+        const arcGlow = this.add
+          .image(obj.x, obj.y + 2, "arcade-glow")
+          .setBlendMode(Phaser.BlendModes.ADD)
+          .setDepth(2);
+        this.arcadeGlows.push({ img: arcGlow, phase: obj.x * 0.05 });
       } else if (obj.kind === "gong") {
         const gong = this.add
           .sprite(obj.x, obj.y, "props", PROP_ROW.gong * PROP_FRAMES)
@@ -1594,10 +1685,23 @@ export class OfficeScene extends Phaser.Scene {
   private updateInteractiveObjects(time: number, deltaMs: number) {
     const dt = Math.min(deltaMs, 60) / 1000;
 
-    // Gentle plant sway (skipped when reducedMotion)
+    // Gentle plant sway + ambient micro-animations (skipped when reducedMotion)
     if (!this.reducedMotion) {
       for (const p of this.plantSprites) {
         p.img.rotation = Math.sin(time * 0.0018 + p.phase) * 0.028;
+      }
+      for (const ag of this.arcadeGlows) {
+        ag.img.setAlpha(0.75 + Math.sin(time * 0.0035 + ag.phase) * 0.25);
+      }
+      for (const led of this.serverLeds) {
+        led.rect.setAlpha(Math.sin(time * 0.0045 + led.phase) > 0.15 ? 0.9 : 0.15);
+      }
+      for (const w of this.steamWisps) {
+        const cycle = (((time * 0.00055 + w.phase / (Math.PI * 2)) % 1) + 1) % 1;
+        w.dot
+          .setPosition(w.ox + Math.sin(cycle * Math.PI * 2) * 2.5, w.oy - cycle * 12)
+          .setScale(0.7 + cycle * 0.9)
+          .setAlpha(Math.sin(cycle * Math.PI) * 0.32);
       }
     }
 
@@ -1626,7 +1730,7 @@ export class OfficeScene extends Phaser.Scene {
         if (glow) {
           glow.setVisible(st.toggled);
           if (st.toggled && !this.reducedMotion) {
-            glow.setFillStyle(0xfef08a, 0.22 + Math.sin(time * 0.003 + st.x) * 0.03);
+            glow.setAlpha(0.9 + Math.sin(time * 0.003 + st.x) * 0.1);
           }
         }
       } else if (st.kind === "speaker") {
@@ -1761,13 +1865,8 @@ export class OfficeScene extends Phaser.Scene {
             .setText("❤️")
             .setPosition(pos.x, pos.y - 18 - totalLift)
             .setVisible(true);
-        } else if (st.mood === "sleep") {
-          const bob = this.reducedMotion ? 0 : Math.sin(time * 0.004) * 2;
-          bubble
-            .setText("Zzz")
-            .setPosition(pos.x + 6, pos.y - 16 + bob)
-            .setVisible(true);
         } else {
+          // Sleep frames already have animated pixel z/Z baked into pets.png
           bubble.setVisible(false);
         }
       }

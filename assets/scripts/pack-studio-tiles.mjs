@@ -75,11 +75,23 @@ put("FLOOR_CAFE", await slice(128, 0, 64, 64));
 put("FLOOR_MEETING_WARM", await slice(192, 0, 64, 64));
 put("FLOOR_FOCUS", await slice(256, 0, 64, 64));
 
-// 2. Dividers (wall_shelf_accent 640,64,128,32 -> 4 colored 32×32 segments)
-put("DIVIDER_BLUE", await slice(640, 64, 32, 32));
-put("DIVIDER_SAGE", await slice(672, 64, 32, 32));
-put("DIVIDER_RUST", await slice(704, 64, 32, 32));
-put("DIVIDER_GOLD", await slice(736, 64, 32, 32));
+// 2. Dividers (wall_shelf_accent 640,64,128,32 -> 4 colored 32×32 segments with muted matte top caps)
+async function buildMutedDivider(left, capRgb) {
+  const base = await slice(left, 64, 32, 32);
+  const cap = await sharp({
+    create: { width: 32, height: 5, channels: 4, background: { ...capRgb, alpha: 1 } },
+  })
+    .png()
+    .toBuffer();
+  return sharp(base)
+    .composite([{ input: cap, left: 0, top: 0 }])
+    .png()
+    .toBuffer();
+}
+put("DIVIDER_BLUE", await buildMutedDivider(640, { r: 91, g: 112, b: 131 }));
+put("DIVIDER_SAGE", await buildMutedDivider(672, { r: 100, g: 128, b: 109 }));
+put("DIVIDER_RUST", await buildMutedDivider(704, { r: 158, g: 98, b: 72 }));
+put("DIVIDER_GOLD", await buildMutedDivider(736, { r: 168, g: 138, b: 80 }));
 
 // 3. Welcome mat & walls
 put("WELCOME_MAT", await slice(0, 128, 64, 64));
