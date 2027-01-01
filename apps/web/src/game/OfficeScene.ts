@@ -1128,7 +1128,7 @@ export class OfficeScene extends Phaser.Scene {
   }
 
   private rebuildFurnitureAndChairs() {
-    if (!this.sys || !this.sys.isActive()) return;
+    if (!this.sys || this.sys.settings.status >= Phaser.Scenes.SHUTDOWN) return;
     for (const obj of this.furnitureChairSprites) obj.destroy();
     this.furnitureChairSprites = [];
     this.plantSprites = [];
@@ -1480,7 +1480,7 @@ export class OfficeScene extends Phaser.Scene {
   }
 
   private renderSlotSigns() {
-    if (!this.sys || !this.sys.isActive()) return;
+    if (!this.sys || this.sys.settings.status >= Phaser.Scenes.SHUTDOWN) return;
     for (const t of this.slotLabels.values()) t.destroy();
     this.slotLabels.clear();
     this.privateLabels.clear();
