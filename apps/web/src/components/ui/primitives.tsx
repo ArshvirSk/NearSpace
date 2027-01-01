@@ -1,50 +1,76 @@
 "use client";
 
 import { useEffect, type ButtonHTMLAttributes, type InputHTMLAttributes } from "react";
+import { Loader2, X } from "lucide-react";
 
-export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
-export type ButtonSize = "sm" | "md" | "lg";
+export type ButtonVariant = "primary" | "secondary" | "subtle" | "ghost" | "danger";
+export type ButtonSize = "sm" | "md" | "lg" | "icon";
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   primary:
-    "bg-accent text-accent-fg shadow-sm hover:opacity-90 disabled:opacity-45 disabled:hover:opacity-45",
+    "bg-accent text-accent-fg shadow-[var(--shadow-sm)] hover:bg-accent-hover disabled:opacity-45 disabled:hover:bg-accent",
   secondary:
-    "border border-border-strong bg-surface text-fg hover:bg-surface-2 disabled:opacity-45",
+    "border border-border-strong bg-surface text-fg shadow-[var(--shadow-sm)] hover:bg-surface-2 disabled:opacity-45",
+  subtle: "bg-surface-2 text-fg hover:bg-border disabled:opacity-45",
   ghost: "text-muted hover:bg-surface-2 hover:text-fg disabled:opacity-45",
-  danger: "bg-danger text-white hover:opacity-90 disabled:opacity-45",
+  danger: "bg-danger text-white shadow-[var(--shadow-sm)] hover:opacity-90 disabled:opacity-45",
 };
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {
-  sm: "rounded-lg px-2.5 py-1.5 text-xs",
-  md: "rounded-xl px-4 py-2 text-sm",
-  lg: "rounded-xl px-5 py-3 text-sm",
+  sm: "h-8 rounded-[var(--radius-sm)] px-3 text-xs",
+  md: "h-9 rounded-[var(--radius-md)] px-4 text-sm",
+  lg: "h-11 rounded-[var(--radius-md)] px-5 text-sm",
+  icon: "h-9 w-9 rounded-[var(--radius-md)] p-0",
 };
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;
   size?: ButtonSize;
+  loading?: boolean;
 }
 
 export function Button({
   variant = "secondary",
   size = "md",
+  loading = false,
+  disabled,
   className = "",
   type = "button",
+  children,
   ...rest
 }: ButtonProps) {
   return (
     <button
       type={type}
-      className={`inline-flex items-center justify-center gap-1.5 font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1 focus-visible:ring-offset-bg ${VARIANT_CLASSES[variant]} ${SIZE_CLASSES[size]} ${className}`}
+      disabled={disabled || loading}
+      className={`inline-flex cursor-pointer items-center justify-center gap-1.5 font-medium transition select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-bg disabled:cursor-not-allowed ${VARIANT_CLASSES[variant]} ${SIZE_CLASSES[size]} ${className}`}
       {...rest}
-    />
+    >
+      {loading && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />}
+      {children}
+    </button>
   );
 }
 
-export function Input({ className = "", ...rest }: InputHTMLAttributes<HTMLInputElement>) {
+export interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
+  leftIcon?: React.ReactNode;
+}
+
+export function Input({ leftIcon, className = "", ...rest }: InputProps) {
+  if (leftIcon) {
+    return (
+      <div className="relative flex items-center">
+        <span className="pointer-events-none absolute left-3 text-muted">{leftIcon}</span>
+        <input
+          className={`h-9 w-full rounded-[var(--radius-md)] border border-border-strong bg-surface pl-9 pr-3 text-sm text-fg placeholder:text-muted/70 transition focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25 disabled:opacity-50 ${className}`}
+          {...rest}
+        />
+      </div>
+    );
+  }
   return (
     <input
-      className={`w-full rounded-xl border border-border-strong bg-surface px-3 py-2 text-sm text-fg placeholder:text-muted/70 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25 disabled:opacity-50 ${className}`}
+      className={`h-9 w-full rounded-[var(--radius-md)] border border-border-strong bg-surface px-3 text-sm text-fg placeholder:text-muted/70 transition focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25 disabled:opacity-50 ${className}`}
       {...rest}
     />
   );
@@ -58,7 +84,9 @@ export function Card({
   className?: string;
 }) {
   return (
-    <div className={`rounded-2xl border border-border bg-surface shadow-sm ${className}`}>
+    <div
+      className={`rounded-[var(--radius-lg)] border border-border bg-surface shadow-[var(--shadow-sm)] ${className}`}
+    >
       {children}
     </div>
   );
@@ -76,9 +104,9 @@ export function Badge({
   const tones = {
     neutral: "bg-surface-2 text-muted",
     accent: "bg-accent-soft text-accent",
-    success: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
-    warning: "bg-amber-500/15 text-amber-800 dark:text-amber-300",
-    danger: "bg-red-500/15 text-red-700 dark:text-red-300",
+    success: "bg-success-soft text-success",
+    warning: "bg-warning-soft text-warning",
+    danger: "bg-danger-soft text-danger",
   };
   return (
     <span
@@ -120,16 +148,27 @@ export function Dialog({
       aria-modal="true"
       aria-label={title}
       data-testid={testId}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-sm"
+      style={{ backgroundColor: "var(--overlay)" }}
       onClick={onClose}
     >
       <div
-        className="flex w-full max-w-md flex-col gap-4 rounded-2xl border border-border-strong bg-surface p-5 text-fg shadow-2xl"
+        className="flex w-full max-w-md flex-col gap-4 rounded-[var(--radius-xl)] border border-border-strong bg-surface-elevated p-5 text-fg shadow-[var(--shadow-popover)]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div>
-          <h2 className="text-base font-semibold tracking-tight">{title}</h2>
-          {description && <p className="mt-1 text-xs text-muted">{description}</p>}
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold tracking-tight">{title}</h2>
+            {description && <p className="mt-1 text-xs text-muted">{description}</p>}
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close dialog"
+            className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-[var(--radius-sm)] text-muted transition hover:bg-surface-2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            <X className="h-4 w-4" aria-hidden />
+          </button>
         </div>
         {children}
       </div>
