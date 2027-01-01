@@ -2,6 +2,7 @@
 
 import {
   TEMPLATE_DEFINITIONS,
+  getMapForTemplate,
   resolveOfficeSlots,
   type FloorTheme,
   type LayoutConfig,
@@ -48,12 +49,58 @@ export function MapPreview({
   selectedSlotId = null,
   onSelectSlot,
 }: MapPreviewProps) {
+  const map = getMapForTemplate(templateId);
   const slots = resolveOfficeSlots(templateId, layoutConfig, teams);
   const palette = FLOOR_BG[floorTheme] ?? FLOOR_BG.warm;
 
+  // Render Studio directly from its real baked map PNG so Dashboard & Create Wizard
+  // thumbnails show the exact hand-designed Studio floorplan, never flat coloured boxes.
+  if (templateId === "studio") {
+    return (
+      <div
+        className={`${className} relative w-full overflow-hidden rounded-xl border border-border`}
+        style={{ background: palette.bg }}
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src="/assets/map-preview-studio.png"
+          alt="Studio floorplan preview"
+          className="h-full w-full object-cover"
+          style={{ imageRendering: "pixelated" }}
+        />
+        {interactive && onSelectSlot && (
+          <svg
+            viewBox={`0 0 ${map.widthPx} ${map.heightPx}`}
+            className="absolute inset-0 h-full w-full"
+            preserveAspectRatio="xMidYMid slice"
+          >
+            {slots.map((s) => {
+              const selected = selectedSlotId === s.id;
+              return (
+                <rect
+                  key={s.id}
+                  x={s.x + 4}
+                  y={s.y + 4}
+                  width={Math.max(16, s.width - 8)}
+                  height={Math.max(16, s.height - 8)}
+                  rx={8}
+                  fill={selected ? "rgba(37,99,235,0.22)" : "transparent"}
+                  stroke={selected ? "#2563eb" : "rgba(255,255,255,0.25)"}
+                  strokeWidth={selected ? 8 : 3}
+                  onClick={() => onSelectSlot(s.id)}
+                  className="cursor-pointer"
+                />
+              );
+            })}
+          </svg>
+        )}
+      </div>
+    );
+  }
+
   return (
     <svg
-      viewBox="0 0 1536 1024"
+      viewBox={`0 0 ${map.widthPx} ${map.heightPx}`}
       className={`${className} w-full rounded-xl border border-border`}
       style={{ background: palette.bg }}
       aria-label={`${TEMPLATE_DEFINITIONS[templateId].name} floorplan preview`}

@@ -8,6 +8,7 @@ export default tseslint.config(
     ignores: [
       "**/node_modules/**",
       "**/.next/**",
+      "**/.next-test/**",
       "**/dist/**",
       "**/coverage/**",
       "**/playwright-report/**",

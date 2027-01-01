@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  officeMap,
+  getMapForTemplate,
   resolveOfficeSlots,
   type LayoutConfig,
   type PublicTeamInfo,
@@ -46,6 +46,7 @@ export function Minimap({
   people,
   onJumpToSlot,
 }: MinimapProps) {
+  const map = getMapForTemplate(templateId);
   const slots = resolveOfficeSlots(templateId, layoutConfig, teams);
 
   if (!open) {
@@ -85,7 +86,7 @@ export function Minimap({
       </div>
 
       <svg
-        viewBox={`0 0 ${officeMap.widthPx} ${officeMap.heightPx}`}
+        viewBox={`0 0 ${map.widthPx} ${map.heightPx}`}
         className="w-full rounded-lg border border-white/10 bg-[#2d2620]"
       >
         {slots.map((slot) => (

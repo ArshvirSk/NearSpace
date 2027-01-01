@@ -19,6 +19,16 @@ if (dataStore) {
     floorTheme: "warm",
     maxPeople: 30,
   });
+  dataStore.offices.set("studio-test-office", {
+    id: "studio-test-office",
+    ownerId: null,
+    name: "Nearspace Studio",
+    inviteCode: "studio-test",
+    isDemo: false,
+    templateId: "studio",
+    floorTheme: "warm",
+    maxPeople: 10,
+  });
 }
 
 await startServer(env.PORT, dataStore ? { dataStore } : undefined);

@@ -22,13 +22,13 @@ import {
   emoteMessageSchema,
   emptyMessageSchema,
   findTeamSpawnPoint,
+  getMapForTemplate,
   isBoxBlocked,
   joinOptionsSchema,
   knockRequestSchema,
   knockRespondSchema,
   mediaTokenRequestSchema,
   moveMessageSchema,
-  officeMap,
   ownerAssignTeamSchema,
   ownerRemoveSchema,
   ownerSlotUpdateSchema,
@@ -55,6 +55,7 @@ import {
   type MoveBudget,
   type MoveCorrection,
   type OfficeConfigPayload,
+  type OfficeMap,
   type ProfileUpdatedPayload,
   type RemovedPayload,
   type ServerErrorPayload,
@@ -98,7 +99,11 @@ export interface OfficeRoomCreateOptions {
 }
 
 /** Picks a free spot at or near `target` so two joiners do not stack on one pixel. */
-function pickSpawnNear(target: { x: number; y: number }, taken: { x: number; y: number }[]) {
+function pickSpawnNear(
+  map: OfficeMap,
+  target: { x: number; y: number },
+  taken: { x: number; y: number }[],
+) {
   const { x, y } = target;
   for (let ring = 0; ring < 6; ring++) {
     for (let i = 0; i < 8; i++) {
@@ -106,11 +111,11 @@ function pickSpawnNear(target: { x: number; y: number }, taken: { x: number; y: 
       const px = x + Math.cos(angle) * ring * 28;
       const py = y + Math.sin(angle) * ring * 28;
       const crowded = taken.some((t) => Math.hypot(t.x - px, t.y - py) < 24);
-      if (!crowded && !isBoxBlocked(officeMap, px, py)) return { x: px, y: py };
+      if (!crowded && !isBoxBlocked(map, px, py)) return { x: px, y: py };
     }
   }
-  if (!isBoxBlocked(officeMap, x, y)) return { x, y };
-  return { x: officeMap.spawn.x, y: officeMap.spawn.y };
+  if (!isBoxBlocked(map, x, y)) return { x, y };
+  return { x: map.spawn.x, y: map.spawn.y };
 }
 
 export interface OfficeRoomLimits {
@@ -212,8 +217,12 @@ export function createOfficeRoom(
       );
     }
 
+    private currentMap(): OfficeMap {
+      return getMapForTemplate(this.templateId);
+    }
+
     private areaInfoAt(x: number, y: number) {
-      return effectiveAreaAt(officeMap, this.currentSlots(), x, y);
+      return effectiveAreaAt(this.currentMap(), this.currentSlots(), x, y);
     }
 
     private canSessionEnterSlot(
@@ -231,6 +240,7 @@ export function createOfficeRoom(
      *  and updates areaId if a slot changed between open/closed/focus/town_hall. */
     private relocateStrandedPlayers() {
       const slots = this.currentSlots();
+      const map = this.currentMap();
       for (const client of this.clients) {
         const player = this.state.players.get(client.sessionId);
         const motion = this.motion.get(client.sessionId);
@@ -238,16 +248,16 @@ export function createOfficeRoom(
 
         const standingSlot = slotAt(slots, player.x, player.y);
         const invalid =
-          isBoxBlocked(officeMap, player.x, player.y) ||
+          isBoxBlocked(map, player.x, player.y) ||
           !this.canSessionEnterSlot(client.sessionId, player, standingSlot);
 
         if (invalid) {
           const taken = [...this.state.players.entries()]
             .filter(([id]) => id !== client.sessionId)
             .map(([, p]) => ({ x: p.x, y: p.y }));
-          const spot = pickSpawnNear(officeMap.spawn, taken);
+          const spot = pickSpawnNear(map, map.spawn, taken);
           const prevArea = player.areaId;
-          const nextArea = effectiveAreaAt(officeMap, slots, spot.x, spot.y).areaId;
+          const nextArea = effectiveAreaAt(map, slots, spot.x, spot.y).areaId;
           player.x = spot.x;
           player.y = spot.y;
           player.moving = false;
@@ -266,7 +276,7 @@ export function createOfficeRoom(
           );
         } else {
           const prevArea = player.areaId;
-          const nextArea = effectiveAreaAt(officeMap, slots, player.x, player.y).areaId;
+          const nextArea = effectiveAreaAt(map, slots, player.x, player.y).areaId;
           if (nextArea !== prevArea) {
             player.areaId = nextArea;
             this.releaseShare(client.sessionId, player.userId, prevArea, false);
@@ -889,8 +899,9 @@ export function createOfficeRoom(
         if (msg.epoch !== motion.epoch) return; // stale, sent before our last correction
         this.touch(client.sessionId);
 
+        const map = this.currentMap();
         const result = validateMove(
-          officeMap,
+          map,
           motion.budget,
           { x: player.x, y: player.y },
           { x: msg.x, y: msg.y },
@@ -913,7 +924,7 @@ export function createOfficeRoom(
           return;
         }
         const prevArea = player.areaId;
-        const nextArea = effectiveAreaAt(officeMap, slots, msg.x, msg.y).areaId;
+        const nextArea = effectiveAreaAt(map, slots, msg.x, msg.y).areaId;
         player.x = msg.x;
         player.y = msg.y;
         player.direction = msg.direction;
@@ -1432,7 +1443,8 @@ export function createOfficeRoom(
       if (store.isConfigured()) {
         for (const [oldSid, existing] of [...this.state.players.entries()]) {
           if (oldSid === client.sessionId || existing.userId !== auth.userId) continue;
-          if (!isBoxBlocked(officeMap, existing.x, existing.y)) {
+          const map = this.currentMap();
+          if (!isBoxBlocked(map, existing.x, existing.y)) {
             restoredSpot = { x: existing.x, y: existing.y };
           }
           this.forcedDisconnects.add(oldSid);
@@ -1468,8 +1480,9 @@ export function createOfficeRoom(
         this.layoutConfig,
         this.teamsCache.map(toPublicTeam),
       );
-      const targetSpawn = restoredSpot ?? findTeamSpawnPoint(slots, auth.teamId, officeMap.spawn);
-      const spot = restoredSpot ?? pickSpawnNear(targetSpawn, taken);
+      const map = this.currentMap();
+      const targetSpawn = restoredSpot ?? findTeamSpawnPoint(slots, auth.teamId, map.spawn);
+      const spot = restoredSpot ?? pickSpawnNear(map, targetSpawn, taken);
       const player = new PlayerState();
       player.userId = auth.userId;
       player.name = auth.name;
@@ -1479,7 +1492,7 @@ export function createOfficeRoom(
       player.status = "free";
       player.x = spot.x;
       player.y = spot.y;
-      player.areaId = effectiveAreaAt(officeMap, slots, spot.x, spot.y).areaId;
+      player.areaId = effectiveAreaAt(map, slots, spot.x, spot.y).areaId;
       this.state.players.set(client.sessionId, player);
       this.authBySession.set(client.sessionId, auth);
       this.motion.set(client.sessionId, { budget: createMoveBudget(Date.now()), epoch: 0 });

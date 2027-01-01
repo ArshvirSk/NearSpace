@@ -13,9 +13,9 @@ import {
   areaAt,
   canEnterSlot,
   findPath,
+  getMapForTemplate,
+  getMapJsonForTemplate,
   moveWithSlide,
-  officeMap,
-  officeMapJson,
   resolveOfficeSlots,
   slotAt,
   tilesV2,
@@ -25,11 +25,13 @@ import {
   type LayoutConfig,
   type MoveCorrection,
   type OfficeConfigPayload,
+  type OfficeMap,
   type OfficeState,
   type PublicTeamInfo,
   type ResolvedSlot,
   type Status,
   type TemplateId,
+  type TiledMapJson,
   type Vec2,
 } from "@nearspace/shared";
 import type { GameBus } from "./events";
@@ -113,8 +115,8 @@ interface DoorVisual {
   open: boolean;
 }
 
-function getTileLayer(name: string): number[] | undefined {
-  const layer = officeMapJson.layers.find((l) => l.type === "tilelayer" && l.name === name);
+function getTileLayer(mapJson: TiledMapJson, name: string): number[] | undefined {
+  const layer = mapJson.layers.find((l) => l.type === "tilelayer" && l.name === name);
   return layer && layer.type === "tilelayer" ? layer.data : undefined;
 }
 
@@ -206,9 +208,18 @@ export class OfficeScene extends Phaser.Scene {
     });
   }
 
+  private activeMap(): OfficeMap {
+    return getMapForTemplate(this.templateId);
+  }
+
+  private activeMapJson(): TiledMapJson {
+    return getMapJsonForTemplate(this.templateId);
+  }
+
   private minFillZoom() {
-    const zX = this.scale.width / officeMap.widthPx;
-    const zY = this.scale.height / officeMap.heightPx;
+    const map = this.activeMap();
+    const zX = this.scale.width / map.widthPx;
+    const zY = this.scale.height / map.heightPx;
     return Math.max(zX, zY, 1);
   }
 
@@ -231,9 +242,10 @@ export class OfficeScene extends Phaser.Scene {
     const viewW = cam.width / cam.zoom;
     const viewH = cam.height / cam.zoom;
     const minX = viewW / 2 - halfW;
-    const maxX = Math.max(minX, officeMap.widthPx - viewW / 2 - halfW);
+    const map = this.activeMap();
+    const maxX = Math.max(minX, map.widthPx - viewW / 2 - halfW);
     const minY = viewH / 2 - halfH;
-    const maxY = Math.max(minY, officeMap.heightPx - viewH / 2 - halfH);
+    const maxY = Math.max(minY, map.heightPx - viewH / 2 - halfH);
     return {
       x: Math.max(minX, Math.min(maxX, sx)),
       y: Math.max(minY, Math.min(maxY, sy)),
@@ -260,19 +272,17 @@ export class OfficeScene extends Phaser.Scene {
   }
 
   create() {
-    const W = officeMap.tilesWide;
-    const H = officeMap.tilesHigh;
+    const map = this.activeMap();
+    const mapJson = this.activeMapJson();
+    const W = map.tilesWide;
+    const H = map.tilesHigh;
 
     // 1 & 2. Bake static floor + decor into ONE contiguous CanvasTexture so there are
     // mathematically ZERO tile seams at any zoom level.
-    this.floorLayerData = getTileLayer("floor") ?? [];
-    this.decorLayerData = getTileLayer("decor") ?? [];
+    this.floorLayerData = getTileLayer(mapJson, "floor") ?? [];
+    this.decorLayerData = getTileLayer(mapJson, "decor") ?? [];
     if (this.textures.exists("baked-floor")) this.textures.remove("baked-floor");
-    const created = this.textures.createCanvas(
-      "baked-floor",
-      officeMap.widthPx,
-      officeMap.heightPx,
-    );
+    const created = this.textures.createCanvas("baked-floor", map.widthPx, map.heightPx);
     if (created) {
       this.floorCanvasTex = created;
       this.bakeFloorAndDecor(this.currentTheme);
@@ -280,7 +290,7 @@ export class OfficeScene extends Phaser.Scene {
     }
 
     // 3. Y-depth sorted blocking layers: walls & furniture
-    const wallsData = getTileLayer("walls") ?? [];
+    const wallsData = getTileLayer(mapJson, "walls") ?? [];
     const glassVGid = tileId("GLASS_V") + 1;
     const wallCapGid = tileId("WALL_CAP") + 1;
     for (let ty = 0; ty < H; ty++) {
@@ -291,7 +301,7 @@ export class OfficeScene extends Phaser.Scene {
           ty === 0
             ? TILE_SIZE
             : gid === wallCapGid
-              ? officeMap.heightPx + 10
+              ? map.heightPx + 10
               : gid === glassVGid
                 ? (ty + 1) * TILE_SIZE - 1
                 : (ty + 1) * TILE_SIZE;
@@ -301,7 +311,7 @@ export class OfficeScene extends Phaser.Scene {
       }
     }
 
-    const furnitureData = getTileLayer("furniture") ?? [];
+    const furnitureData = getTileLayer(mapJson, "furniture") ?? [];
     const dividerSet = new Set([
       tileId("DIVIDER_BLUE") + 1,
       tileId("DIVIDER_SAGE") + 1,
@@ -320,7 +330,7 @@ export class OfficeScene extends Phaser.Scene {
     }
 
     // 4. Non-blocking chairs (rendered slightly behind avatars standing on the seat)
-    const chairsData = getTileLayer("chairs") ?? [];
+    const chairsData = getTileLayer(mapJson, "chairs") ?? [];
     const chairMap = new Map<number, { dir: Direction; isDesk: boolean }>([
       [tileId("CHAIR_MOD_U") + 1, { dir: "up", isDesk: true }],
       [tileId("CHAIR_MOD_D") + 1, { dir: "down", isDesk: true }],
@@ -358,7 +368,7 @@ export class OfficeScene extends Phaser.Scene {
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
     // 5. Animated sliding glass doors on private rooms
-    for (const d of officeMap.doors) {
+    for (const d of map.doors) {
       const tx = Math.floor(d.x / TILE_SIZE);
       const ty = Math.floor(d.y / TILE_SIZE);
       const left = this.add
@@ -418,7 +428,7 @@ export class OfficeScene extends Phaser.Scene {
 
     // 9. Self avatar + subtle fading proximity ring
     const self = this.room.state.players.get(this.room.sessionId);
-    this.pos = { x: self?.x ?? officeMap.spawn.x, y: self?.y ?? officeMap.spawn.y };
+    this.pos = { x: self?.x ?? map.spawn.x, y: self?.y ?? map.spawn.y };
     this.proximityRing = this.add
       .circle(this.pos.x, this.pos.y, CONNECT_RADIUS, 0x2f6fed, 0.05)
       .setStrokeStyle(1.5, 0x2f6fed, 0.35)
@@ -432,7 +442,7 @@ export class OfficeScene extends Phaser.Scene {
     this.placeFigure(this.me, this.pos.x, this.pos.y);
 
     // 10. Camera fills 100% of window, follows avatar smoothly with zoom controls
-    this.cameras.main.setBounds(0, 0, officeMap.widthPx, officeMap.heightPx);
+    this.cameras.main.setBounds(0, 0, map.widthPx, map.heightPx);
     this.cameras.main.centerOn(this.pos.x, this.pos.y);
     this.cameras.main.startFollow(this.me.sprite, true, 0.14, 0.14);
     this.cameras.main.setBackgroundColor(THEME_BG[this.currentTheme]);
@@ -572,7 +582,7 @@ export class OfficeScene extends Phaser.Scene {
           return;
         }
         this.resumeFollow();
-        this.path = findPath(officeMap, this.pos, { x: pointer.worldX, y: pointer.worldY });
+        this.path = findPath(this.activeMap(), this.pos, { x: pointer.worldX, y: pointer.worldY });
       }
     };
 
@@ -647,7 +657,7 @@ export class OfficeScene extends Phaser.Scene {
         );
         if (restricted) return;
       }
-      const nextPath = findPath(officeMap, this.pos, target);
+      const nextPath = findPath(this.activeMap(), this.pos, target);
       if (nextPath.length > 0) {
         this.resumeFollow();
         this.path = nextPath;
@@ -696,15 +706,16 @@ export class OfficeScene extends Phaser.Scene {
     const srcImg = srcTex.getSourceImage() as HTMLImageElement | HTMLCanvasElement | undefined;
     if (!srcImg) return;
     const ctx = tex.getContext();
-    const W = officeMap.tilesWide;
-    const H = officeMap.tilesHigh;
+    const map = this.activeMap();
+    const W = map.tilesWide;
+    const H = map.tilesHigh;
     const [fa, fb] = THEME_FLOOR[theme];
     const warmAGid = tileId("FLOOR_WARM_A") + 1;
     const warmBGid = tileId("FLOOR_WARM_B") + 1;
     const cols = tilesV2.cols;
 
     ctx.imageSmoothingEnabled = false;
-    ctx.clearRect(0, 0, officeMap.widthPx, officeMap.heightPx);
+    ctx.clearRect(0, 0, map.widthPx, map.heightPx);
 
     const drawTile = (frameIdx: number, tx: number, ty: number) => {
       const sx = (frameIdx % cols) * TILE_SIZE;
@@ -755,6 +766,7 @@ export class OfficeScene extends Phaser.Scene {
     }
     this.dynamicDoors = [];
 
+    const map = this.activeMap();
     const glassH = tileId("GLASS_H");
     const glassV = tileId("GLASS_V");
     const doorClosedL = tileId("DOOR_CLOSED_L");
@@ -780,7 +792,7 @@ export class OfficeScene extends Phaser.Scene {
                 .setDepth((y0 + 1) * TILE_SIZE),
             );
           }
-          if (y1 < officeMap.tilesHigh - 2 && !(doorOnSouth && isDoorTile)) {
+          if (y1 < map.tilesHigh - 2 && !(doorOnSouth && isDoorTile)) {
             this.dynamicWalls.push(
               this.add
                 .image(tx * TILE_SIZE + 16, y1 * TILE_SIZE + 16, "tilesV2", glassH)
@@ -796,7 +808,7 @@ export class OfficeScene extends Phaser.Scene {
                 .setDepth((ty + 1) * TILE_SIZE - 1),
             );
           }
-          if (x1 < officeMap.tilesWide - 2) {
+          if (x1 < map.tilesWide - 2) {
             this.dynamicWalls.push(
               this.add
                 .image(x1 * TILE_SIZE + 16, ty * TILE_SIZE + 16, "tilesV2", glassV)
@@ -1155,7 +1167,7 @@ export class OfficeScene extends Phaser.Scene {
             slotName: destSlot.name,
           });
         } else if (Math.hypot(target.x - this.pos.x, target.y - this.pos.y) > 46) {
-          this.path = findPath(officeMap, this.pos, { x: target.x, y: target.y });
+          this.path = findPath(this.activeMap(), this.pos, { x: target.x, y: target.y });
         }
       }
     }
@@ -1177,7 +1189,7 @@ export class OfficeScene extends Phaser.Scene {
       const len = Math.hypot(vx, vy);
       const before = this.pos;
       const candidate = moveWithSlide(
-        officeMap,
+        this.activeMap(),
         this.pos,
         (vx / len) * PLAYER_SPEED * dt,
         (vy / len) * PLAYER_SPEED * dt,
@@ -1266,7 +1278,7 @@ export class OfficeScene extends Phaser.Scene {
 
   private updateProximityRing(deltaMs: number) {
     this.proximityRing.setPosition(this.pos.x, this.pos.y);
-    const inOpen = areaAt(officeMap, this.pos.x, this.pos.y) === "open";
+    const inOpen = areaAt(this.activeMap(), this.pos.x, this.pos.y) === "open";
     let someoneNear = false;
     if (inOpen) {
       if (
@@ -1404,7 +1416,7 @@ export class OfficeScene extends Phaser.Scene {
     this.bus.emit("hud", {
       x: Math.round(this.pos.x),
       y: Math.round(this.pos.y),
-      zone: matchedSlot?.name ?? zoneNameAt(officeMap, this.pos.x, this.pos.y),
+      zone: matchedSlot?.name ?? zoneNameAt(this.activeMap(), this.pos.x, this.pos.y),
       areaId: self?.areaId ?? "open",
       people: this.room.state.players.size,
       zoom: Number(this.cameras.main.zoom.toFixed(2)),
