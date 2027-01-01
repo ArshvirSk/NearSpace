@@ -30,6 +30,7 @@ import {
   emptyMessageSchema,
   findTeamSpawnPoint,
   floorDataFromTemplate,
+  floorPublishSchema,
   isBoxBlocked,
   joinOptionsSchema,
   knockRequestSchema,
@@ -53,9 +54,11 @@ import {
   slotAt,
   speakingMessageSchema,
   statusMessageSchema,
+  validateFloorDraft,
   validateMove,
   type ChatHistoryPayload,
   type ChatRecord,
+  type FloorPublishedPayload,
   type WaveReceivedPayload,
   type FloorTheme,
   type IdlePayload,
@@ -208,6 +211,17 @@ export function createOfficeRoom(
         return Boolean(office && !callerAuth.isAnonymous && office.ownerId === caller.userId);
       }
       return caller.isOwner;
+    }
+
+    private async isAuthorizedEditor(client: Client): Promise<boolean> {
+      if (await this.isAuthorizedOwner(client)) return true;
+      const caller = this.state.players.get(client.sessionId);
+      const callerAuth = this.authBySession.get(client.sessionId);
+      if (!caller || !callerAuth) return false;
+      if (store.isConfigured()) {
+        return !callerAuth.isAnonymous && caller.isAdmin;
+      }
+      return caller.isAdmin;
     }
 
     private buildConfigPayload(): OfficeConfigPayload {
@@ -758,6 +772,82 @@ export function createOfficeRoom(
         };
         await this.chatStore().updateOfficeLayout(this.officeId, this.layoutConfig);
         this.broadcastConfig();
+      });
+
+      this.onMessage(MSG.floorPublish, async (client, raw: unknown) => {
+        if (!(await this.isAuthorizedEditor(client))) {
+          const err: ServerErrorPayload = {
+            code: "forbidden",
+            scope: "room",
+            message: "Only the office owner and admins can edit the floor.",
+          };
+          client.send(MSG.error, err);
+          const reply: FloorPublishedPayload = { ok: false, error: err.message };
+          client.send(MSG.floorPublished, reply);
+          return;
+        }
+        const parsed = floorPublishSchema.safeParse(raw);
+        if (!parsed.success) {
+          const reply: FloorPublishedPayload = { ok: false, error: "Invalid floor layout data." };
+          client.send(MSG.floorPublished, reply);
+          return;
+        }
+        const nextFloorData = {
+          ...parsed.data.floorData,
+          templateId: this.templateId,
+        };
+        const check = validateFloorDraft(nextFloorData);
+        if (!check.ok) {
+          const reply: FloorPublishedPayload = { ok: false, error: check.error };
+          client.send(MSG.floorPublished, reply);
+          return;
+        }
+
+        this.touch(client.sessionId);
+        this.layoutConfig = {
+          ...this.layoutConfig,
+          floorData: nextFloorData,
+        };
+        this.compiledFloorCache = null;
+        await this.chatStore().updateOfficeLayout(this.officeId, this.layoutConfig);
+
+        // Release any occupied seats that were removed or moved
+        const nextMap = this.currentMap();
+        const validSeatIds = new Set(nextMap.seats.map((s) => s.id));
+        for (const [seatId, occupantSid] of [...this.state.seats.entries()]) {
+          if (!validSeatIds.has(seatId)) {
+            this.releaseSeat(String(occupantSid), false);
+            this.state.seats.delete(seatId);
+          }
+        }
+
+        // Sync interactive objects with new compiled map
+        const nextObjIds = new Set(nextMap.objects.map((o) => o.id));
+        for (const objId of [...this.state.objects.keys()]) {
+          if (!nextObjIds.has(objId)) {
+            this.state.objects.delete(objId);
+          }
+        }
+        for (const def of nextMap.objects) {
+          if (!this.state.objects.has(def.id)) {
+            const os = new ObjectState();
+            os.id = def.id;
+            os.kind = def.kind;
+            os.x = def.x;
+            os.y = def.y;
+            os.toggled = def.kind === "lamp";
+            os.mood = def.kind === "pet" ? "walk" : "";
+            this.state.objects.set(def.id, os);
+          }
+        }
+
+        this.broadcastConfig();
+        this.relocateStrandedPlayers();
+        const reply: FloorPublishedPayload = { ok: true };
+        client.send(MSG.floorPublished, reply);
+        console.log(
+          `floor published office=${this.officeId} objects=${nextFloorData.placedObjects.length} patches=${nextFloorData.tilePatches.length}`,
+        );
       });
 
       this.onMessage(MSG.ownerSpeakerSet, async (client, raw: unknown) => {

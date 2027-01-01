@@ -24,6 +24,7 @@ import {
   compileFloorData,
   findPath,
   floorDataFromTemplate,
+  getCatalogItem,
   isBoxBlocked,
   moveWithSlide,
   nearestObject,
@@ -36,6 +37,7 @@ import {
   tilesV2,
   zoneNameAt,
   type Direction,
+  type FloorData,
   type FloorTheme,
   type LayoutConfig,
   type MapObjectDef,
@@ -43,6 +45,7 @@ import {
   type OfficeConfigPayload,
   type OfficeMap,
   type OfficeState,
+  type PlacedObject,
   type PublicTeamInfo,
   type ResolvedSlot,
   type SeatDef,
@@ -176,6 +179,22 @@ export class OfficeScene extends Phaser.Scene {
   private lastFollowPathAt = 0;
 
   private floorCanvasTex?: Phaser.Textures.CanvasTexture;
+  private furnitureChairSprites: Phaser.GameObjects.GameObject[] = [];
+  private editorActive = false;
+  private editorDraft: FloorData | null = null;
+  private editorTool: "select" | "place" = "select";
+  private editorCatalogId: string | null = null;
+  private editorRotation: Direction = "down";
+  private editorColor = "default";
+  private editorSelectedId: string | null = null;
+  private editorDraggingId: string | null = null;
+  private editorDragStartTx = 0;
+  private editorDragStartTy = 0;
+  private editorGridGfx?: Phaser.GameObjects.Graphics;
+  private editorDraftSprites: Phaser.GameObjects.GameObject[] = [];
+  private editorGhostSprites: Phaser.GameObjects.Image[] = [];
+  private editorGhostBox?: Phaser.GameObjects.Graphics;
+  private editorHoverTile: { tx: number; ty: number } | null = null;
   private floorLayerData: number[] = [];
   private decorLayerData: number[] = [];
   private doors: DoorVisual[] = [];
@@ -473,117 +492,7 @@ export class OfficeScene extends Phaser.Scene {
       }
     }
 
-    const furnitureData = getTileLayer(mapJson, "furniture") ?? [];
-    this.furnitureLayerData = furnitureData;
-    const serverRackGid = tileId("PROP_SERVER_RACK") + 1;
-    const dividerSet = new Set([
-      tileId("DIVIDER_BLUE") + 1,
-      tileId("DIVIDER_SAGE") + 1,
-      tileId("DIVIDER_RUST") + 1,
-      tileId("DIVIDER_GOLD") + 1,
-    ]);
-    const sofaSet = new Set([
-      tileId("SOFA_RUST_L") + 1,
-      tileId("SOFA_RUST_M") + 1,
-      tileId("SOFA_RUST_R") + 1,
-      tileId("SOFA_GREEN_L") + 1,
-      tileId("SOFA_GREEN_M") + 1,
-      tileId("SOFA_GREEN_R") + 1,
-    ]);
-    const plantSet = new Set([tileId("PLANT_A") + 1, tileId("PLANT_B") + 1]);
-    for (let ty = 0; ty < H; ty++) {
-      for (let tx = 0; tx < W; tx++) {
-        const gid = furnitureData[ty * W + tx] ?? 0;
-        if (gid === 0) continue;
-        const depth = sofaSet.has(gid)
-          ? ty * TILE_SIZE + 14
-          : dividerSet.has(gid)
-            ? ty * TILE_SIZE + 22
-            : (ty + 1) * TILE_SIZE;
-        if (plantSet.has(gid)) {
-          const img = this.add
-            .image(tx * TILE_SIZE + 16, ty * TILE_SIZE + 29, "tilesV2", gid - 1)
-            .setOrigin(0.5, 0.9)
-            .setDepth(depth);
-          this.plantSprites.push({ img, phase: (tx * 7 + ty * 13) * 0.4 });
-        } else {
-          this.add
-            .image(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, "tilesV2", gid - 1)
-            .setDepth(depth);
-        }
-        if (dividerSet.has(gid) && ty + 1 < H) {
-          castDropShadow(tx, ty);
-        }
-        if (gid === serverRackGid) {
-          const ledColors = [0x34d399, 0x38bdf8, 0xfbbf24];
-          for (let li = 0; li < 3; li++) {
-            const led = this.add
-              .rectangle(
-                tx * TILE_SIZE + 12 + li * 4,
-                ty * TILE_SIZE + 10 + li * 4,
-                2,
-                2,
-                ledColors[li],
-                0.85,
-              )
-              .setDepth(depth + 1);
-            this.serverLeds.push({ rect: led, phase: tx * 1.3 + ty * 0.9 + li * 2.1 });
-          }
-        }
-      }
-    }
-
-    // 4. Non-blocking chairs (rendered slightly behind avatars standing on the seat)
-    const chairsData = getTileLayer(mapJson, "chairs") ?? [];
-    this.chairsLayerData = chairsData;
-    const chairMap = new Map<number, { dir: Direction; isDesk: boolean }>([
-      [tileId("CHAIR_MOD_U") + 1, { dir: "up", isDesk: true }],
-      [tileId("CHAIR_MOD_D") + 1, { dir: "down", isDesk: true }],
-      [tileId("CHAIR_MOD_L") + 1, { dir: "left", isDesk: true }],
-      [tileId("CHAIR_MOD_R") + 1, { dir: "right", isDesk: true }],
-      [tileId("CHAIR_WOOD_U") + 1, { dir: "up", isDesk: false }],
-      [tileId("CHAIR_WOOD_D") + 1, { dir: "down", isDesk: false }],
-      [tileId("CHAIR_WOOD_L") + 1, { dir: "left", isDesk: false }],
-      [tileId("CHAIR_WOOD_R") + 1, { dir: "right", isDesk: false }],
-    ]);
-    const upBackrestGids = new Set([tileId("CHAIR_MOD_U") + 1, tileId("CHAIR_WOOD_U") + 1]);
-    const sideArmrestGids = new Set([tileId("CHAIR_WOOD_L") + 1, tileId("CHAIR_WOOD_R") + 1]);
-    for (let ty = 0; ty < H; ty++) {
-      for (let tx = 0; tx < W; tx++) {
-        const gid = chairsData[ty * W + tx] ?? 0;
-        if (gid === 0) continue;
-        const chairInfo = chairMap.get(gid);
-        if (chairInfo) this.chairSpots.set(`${tx},${ty}`, chairInfo);
-        this.add
-          .image(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, "tilesV2", gid - 1)
-          .setDepth(ty * TILE_SIZE + 14);
-        // For north-facing chairs, layer the chair's own backrest (32px rows 12..32) in front of
-        // a seated avatar (depth ty*32+18 > seat center ty*32+16) so the person sits IN the chair.
-        if (upBackrestGids.has(gid)) {
-          this.add
-            .image(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, "tilesV2", gid - 1)
-            .setCrop(0, 12, TILE_SIZE, TILE_SIZE - 12)
-            .setDepth(ty * TILE_SIZE + 18);
-        } else if (sideArmrestGids.has(gid)) {
-          // For side wooden chairs, layer the front armrest & seat frame (rows 17..32) in front
-          // of the seated avatar's lap so they look nestled inside the chair.
-          this.add
-            .image(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, "tilesV2", gid - 1)
-            .setCrop(0, 17, TILE_SIZE, TILE_SIZE - 17)
-            .setDepth(ty * TILE_SIZE + 18);
-        }
-      }
-    }
-
-    // Track tiles directly in front of espresso machines for the coffee animation.
-    const coffeeGid = tileId("COUNTER_COFFEE") + 1;
-    for (let ty = 0; ty < H; ty++) {
-      for (let tx = 0; tx < W; tx++) {
-        if (furnitureData[ty * W + tx] === coffeeGid) {
-          this.coffeeSpots.add(`${tx},${ty + 1}`);
-        }
-      }
-    }
+    this.rebuildFurnitureAndChairs();
 
     this.reducedMotion =
       typeof window !== "undefined" &&
@@ -789,6 +698,47 @@ export class OfficeScene extends Phaser.Scene {
       if (this.isTypingInInput() && document.activeElement instanceof HTMLElement) {
         document.activeElement.blur();
       }
+      if (this.editorActive && pointer.leftButtonDown()) {
+        const tx = Math.floor(pointer.worldX / TILE_SIZE);
+        const ty = Math.floor(pointer.worldY / TILE_SIZE);
+        if (this.editorTool === "place" && this.editorCatalogId && this.editorDraft) {
+          if (this.isPlacementValid(this.editorCatalogId, tx, ty)) {
+            const newObj: PlacedObject = {
+              id: `ed_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+              catalogId: this.editorCatalogId,
+              tx,
+              ty,
+              rotation: this.editorRotation,
+              color: this.editorColor,
+            };
+            const nextDraft: FloorData = {
+              ...this.editorDraft,
+              placedObjects: [...this.editorDraft.placedObjects, newObj],
+            };
+            this.editorDraft = nextDraft;
+            this.editorSelectedId = newObj.id;
+            this.renderEditorDraft();
+            this.bus.emit("floorEditorDraftChange", { draft: nextDraft, selectedId: newObj.id });
+          }
+          return;
+        }
+        if (this.editorTool === "select" && this.editorDraft) {
+          const hit = this.hitTestDraftObject(tx, ty);
+          if (hit) {
+            this.editorSelectedId = hit.id;
+            this.editorDraggingId = hit.id;
+            this.editorDragStartTx = tx - hit.tx;
+            this.editorDragStartTy = ty - hit.ty;
+            this.renderEditorDraft();
+            this.updateEditorGhost(hit.tx, hit.ty);
+            this.bus.emit("floorEditorDraftChange", {
+              draft: this.editorDraft,
+              selectedId: hit.id,
+            });
+            return;
+          }
+        }
+      }
       if (pointer.rightButtonDown()) {
         this.handleRightClick(pointer);
         return;
@@ -806,8 +756,20 @@ export class OfficeScene extends Phaser.Scene {
     });
 
     this.input.on("pointermove", (pointer: Phaser.Input.Pointer) => {
+      if (this.editorActive) {
+        const tx = Math.floor(pointer.worldX / TILE_SIZE);
+        const ty = Math.floor(pointer.worldY / TILE_SIZE);
+        this.editorHoverTile = { tx, ty };
+        if (this.editorDraggingId && pointer.leftButtonDown()) {
+          this.updateEditorGhost(tx - this.editorDragStartTx, ty - this.editorDragStartTy);
+          return;
+        }
+        if (this.editorTool === "place" && this.editorCatalogId) {
+          this.updateEditorGhost(tx, ty);
+        }
+      }
       if (!this.isPointerDown) {
-        this.updateSeatHover(pointer);
+        if (!this.editorActive) this.updateSeatHover(pointer);
         return;
       }
       if (!pointer.leftButtonDown()) {
@@ -852,6 +814,26 @@ export class OfficeScene extends Phaser.Scene {
     });
 
     const finishPointer = (pointer: Phaser.Input.Pointer, allowMove: boolean) => {
+      if (this.editorActive && this.editorDraggingId && this.editorDraft) {
+        const dragId = this.editorDraggingId;
+        this.editorDraggingId = null;
+        const dragged = this.editorDraft.placedObjects.find((o) => o.id === dragId);
+        const tx = Math.floor(pointer.worldX / TILE_SIZE) - this.editorDragStartTx;
+        const ty = Math.floor(pointer.worldY / TILE_SIZE) - this.editorDragStartTy;
+        if (dragged && this.isPlacementValid(dragged.catalogId, tx, ty, dragId)) {
+          const nextDraft: FloorData = {
+            ...this.editorDraft,
+            placedObjects: this.editorDraft.placedObjects.map((o) =>
+              o.id === dragId ? { ...o, tx, ty } : o,
+            ),
+          };
+          this.editorDraft = nextDraft;
+          this.bus.emit("floorEditorDraftChange", { draft: nextDraft, selectedId: dragId });
+        }
+        this.clearEditorGhost();
+        this.renderEditorDraft();
+        return;
+      }
       if (!this.isPointerDown) return;
       this.isPointerDown = false;
       if (pointer.event && pointer.event.target !== this.game.canvas) return;
@@ -867,6 +849,17 @@ export class OfficeScene extends Phaser.Scene {
         return;
       }
       if (allowMove && !this.isTypingInInput()) {
+        if (this.editorActive) {
+          if (this.editorTool === "select" && this.editorDraft) {
+            this.editorSelectedId = null;
+            this.renderEditorDraft();
+            this.bus.emit("floorEditorDraftChange", {
+              draft: this.editorDraft,
+              selectedId: null,
+            });
+          }
+          return;
+        }
         const destSlot = slotAt(this.resolvedSlots, pointer.worldX, pointer.worldY);
         if (this.manageMode) {
           if (destSlot) {
@@ -1011,11 +1004,42 @@ export class OfficeScene extends Phaser.Scene {
     });
 
     const offConfig = this.bus.on("officeConfig", (cfg: OfficeConfigPayload) => {
+      const prevFloor = this.layoutConfig.floorData;
       this.templateId = cfg.templateId;
       this.teams = cfg.teams;
       this.layoutConfig = cfg.layoutConfig;
+      this.compiledFloorCache = null;
+      this.activeMapCache = null;
       this.resolvedSlots = resolveOfficeSlots(this.templateId, this.layoutConfig, this.teams);
+      if (prevFloor !== cfg.layoutConfig.floorData) {
+        this.bakeFloorAndDecor(this.currentTheme);
+        this.rebuildFurnitureAndChairs();
+      }
       this.renderSlotSigns();
+    });
+
+    const offFloorEditor = this.bus.on("setFloorEditor", (state) => {
+      this.editorActive = state.active;
+      this.editorDraft = state.draft;
+      this.editorTool = state.tool;
+      this.editorCatalogId = state.catalogId;
+      this.editorRotation = state.rotation;
+      this.editorColor = state.color;
+      this.editorSelectedId = state.selectedId;
+      if (!state.active) {
+        this.editorDraggingId = null;
+        this.clearEditorGrid();
+        this.clearEditorDraft();
+        this.clearEditorGhost();
+      } else {
+        this.renderEditorGrid();
+        this.renderEditorDraft();
+        if (state.tool === "place" && state.catalogId && this.editorHoverTile) {
+          this.updateEditorGhost(this.editorHoverTile.tx, this.editorHoverTile.ty);
+        } else {
+          this.clearEditorGhost();
+        }
+      }
     });
 
     const offAdmit = this.bus.on("admitSlot", (slotId) => {
@@ -1099,7 +1123,307 @@ export class OfficeScene extends Phaser.Scene {
       offInteractObj();
       offSfxMuted();
       offHideSelf();
+      offFloorEditor();
     });
+  }
+
+  private rebuildFurnitureAndChairs() {
+    if (!this.sys || !this.sys.isActive()) return;
+    for (const obj of this.furnitureChairSprites) obj.destroy();
+    this.furnitureChairSprites = [];
+    this.plantSprites = [];
+    this.serverLeds = [];
+    this.chairSpots.clear();
+    this.coffeeSpots.clear();
+
+    const map = this.activeMap();
+    const mapJson = this.activeMapJson();
+    const W = map.tilesWide;
+    const H = map.tilesHigh;
+
+    const furnitureData = getTileLayer(mapJson, "furniture") ?? [];
+    this.furnitureLayerData = furnitureData;
+    const serverRackGid = tileId("PROP_SERVER_RACK") + 1;
+    const dividerSet = new Set([
+      tileId("DIVIDER_BLUE") + 1,
+      tileId("DIVIDER_SAGE") + 1,
+      tileId("DIVIDER_RUST") + 1,
+      tileId("DIVIDER_GOLD") + 1,
+    ]);
+    const sofaSet = new Set([
+      tileId("SOFA_RUST_L") + 1,
+      tileId("SOFA_RUST_M") + 1,
+      tileId("SOFA_RUST_R") + 1,
+      tileId("SOFA_GREEN_L") + 1,
+      tileId("SOFA_GREEN_M") + 1,
+      tileId("SOFA_GREEN_R") + 1,
+    ]);
+    const plantSet = new Set([tileId("PLANT_A") + 1, tileId("PLANT_B") + 1]);
+    for (let ty = 0; ty < H; ty++) {
+      for (let tx = 0; tx < W; tx++) {
+        const gid = furnitureData[ty * W + tx] ?? 0;
+        if (gid === 0) continue;
+        const depth = sofaSet.has(gid)
+          ? ty * TILE_SIZE + 14
+          : dividerSet.has(gid)
+            ? ty * TILE_SIZE + 22
+            : (ty + 1) * TILE_SIZE;
+        if (plantSet.has(gid)) {
+          const img = this.add
+            .image(tx * TILE_SIZE + 16, ty * TILE_SIZE + 29, "tilesV2", gid - 1)
+            .setOrigin(0.5, 0.9)
+            .setDepth(depth);
+          this.plantSprites.push({ img, phase: (tx * 7 + ty * 13) * 0.4 });
+          this.furnitureChairSprites.push(img);
+        } else {
+          const img = this.add
+            .image(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, "tilesV2", gid - 1)
+            .setDepth(depth);
+          this.furnitureChairSprites.push(img);
+        }
+        if (gid === serverRackGid) {
+          const ledColors = [0x34d399, 0x38bdf8, 0xfbbf24];
+          for (let li = 0; li < 3; li++) {
+            const led = this.add
+              .rectangle(
+                tx * TILE_SIZE + 12 + li * 4,
+                ty * TILE_SIZE + 10 + li * 4,
+                2,
+                2,
+                ledColors[li],
+                0.85,
+              )
+              .setDepth(depth + 1);
+            this.serverLeds.push({ rect: led, phase: tx * 1.3 + ty * 0.9 + li * 2.1 });
+            this.furnitureChairSprites.push(led);
+          }
+        }
+      }
+    }
+
+    const chairsData = getTileLayer(mapJson, "chairs") ?? [];
+    this.chairsLayerData = chairsData;
+    const chairMap = new Map<number, { dir: Direction; isDesk: boolean }>([
+      [tileId("CHAIR_MOD_U") + 1, { dir: "up", isDesk: true }],
+      [tileId("CHAIR_MOD_D") + 1, { dir: "down", isDesk: true }],
+      [tileId("CHAIR_MOD_L") + 1, { dir: "left", isDesk: true }],
+      [tileId("CHAIR_MOD_R") + 1, { dir: "right", isDesk: true }],
+      [tileId("CHAIR_WOOD_U") + 1, { dir: "up", isDesk: false }],
+      [tileId("CHAIR_WOOD_D") + 1, { dir: "down", isDesk: false }],
+      [tileId("CHAIR_WOOD_L") + 1, { dir: "left", isDesk: false }],
+      [tileId("CHAIR_WOOD_R") + 1, { dir: "right", isDesk: false }],
+    ]);
+    const upBackrestGids = new Set([tileId("CHAIR_MOD_U") + 1, tileId("CHAIR_WOOD_U") + 1]);
+    const sideArmrestGids = new Set([tileId("CHAIR_WOOD_L") + 1, tileId("CHAIR_WOOD_R") + 1]);
+    for (let ty = 0; ty < H; ty++) {
+      for (let tx = 0; tx < W; tx++) {
+        const gid = chairsData[ty * W + tx] ?? 0;
+        if (gid === 0) continue;
+        const chairInfo = chairMap.get(gid);
+        if (chairInfo) this.chairSpots.set(`${tx},${ty}`, chairInfo);
+        this.furnitureChairSprites.push(
+          this.add
+            .image(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, "tilesV2", gid - 1)
+            .setDepth(ty * TILE_SIZE + 14),
+        );
+        if (upBackrestGids.has(gid)) {
+          this.furnitureChairSprites.push(
+            this.add
+              .image(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, "tilesV2", gid - 1)
+              .setCrop(0, 12, TILE_SIZE, TILE_SIZE - 12)
+              .setDepth(ty * TILE_SIZE + 18),
+          );
+        } else if (sideArmrestGids.has(gid)) {
+          this.furnitureChairSprites.push(
+            this.add
+              .image(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, "tilesV2", gid - 1)
+              .setCrop(0, 17, TILE_SIZE, TILE_SIZE - 17)
+              .setDepth(ty * TILE_SIZE + 18),
+          );
+        }
+      }
+    }
+
+    const coffeeGid = tileId("COUNTER_COFFEE") + 1;
+    for (let ty = 0; ty < H; ty++) {
+      for (let tx = 0; tx < W; tx++) {
+        if (furnitureData[ty * W + tx] === coffeeGid) {
+          this.coffeeSpots.add(`${tx},${ty + 1}`);
+        }
+      }
+    }
+  }
+
+  private hitTestDraftObject(tx: number, ty: number): PlacedObject | null {
+    if (!this.editorDraft) return null;
+    for (let i = this.editorDraft.placedObjects.length - 1; i >= 0; i--) {
+      const obj = this.editorDraft.placedObjects[i]!;
+      const item = getCatalogItem(obj.catalogId);
+      if (!item) continue;
+      if (
+        tx >= obj.tx &&
+        tx < obj.tx + item.widthTiles &&
+        ty >= obj.ty &&
+        ty < obj.ty + item.heightTiles
+      ) {
+        return obj;
+      }
+    }
+    return null;
+  }
+
+  private isPlacementValid(
+    catalogId: string,
+    tx: number,
+    ty: number,
+    ignoreObjId?: string,
+  ): boolean {
+    const item = getCatalogItem(catalogId);
+    if (!item) return false;
+    const baseCompiled = compileFloorData(floorDataFromTemplate(this.templateId));
+    const map = baseCompiled.map;
+    const spawnTx = Math.floor(map.spawn.x / TILE_SIZE);
+    const spawnTy = Math.floor(map.spawn.y / TILE_SIZE);
+
+    for (let dy = 0; dy < item.heightTiles; dy++) {
+      for (let dx = 0; dx < item.widthTiles; dx++) {
+        const cx = tx + dx;
+        const cy = ty + dy;
+        if (cx < 1 || cy < 1 || cx >= map.tilesWide - 1 || cy >= map.tilesHigh - 1) return false;
+        if (item.collides && cx === spawnTx && cy === spawnTy) return false;
+        if (item.collides && map.blocked[cy * map.tilesWide + cx] === 1) return false;
+      }
+    }
+    if (this.editorDraft) {
+      for (const other of this.editorDraft.placedObjects) {
+        if (other.id === ignoreObjId) continue;
+        const oItem = getCatalogItem(other.catalogId);
+        if (!oItem) continue;
+        const overlapX = tx < other.tx + oItem.widthTiles && tx + item.widthTiles > other.tx;
+        const overlapY = ty < other.ty + oItem.heightTiles && ty + item.heightTiles > other.ty;
+        if (overlapX && overlapY) return false;
+      }
+    }
+    return true;
+  }
+
+  private clearEditorGrid() {
+    this.editorGridGfx?.destroy();
+    this.editorGridGfx = undefined;
+  }
+
+  private renderEditorGrid() {
+    this.clearEditorGrid();
+    const map = this.activeMap();
+    const g = this.add.graphics().setDepth(1400);
+    g.lineStyle(1, 0x2563eb, 0.18);
+    for (let x = 0; x <= map.widthPx; x += TILE_SIZE) {
+      g.lineBetween(x, 0, x, map.heightPx);
+    }
+    for (let y = 0; y <= map.heightPx; y += TILE_SIZE) {
+      g.lineBetween(0, y, map.widthPx, y);
+    }
+    this.editorGridGfx = g;
+  }
+
+  private clearEditorDraft() {
+    for (const o of this.editorDraftSprites) o.destroy();
+    this.editorDraftSprites = [];
+  }
+
+  private renderEditorDraft() {
+    this.clearEditorDraft();
+    if (!this.editorActive || !this.editorDraft) return;
+    for (const placed of this.editorDraft.placedObjects) {
+      if (placed.id === this.editorDraggingId) continue;
+      const item = getCatalogItem(placed.catalogId);
+      if (!item) continue;
+      const keys = item.tileKeys(placed.rotation, placed.color);
+      for (let dy = 0; dy < item.heightTiles; dy++) {
+        for (let dx = 0; dx < item.widthTiles; dx++) {
+          const k = keys[dy * item.widthTiles + dx];
+          if (!k) continue;
+          const img = this.add
+            .image(
+              (placed.tx + dx) * TILE_SIZE + 16,
+              (placed.ty + dy) * TILE_SIZE + 16,
+              "tilesV2",
+              tileId(k),
+            )
+            .setDepth(1410);
+          this.editorDraftSprites.push(img);
+        }
+      }
+      if (placed.id === this.editorSelectedId) {
+        const box = this.add.graphics().setDepth(1420);
+        box.lineStyle(2, 0x2563eb, 0.95);
+        box.fillStyle(0x2563eb, 0.12);
+        box.fillRect(
+          placed.tx * TILE_SIZE + 1,
+          placed.ty * TILE_SIZE + 1,
+          item.widthTiles * TILE_SIZE - 2,
+          item.heightTiles * TILE_SIZE - 2,
+        );
+        box.strokeRect(
+          placed.tx * TILE_SIZE + 1,
+          placed.ty * TILE_SIZE + 1,
+          item.widthTiles * TILE_SIZE - 2,
+          item.heightTiles * TILE_SIZE - 2,
+        );
+        this.editorDraftSprites.push(box);
+      }
+    }
+  }
+
+  private clearEditorGhost() {
+    for (const s of this.editorGhostSprites) s.destroy();
+    this.editorGhostSprites = [];
+    this.editorGhostBox?.destroy();
+    this.editorGhostBox = undefined;
+  }
+
+  private updateEditorGhost(tx: number, ty: number) {
+    this.clearEditorGhost();
+    const dragging = this.editorDraggingId
+      ? this.editorDraft?.placedObjects.find((o) => o.id === this.editorDraggingId)
+      : null;
+    const catId = dragging ? dragging.catalogId : this.editorCatalogId;
+    const rot = dragging ? dragging.rotation : this.editorRotation;
+    const col = dragging ? dragging.color : this.editorColor;
+    if (!catId) return;
+    const item = getCatalogItem(catId);
+    if (!item) return;
+
+    const valid = this.isPlacementValid(catId, tx, ty, dragging?.id);
+    const keys = item.tileKeys(rot, col);
+    for (let dy = 0; dy < item.heightTiles; dy++) {
+      for (let dx = 0; dx < item.widthTiles; dx++) {
+        const k = keys[dy * item.widthTiles + dx];
+        if (!k) continue;
+        const img = this.add
+          .image((tx + dx) * TILE_SIZE + 16, (ty + dy) * TILE_SIZE + 16, "tilesV2", tileId(k))
+          .setAlpha(0.72)
+          .setDepth(1430);
+        this.editorGhostSprites.push(img);
+      }
+    }
+    const color = valid ? 0x16a34a : 0xdc2626;
+    const box = this.add.graphics().setDepth(1435);
+    box.lineStyle(2, color, 0.95);
+    box.fillStyle(color, 0.18);
+    box.fillRect(
+      tx * TILE_SIZE + 1,
+      ty * TILE_SIZE + 1,
+      item.widthTiles * TILE_SIZE - 2,
+      item.heightTiles * TILE_SIZE - 2,
+    );
+    box.strokeRect(
+      tx * TILE_SIZE + 1,
+      ty * TILE_SIZE + 1,
+      item.widthTiles * TILE_SIZE - 2,
+      item.heightTiles * TILE_SIZE - 2,
+    );
+    this.editorGhostBox = box;
   }
 
   private bakeFloorAndDecor(theme: FloorTheme) {

@@ -1,4 +1,11 @@
-import type { FloorTheme, ObjectKind, OfficeConfigPayload, Vec2 } from "@nearspace/shared";
+import type {
+  Direction,
+  FloorData,
+  FloorTheme,
+  ObjectKind,
+  OfficeConfigPayload,
+  Vec2,
+} from "@nearspace/shared";
 
 /** A tiny typed event bus. Phaser and React talk only through this, never by importing each other. */
 export type Handler<T> = (payload: T) => void;
@@ -157,6 +164,21 @@ export interface GameEvents {
   setHideSelfSprite: boolean;
   /** Local avatar's projected position in canvas pixels, for rendering the camera bubble. */
   selfScreenPos: { x: number; y: number; zoom: number };
+  /** Sync Floor Editor state (active, draft, tool, selected item) from React to Phaser. */
+  setFloorEditor: {
+    active: boolean;
+    draft: FloorData | null;
+    tool: "select" | "place";
+    catalogId: string | null;
+    rotation: Direction;
+    color: string;
+    selectedId: string | null;
+  };
+  /** Emitted by Phaser when the user places, moves, selects, or deletes an object in the draft. */
+  floorEditorDraftChange: {
+    draft: FloorData;
+    selectedId: string | null;
+  };
 }
 
 export type GameBus = Bus<GameEvents>;

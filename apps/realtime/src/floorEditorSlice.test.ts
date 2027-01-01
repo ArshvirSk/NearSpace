@@ -1,0 +1,202 @@
+import { Client, type Room } from "@colyseus/sdk";
+import {
+  MSG,
+  TILE_SIZE,
+  floorDataFromTemplate,
+  type FloorPublishedPayload,
+  type MoveCorrection,
+  type OfficeConfigPayload,
+  type OfficeState,
+  type ServerErrorPayload,
+} from "@nearspace/shared";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { LiveKitMediaService } from "./media";
+import { startServer } from "./server";
+import { InMemoryDataStore } from "./store";
+
+const store = new InMemoryDataStore(true);
+const port = 28670 + Math.floor(Math.random() * 1000);
+const baseHttp = `http://localhost:${port}`;
+const wsUrl = `ws://localhost:${port}`;
+let server: Awaited<ReturnType<typeof startServer>>;
+
+const OFFICE_ID = "office-editor-slice";
+const INVITE = "edit-slice01";
+
+beforeAll(async () => {
+  server = await startServer(port, {
+    mediaService: new LiveKitMediaService(null),
+    dataStore: store,
+  });
+});
+
+beforeEach(() => {
+  store.offices.clear();
+  store.teams.clear();
+  store.members.clear();
+  store.blocked.clear();
+  store.messages = [];
+  store.tokens.clear();
+
+  store.offices.set(OFFICE_ID, {
+    id: OFFICE_ID,
+    ownerId: "owner-1",
+    name: "Studio Edit Test",
+    inviteCode: INVITE,
+    isDemo: false,
+    templateId: "studio",
+    floorTheme: "warm",
+    maxPeople: 10,
+  });
+  store.tokens.set("tok-owner", { userId: "owner-1", isAnonymous: false });
+  store.tokens.set("tok-member", { userId: "member-1", isAnonymous: true });
+});
+
+afterAll(async () => {
+  await server.gracefullyShutdown(false);
+});
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+async function waitFor(check: () => boolean, ms = 3000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (check()) return;
+    await sleep(20);
+  }
+  throw new Error("waitFor timed out");
+}
+
+async function joinAs(name: string, accessToken: string): Promise<Room<OfficeState>> {
+  const res = await fetch(`${baseHttp}/offices/${INVITE}`);
+  expect(res.status).toBe(200);
+  const { roomId } = (await res.json()) as { roomId: string };
+  const client = new Client(wsUrl);
+  return client.joinById<OfficeState>(roomId, {
+    name,
+    avatarId: 0,
+    accessToken,
+    inviteCode: INVITE,
+  });
+}
+
+describe("Floor Editor Step 1 vertical slice", () => {
+  it("blocks a normal member from publishing floor changes even with a forged message", async () => {
+    const member = await joinAs("Guest", "tok-member");
+    const errors: ServerErrorPayload[] = [];
+    const results: FloorPublishedPayload[] = [];
+    member.onMessage(MSG.error, (e: ServerErrorPayload) => errors.push(e));
+    member.onMessage(MSG.floorPublished, (r: FloorPublishedPayload) => results.push(r));
+
+    const draft = {
+      ...floorDataFromTemplate("studio"),
+      placedObjects: [
+        {
+          id: "hack-sofa",
+          catalogId: "sofa_3seat",
+          tx: 10,
+          ty: 11,
+          rotation: "down" as const,
+          color: "sage",
+        },
+      ],
+    };
+    member.send(MSG.floorPublish, { floorData: draft });
+
+    await waitFor(
+      () => errors.some((e) => e.code === "forbidden") && results.some((r) => r.ok === false),
+    );
+    expect(store.offices.get(OFFICE_ID)?.layoutConfig?.floorData).toBeUndefined();
+    await member.leave();
+  });
+
+  it("publishes a sofa live to a second client, enforces collision, lets them sit on it, and persists on rejoin", async () => {
+    const owner = await joinAs("Owner", "tok-owner");
+    const member = await joinAs("Member", "tok-member");
+
+    const ownerPubs: FloorPublishedPayload[] = [];
+    const memberConfigs: OfficeConfigPayload[] = [];
+    const memberCorrections: MoveCorrection[] = [];
+    owner.onMessage(MSG.floorPublished, (r: FloorPublishedPayload) => ownerPubs.push(r));
+    member.onMessage(MSG.officeConfig, (c: OfficeConfigPayload) => memberConfigs.push(c));
+    member.onMessage(MSG.moveCorrect, (c: MoveCorrection) => memberCorrections.push(c));
+
+    await waitFor(() => Boolean(member.state?.players?.get(member.sessionId)));
+    const mp = member.state.players.get(member.sessionId)!;
+    // Place a 3-seat sofa 2 tiles directly north of the member on open reception floor
+    const sofaTx = Math.floor(mp.x / TILE_SIZE) - 1;
+    const sofaTy = Math.floor(mp.y / TILE_SIZE) - 2;
+    const draft = {
+      ...floorDataFromTemplate("studio"),
+      placedObjects: [
+        {
+          id: "ed-sofa-1",
+          catalogId: "sofa_3seat",
+          tx: sofaTx,
+          ty: sofaTy,
+          rotation: "down" as const,
+          color: "sage",
+        },
+      ],
+    };
+    owner.send(MSG.floorPublish, { floorData: draft });
+
+    await waitFor(() => ownerPubs.some((r) => r.ok === true));
+    await waitFor(() =>
+      memberConfigs.some((c) =>
+        c.layoutConfig.floorData?.placedObjects.some((o) => o.id === "ed-sofa-1"),
+      ),
+    );
+
+    // Walk member up 1 tile to approach tile right in front of the sofa
+    const approachX = (sofaTx + 1) * TILE_SIZE + 16;
+    const approachY = (sofaTy + 1) * TILE_SIZE + 16;
+    let cx = mp.x;
+    let cy = mp.y;
+    let seq = 1;
+    let epoch = 0;
+    member.onMessage(MSG.moveCorrect, (c: MoveCorrection) => {
+      epoch = c.epoch;
+      cx = c.x;
+      cy = c.y;
+    });
+    for (let step = 0; step < 12; step++) {
+      const dx = approachX - cx;
+      const dy = approachY - cy;
+      const d = Math.hypot(dx, dy);
+      if (d < 6) break;
+      const move = Math.min(d, 10);
+      cx += (dx / d) * move;
+      cy += (dy / d) * move;
+      member.send(MSG.move, { seq: seq++, epoch, x: cx, y: cy, direction: "up", moving: true });
+      await sleep(75);
+    }
+
+    // Attempt to walk directly into the newly published sofa -> server rejects as wall!
+    memberCorrections.length = 0;
+    member.send(MSG.move, {
+      seq: seq++,
+      epoch,
+      x: (sofaTx + 1) * TILE_SIZE + 16,
+      y: sofaTy * TILE_SIZE + 16,
+      direction: "up",
+      moving: true,
+    });
+    await waitFor(() => memberCorrections.length > 0);
+
+    // Member can claim and sit on the new sofa's middle seat!
+    member.send(MSG.seatClaim, { seatId: "seat-ed-sofa-1-1" });
+    await waitFor(() => member.state.seats.get("seat-ed-sofa-1-1") === member.sessionId);
+
+    // Rejoin (simulating reload) receives the persisted sofa in officeConfig
+    await member.leave();
+    const res = await fetch(`${baseHttp}/offices/${INVITE}`);
+    const body = (await res.json()) as {
+      layoutConfig?: { floorData?: { placedObjects: { id: string }[] } };
+    };
+    expect(body.layoutConfig?.floorData?.placedObjects.some((o) => o.id === "ed-sofa-1")).toBe(
+      true,
+    );
+
+    await owner.leave();
+  });
+});

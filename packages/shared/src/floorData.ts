@@ -85,6 +85,11 @@ export const floorDataSchema = z.object({
 });
 export type FloorData = z.infer<typeof floorDataSchema>;
 
+export const floorPublishSchema = z.object({
+  floorData: floorDataSchema,
+});
+export type FloorPublishMessage = z.infer<typeof floorPublishSchema>;
+
 /** Converts any built-in template into its canonical initial FloorData with zero visible change. */
 export function floorDataFromTemplate(templateId: TemplateId): FloorData {
   return {
@@ -327,4 +332,24 @@ export function compileFloorData(data: FloorData): CompiledFloor {
     },
     tiledJson,
   };
+}
+
+/**
+ * Validates a candidate FloorData draft before publishing.
+ * Blocks publishing if the office entry/spawn point is blocked or out of bounds.
+ */
+export function validateFloorDraft(
+  data: FloorData,
+): { ok: true; compiled: CompiledFloor } | { ok: false; error: string } {
+  const compiled = compileFloorData(data);
+  const { map } = compiled;
+  const tx = Math.floor(map.spawn.x / TILE_SIZE);
+  const ty = Math.floor(map.spawn.y / TILE_SIZE);
+  if (tx < 0 || ty < 0 || tx >= map.tilesWide || ty >= map.tilesHigh) {
+    return { ok: false, error: "Office entry point is outside the map." };
+  }
+  if (map.blocked[ty * map.tilesWide + tx] === 1) {
+    return { ok: false, error: "Can't publish: something is blocking the office entry point." };
+  }
+  return { ok: true, compiled };
 }

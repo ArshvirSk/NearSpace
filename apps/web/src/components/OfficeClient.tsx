@@ -16,10 +16,14 @@ import {
   OfficeState,
   RECONNECT_WINDOW_S,
   canEnterSlot,
+  floorDataFromTemplate,
   resolveOfficeSlots,
   slotAt,
   type ChatHistoryPayload,
   type ChatRecord,
+  type Direction,
+  type FloorData,
+  type FloorPublishedPayload,
   type FloorTheme,
   type IdlePayload,
   type JoinOptions,
@@ -40,6 +44,7 @@ import {
 } from "@nearspace/shared";
 import { AccountMenu } from "@/components/AccountMenu";
 import { DeviceCheck } from "@/components/DeviceCheck";
+import { FloorEditorPanel } from "@/components/FloorEditorPanel";
 import { ManageOfficeModal } from "@/components/ManageOfficeModal";
 import { Minimap } from "@/components/Minimap";
 import { OfficeBottomBar } from "@/components/OfficeBottomBar";
@@ -923,6 +928,16 @@ function Office({
   const [profileOpen, setProfileOpen] = useState(false);
   const [manageOpen, setManageOpen] = useState(false);
   const [manageSlotId, setManageSlotId] = useState<string | null>(null);
+  const [floorEditorOpen, setFloorEditorOpen] = useState(false);
+  const [editorDraft, setEditorDraft] = useState<FloorData | null>(null);
+  const [editorDirty, setEditorDirty] = useState(false);
+  const [editorTool, setEditorTool] = useState<"select" | "place">("select");
+  const [editorCatalogId, setEditorCatalogId] = useState<string | null>(null);
+  const [editorRotation] = useState<Direction>("down");
+  const [editorColor, setEditorColor] = useState<string>("rust");
+  const [editorSelectedId, setEditorSelectedId] = useState<string | null>(null);
+  const [editorPublishing, setEditorPublishing] = useState(false);
+  const [editorPublishError, setEditorPublishError] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [cameraBubbleEnabled, setCameraBubbleEnabled] = useState<boolean>(() => {
     if (typeof window === "undefined") return false;
@@ -1137,6 +1152,52 @@ function Office({
   useEffect(() => {
     bus.emit("setManageMode", manageOpen);
   }, [bus, manageOpen]);
+
+  // Sync Floor Editor draft & tool state to Phaser.
+  useEffect(() => {
+    bus.emit("setFloorEditor", {
+      active: floorEditorOpen,
+      draft: editorDraft,
+      tool: editorTool,
+      catalogId: editorCatalogId,
+      rotation: editorRotation,
+      color: editorColor,
+      selectedId: editorSelectedId,
+    });
+  }, [
+    bus,
+    floorEditorOpen,
+    editorDraft,
+    editorTool,
+    editorCatalogId,
+    editorRotation,
+    editorColor,
+    editorSelectedId,
+  ]);
+
+  // Receive draft placement / drag-move / selection updates from Phaser.
+  useEffect(() => {
+    const offDraft = bus.on("floorEditorDraftChange", ({ draft, selectedId }) => {
+      setEditorDraft(draft);
+      setEditorSelectedId(selectedId);
+      setEditorDirty(true);
+      setEditorPublishError(null);
+    });
+    const offPub = room.onMessage(MSG.floorPublished, (res: FloorPublishedPayload) => {
+      setEditorPublishing(false);
+      if (res.ok) {
+        setEditorDirty(false);
+        setEditorPublishError(null);
+        showToast("Floor published live", undefined, "success");
+      } else {
+        setEditorPublishError(res.error ?? "Could not publish floor.");
+      }
+    });
+    return () => {
+      offDraft();
+      offPub();
+    };
+  }, [bus, room, showToast]);
 
   useEffect(() => {
     const offSlot = bus.on("slotClicked", ({ slotId }) => {
@@ -1513,14 +1574,51 @@ function Office({
         setSidebarOpen((o) => !o);
       } else if (key === "g") {
         setMinimapOpen((o) => !o);
+      } else if (key === "e" && (selfIsOwner || selfIsAdmin) && !hud?.seatId) {
+        if (floorEditorOpen) {
+          setFloorEditorOpen(false);
+        } else {
+          setManageOpen(false);
+          setEditorDraft(
+            layoutConfig.floorData
+              ? structuredClone(layoutConfig.floorData)
+              : floorDataFromTemplate(templateId),
+          );
+          setEditorDirty(false);
+          setEditorSelectedId(null);
+          setEditorTool("select");
+          setEditorCatalogId(null);
+          setEditorPublishError(null);
+          setFloorEditorOpen(true);
+        }
+      } else if (
+        (e.key === "Delete" || e.key === "Backspace") &&
+        floorEditorOpen &&
+        editorSelectedId &&
+        editorDraft
+      ) {
+        e.preventDefault();
+        const next: FloorData = {
+          ...editorDraft,
+          placedObjects: editorDraft.placedObjects.filter((o) => o.id !== editorSelectedId),
+        };
+        setEditorDraft(next);
+        setEditorSelectedId(null);
+        setEditorDirty(true);
       } else if (e.key === "?") {
         setShortcutsOpen((o) => !o);
       } else if (e.key === "Escape") {
+        if (floorEditorOpen && editorTool === "place") {
+          setEditorTool("select");
+          setEditorCatalogId(null);
+          return;
+        }
         setSettingsOpen(false);
         setSelectedPerson(null);
         setShortcutsOpen(false);
         setProfileOpen(false);
         setManageOpen(false);
+        setFloorEditorOpen(false);
         setConfirmLeave(false);
         setRestrictedPrompt(null);
         setGalleryOpen(false);
@@ -1528,7 +1626,22 @@ function Office({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [media.connection, media.canPublish, media.micEnabled, media.camEnabled, showToast]);
+  }, [
+    media.connection,
+    media.canPublish,
+    media.micEnabled,
+    media.camEnabled,
+    showToast,
+    selfIsOwner,
+    selfIsAdmin,
+    hud?.seatId,
+    floorEditorOpen,
+    editorTool,
+    editorSelectedId,
+    editorDraft,
+    layoutConfig.floorData,
+    templateId,
+  ]);
 
   function changeStatus(next: Status) {
     statusRef.current = next;
@@ -2034,7 +2147,28 @@ function Office({
         onOpenProfile={() => setProfileOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenShortcuts={() => setShortcutsOpen(true)}
-        onOpenManage={canManage ? () => setManageOpen((o) => !o) : undefined}
+        onOpenManage={
+          canManage
+            ? () => {
+                if (floorEditorOpen) {
+                  setFloorEditorOpen(false);
+                } else {
+                  setManageOpen(false);
+                  setEditorDraft(
+                    layoutConfig.floorData
+                      ? structuredClone(layoutConfig.floorData)
+                      : floorDataFromTemplate(templateId),
+                  );
+                  setEditorDirty(false);
+                  setEditorSelectedId(null);
+                  setEditorTool("select");
+                  setEditorCatalogId(null);
+                  setEditorPublishError(null);
+                  setFloorEditorOpen(true);
+                }
+              }
+            : undefined
+        }
         onOpenDashboard={() => router.push("/dashboard")}
         onRequestLeave={() => setConfirmLeave(true)}
         onWalkToPerson={(p) => {
@@ -2133,7 +2267,7 @@ function Office({
             micEnabled={media.micEnabled}
             camEnabled={media.camEnabled}
             localVideoTrack={media.localVideoTrack}
-            rightOffsetPx={manageOpen ? 420 : minimapOpen ? 280 : 68}
+            rightOffsetPx={manageOpen || floorEditorOpen ? 344 : minimapOpen ? 280 : 68}
           />
         )}
 
@@ -2482,18 +2616,90 @@ function Office({
         )}
 
         {/* Slim Right Rail: Edit floor (owner/admin), Map, Home, Find me, Zoom */}
-        <OfficeRightRail
-          canEditFloor={canManage}
-          manageOpen={manageOpen}
-          onToggleManage={() => setManageOpen((o) => !o)}
-          minimapOpen={minimapOpen}
-          onToggleMinimap={() => setMinimapOpen((o) => !o)}
-          onGoHome={goToHomeSpot}
-          onFindMe={() => bus.emit("findMe", undefined)}
-          zoom={hud?.zoom}
-          onZoomIn={() => bus.emit("setZoom", 0.2)}
-          onZoomOut={() => bus.emit("setZoom", -0.2)}
-          onZoomFit={() => bus.emit("setZoom", "fit")}
+        {!floorEditorOpen && (
+          <OfficeRightRail
+            canEditFloor={canManage}
+            manageOpen={manageOpen || floorEditorOpen}
+            onToggleManage={() => {
+              setManageOpen(false);
+              setEditorDraft(
+                layoutConfig.floorData
+                  ? structuredClone(layoutConfig.floorData)
+                  : floorDataFromTemplate(templateId),
+              );
+              setEditorDirty(false);
+              setEditorSelectedId(null);
+              setEditorTool("select");
+              setEditorCatalogId(null);
+              setEditorPublishError(null);
+              setFloorEditorOpen(true);
+            }}
+            minimapOpen={minimapOpen}
+            onToggleMinimap={() => setMinimapOpen((o) => !o)}
+            onGoHome={goToHomeSpot}
+            onFindMe={() => bus.emit("findMe", undefined)}
+            zoom={hud?.zoom}
+            onZoomIn={() => bus.emit("setZoom", 0.2)}
+            onZoomOut={() => bus.emit("setZoom", -0.2)}
+            onZoomFit={() => bus.emit("setZoom", "fit")}
+          />
+        )}
+
+        <FloorEditorPanel
+          open={floorEditorOpen}
+          draft={editorDraft}
+          dirty={editorDirty}
+          publishing={editorPublishing}
+          publishError={editorPublishError}
+          tool={editorTool}
+          catalogId={editorCatalogId}
+          color={editorColor}
+          selectedId={editorSelectedId}
+          onClose={() => setFloorEditorOpen(false)}
+          onOpenAreasAndTeams={() => {
+            setFloorEditorOpen(false);
+            setManageOpen(true);
+          }}
+          onSelectTool={(nextTool, nextCatId, nextColor) => {
+            setEditorTool(nextTool);
+            if (nextCatId !== undefined) setEditorCatalogId(nextCatId);
+            if (nextColor !== undefined) setEditorColor(nextColor);
+          }}
+          onChangeSelectedColor={(nextColor) => {
+            if (!editorDraft || !editorSelectedId) return;
+            setEditorDraft({
+              ...editorDraft,
+              placedObjects: editorDraft.placedObjects.map((o) =>
+                o.id === editorSelectedId ? { ...o, color: nextColor } : o,
+              ),
+            });
+            setEditorDirty(true);
+          }}
+          onDeleteSelected={() => {
+            if (!editorDraft || !editorSelectedId) return;
+            setEditorDraft({
+              ...editorDraft,
+              placedObjects: editorDraft.placedObjects.filter((o) => o.id !== editorSelectedId),
+            });
+            setEditorSelectedId(null);
+            setEditorDirty(true);
+          }}
+          onDiscard={() => {
+            setEditorDraft(
+              layoutConfig.floorData
+                ? structuredClone(layoutConfig.floorData)
+                : floorDataFromTemplate(templateId),
+            );
+            setEditorSelectedId(null);
+            setEditorDirty(false);
+            setEditorPublishError(null);
+          }}
+          onPublish={() => {
+            if (!editorDraft) return;
+            setEditorPublishing(true);
+            setEditorPublishError(null);
+            room.send(MSG.floorPublish, { floorData: editorDraft });
+          }}
         />
 
         {/* Bottom centre bar (icon over label) + Leave standing apart */}

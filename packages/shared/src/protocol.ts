@@ -9,6 +9,7 @@ import {
   TEAM_NAME_MAX_LENGTH,
   TEAM_SLUG_REGEX,
 } from "./constants";
+import type { FloorData } from "./floorData";
 import type { LayoutConfig } from "./templates";
 
 export const directionSchema = z.enum(["up", "down", "left", "right"]);
@@ -187,6 +188,11 @@ export const ownerEntrySetSchema = z.object({
   y: z.number().finite(),
 });
 
+export interface FloorPublishedPayload {
+  ok: boolean;
+  error?: string;
+}
+
 export const knockRequestSchema = z.object({
   slotId: z.string().min(1).max(48),
 });
@@ -246,6 +252,8 @@ export const MSG = {
   ownerAssignTeam: "owner:assign:team",
   ownerSpeakerSet: "owner:speaker:set",
   ownerEntrySet: "owner:entry:set",
+  floorPublish: "floor:publish",
+  floorPublished: "floor:published",
   officeConfig: "office:config",
   knockRequest: "knock:request",
   knockIncoming: "knock:incoming",
@@ -429,6 +437,7 @@ export type OwnerTeamDeleteMessage = z.infer<typeof ownerTeamDeleteSchema>;
 export type OwnerSlotUpdateMessage = z.infer<typeof ownerSlotUpdateSchema>;
 export type OwnerAssignTeamMessage = z.infer<typeof ownerAssignTeamSchema>;
 export type OwnerSpeakerSetMessage = z.infer<typeof ownerSpeakerSetSchema>;
+export type { FloorData };
 export type KnockRequestMessage = z.infer<typeof knockRequestSchema>;
 export type KnockRespondMessage = z.infer<typeof knockRespondSchema>;
 export type SeatClaimMessage = z.infer<typeof seatClaimSchema>;
