@@ -1193,12 +1193,12 @@ export class OfficeScene extends Phaser.Scene {
   }
 
   private placeFigure(f: Figure, x: number, y: number, time = 0) {
-    // Feet sit on (x, y); when seated, tuck deeper into the seat cushion (rows 2..14) and hide
-    // standing legs so the chair backrest (rows 12..20) wraps behind the avatar's lower back.
+    // Feet sit on (x, y); when seated, tuck into the cushion according to chair orientation:
+    // UP desk chairs have cushions higher in the tile; LEFT/RIGHT/DOWN chairs & sofas sit lower.
     const seated = f.posture === "sit" || f.posture === "type";
-    const seatY = seated ? -2 : 0;
+    const seatY = seated ? (f.dir === "up" ? -2 : 4) : 0;
     if (seated) {
-      f.sprite.setCrop(0, 0, TILE_SIZE, 22);
+      f.sprite.setCrop(0, 0, TILE_SIZE, f.dir === "up" ? 22 : 24);
     } else {
       f.sprite.setCrop();
     }
@@ -1244,28 +1244,31 @@ export class OfficeScene extends Phaser.Scene {
     else if (f.heldItem === "snack") prop = "🥐";
     else if (f.posture === "type") prop = "⌨️";
     if (prop) {
-      if (prop === "⌨️") {
-        // Place keyboard directly on the desk in front of the avatar, behind their head.
-        const kbPos =
-          f.dir === "up"
-            ? { px: x, py: y - 26 }
-            : f.dir === "down"
-              ? { px: x, py: y + 6 }
-              : f.dir === "left"
-                ? { px: x - 14, py: y - 10 }
-                : { px: x + 14, py: y - 10 };
+      if (prop === "🎧") {
+        // Headphones sit cleanly at head height
         f.propText
           .setOrigin(0.5, 0.5)
-          .setDepth(Math.max(1, y - 1))
+          .setDepth(Math.max(1, y + 2))
           .setText(prop)
-          .setPosition(kbPos.px, kbPos.py)
+          .setPosition(x, y - 20 + seatY)
           .setVisible(true);
       } else {
+        // All held/used props (keyboard, coffee cup, water, snack, phone) sit IN FRONT of the person
+        // in their facing direction — never floating off to the side.
+        const isKb = prop === "⌨️";
+        const frontPos =
+          f.dir === "up"
+            ? { px: x, py: isKb ? y - 26 : y - 24, depth: Math.max(1, y - 1) }
+            : f.dir === "down"
+              ? { px: x, py: y - 2 + seatY, depth: y + 2 }
+              : f.dir === "left"
+                ? { px: x - 11, py: y - 8 + seatY, depth: y + 2 }
+                : { px: x + 11, py: y - 8 + seatY, depth: y + 2 };
         f.propText
-          .setOrigin(0, 0.5)
-          .setDepth(2010)
+          .setOrigin(0.5, 0.5)
+          .setDepth(frontPos.depth)
           .setText(prop)
-          .setPosition(x + 11, y - 12 + seatY)
+          .setPosition(frontPos.px, frontPos.py)
           .setVisible(true);
       }
     } else {
