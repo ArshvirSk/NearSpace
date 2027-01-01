@@ -6,6 +6,7 @@
 - Message names, schemas, map data and tunable numbers live in `packages/shared`. Never duplicate them.
 - Validate every client message and HTTP body with Zod.
 - Keep React out of the game loop. Phaser and React talk through a small typed event bus.
+- Interactive floor editor (catalog placement, drag/rotate/recolour/delete, rooms/walls/floors, custom posters/signs, server-enforced publish) is in scope for owners and admins; normal members must never be able to edit, even with a modified client.
 
 ## Security
 - The server decides position, zone, membership and media access. The client only requests.

@@ -24,8 +24,9 @@ A stranger can open a link and understand the product within a minute. A team of
 | F11 | Limits | Max 15 per office; idle 10 min disconnects with a "rejoin" button |
 | F12 | Demo office | Public office with a clearly labelled bot that plays audio louder as you approach |
 
-## Out of scope for v1
-Room editor, custom avatar builder, desk claiming, furniture interactions, minimap, mobile play, recording, AI notes, billing.
+## Out of scope for v1 (superseded where noted)
+Custom avatar builder, mobile play, recording, AI notes, billing.
+*(Note: Interactive floor/room editor, furniture interactions, seats, and minimap are now in scope and actively built.)*
 
 ## Success test
 Five people on different networks, including college Wi-Fi and mobile data, meet for 30 minutes with no refreshes.
