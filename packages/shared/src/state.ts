@@ -14,6 +14,7 @@ export const PlayerState = schema(
     areaId: t.string().default("open"),
     teamId: t.string().default(""),
     isOwner: t.boolean().default(false),
+    isAdmin: t.boolean().default(false),
     isSpeaker: t.boolean().default(false),
     posture: t.string().default("stand"),
     seatId: t.string().default(""),

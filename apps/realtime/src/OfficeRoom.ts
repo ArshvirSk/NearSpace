@@ -1,5 +1,6 @@
 import { Room, ServerError, type Client } from "@colyseus/core";
 import {
+  ANNOUNCEMENTS_CHANNEL_ID,
   CHAT_HISTORY_ON_JOIN,
   CHAT_RATE_MAX,
   CHAT_RATE_WINDOW_MS,
@@ -18,9 +19,11 @@ import {
   RateLimiter,
   TEMPLATE_DEFINITIONS,
   canEnterSlot,
+  chatLoadSchema,
   chatMessageSchema,
   compileFloorData,
   createMoveBudget,
+  dmAreaKey,
   effectiveAreaAt,
   emoteMessageSchema,
   emptyMessageSchema,
@@ -92,6 +95,7 @@ interface VerifiedAuth {
   teamId: string | null;
   userId: string;
   isOwner: boolean;
+  isAdmin: boolean;
   isAnonymous: boolean;
 }
 
@@ -1389,6 +1393,49 @@ export function createOfficeRoom(
         player.voiceLevel = parsed.data.level;
       });
 
+      this.onMessage(MSG.chatLoad, async (client, raw: unknown) => {
+        const parsed = chatLoadSchema.safeParse(raw);
+        if (!parsed.success) return;
+        const player = this.state.players.get(client.sessionId);
+        if (!player) return;
+        this.touch(client.sessionId);
+
+        if (parsed.data.scope === "office") {
+          await this.sendChatHistory(client, "office", "office");
+          return;
+        }
+        if (parsed.data.scope === "area") {
+          await this.sendChatHistory(client, "area", player.areaId);
+          return;
+        }
+        if (parsed.data.scope === "channel") {
+          const chId = parsed.data.channelId;
+          if (!chId) return;
+          if (!this.canReadChannel(player, chId)) {
+            const err: ServerErrorPayload = {
+              code: "forbidden",
+              scope: "chat",
+              message: "You don't have access to this channel.",
+            };
+            client.send(MSG.error, err);
+            return;
+          }
+          const lookupArea = chId === "ch-general" ? "office" : chId;
+          await this.sendChatHistory(
+            client,
+            lookupArea === "office" ? "office" : "channel",
+            lookupArea,
+          );
+          return;
+        }
+        if (parsed.data.scope === "dm") {
+          const targetUserId = parsed.data.targetUserId;
+          if (!targetUserId || targetUserId === player.userId) return;
+          const key = dmAreaKey(player.userId, targetUserId);
+          await this.sendChatHistory(client, "dm", key);
+        }
+      });
+
       this.onMessage(MSG.chat, async (client, raw: unknown) => {
         const parsed = chatMessageSchema.safeParse(raw);
         if (!parsed.success) return;
@@ -1407,7 +1454,41 @@ export function createOfficeRoom(
           return;
         }
 
-        const targetArea = parsed.data.scope === "office" ? "office" : player.areaId;
+        let targetArea: string;
+        let dmTargetUserId: string | null = null;
+        let channelId: string | null = null;
+
+        if (parsed.data.scope === "office") {
+          targetArea = "office";
+        } else if (parsed.data.scope === "area") {
+          targetArea = player.areaId;
+        } else if (parsed.data.scope === "channel") {
+          const chId = parsed.data.channelId;
+          if (!chId) return;
+          if (!this.canPostChannel(player, chId)) {
+            const err: ServerErrorPayload = {
+              code: "forbidden",
+              scope: "chat",
+              message:
+                chId === ANNOUNCEMENTS_CHANNEL_ID
+                  ? "Only the office owner and admins can post in #announcements."
+                  : "You don't have permission to post in this channel.",
+            };
+            client.send(MSG.error, err);
+            console.log(
+              `chat channel denied office=${this.officeId} session=${client.sessionId} channel=${chId}`,
+            );
+            return;
+          }
+          channelId = chId;
+          targetArea = chId === "ch-general" ? "office" : chId;
+        } else {
+          const targetUserId = parsed.data.targetUserId;
+          if (!targetUserId || targetUserId === player.userId) return;
+          dmTargetUserId = targetUserId;
+          targetArea = dmAreaKey(player.userId, targetUserId);
+        }
+
         let record: ChatRecord;
         try {
           record = await this.chatStore().insertMessage({
@@ -1432,7 +1513,15 @@ export function createOfficeRoom(
         for (const recipient of this.clients) {
           const rp = this.state.players.get(recipient.sessionId);
           if (!rp) continue;
-          if (targetArea === "office" || rp.areaId === targetArea) {
+          if (dmTargetUserId) {
+            if (rp.userId === player.userId || rp.userId === dmTargetUserId) {
+              recipient.send(MSG.chatNew, record);
+            }
+          } else if (channelId) {
+            if (this.canReadChannel(rp, channelId)) {
+              recipient.send(MSG.chatNew, record);
+            }
+          } else if (targetArea === "office" || rp.areaId === targetArea) {
             recipient.send(MSG.chatNew, record);
           }
         }
@@ -1676,7 +1765,32 @@ export function createOfficeRoom(
       });
     }
 
-    private async sendChatHistory(client: Client, scope: "office" | "area", areaId: string) {
+    private canReadChannel(player: PlayerState, channelId: string): boolean {
+      if (channelId === ANNOUNCEMENTS_CHANNEL_ID || channelId === "ch-general" || channelId === "office") {
+        return true;
+      }
+      if (channelId.startsWith("ch-team-")) {
+        const slug = channelId.slice("ch-team-".length);
+        const team = this.teamsCache.find((t) => t.slug === slug);
+        if (!team) return false;
+        if (team.accessMode === "everyone") return true;
+        return player.isOwner || player.isAdmin || player.teamId === team.id;
+      }
+      return false;
+    }
+
+    private canPostChannel(player: PlayerState, channelId: string): boolean {
+      if (channelId === ANNOUNCEMENTS_CHANNEL_ID) {
+        return player.isOwner || player.isAdmin;
+      }
+      return this.canReadChannel(player, channelId);
+    }
+
+    private async sendChatHistory(
+      client: Client,
+      scope: "office" | "area" | "channel" | "dm",
+      areaId: string,
+    ) {
       const lookupArea = scope === "office" ? "office" : areaId;
       try {
         const messages = await this.chatStore().listMessages(
@@ -1728,6 +1842,7 @@ export function createOfficeRoom(
           teamId: opts.teamId ?? null,
           userId: client.sessionId,
           isOwner: false,
+          isAdmin: false,
           isAnonymous: true,
         };
       }
@@ -1750,6 +1865,7 @@ export function createOfficeRoom(
 
       const isOwner = !user.isAnonymous && this.ownerId !== null && user.userId === this.ownerId;
       const existingMember = await store.getMember(this.officeId, user.userId);
+      const isAdmin = !user.isAnonymous && existingMember?.role === "admin";
       const teams = await store.listTeams(this.officeId);
       this.teamsCache = teams;
 
@@ -1796,7 +1912,7 @@ export function createOfficeRoom(
         displayName: opts.name,
         avatarId: opts.avatarId,
         teamId: resolvedTeamId,
-        role: isOwner ? "owner" : "member",
+        role: isOwner ? "owner" : isAdmin ? "admin" : "member",
       });
 
       return {
@@ -1805,6 +1921,7 @@ export function createOfficeRoom(
         teamId: saved.teamId,
         userId: user.userId,
         isOwner,
+        isAdmin,
         isAnonymous: user.isAnonymous,
       };
     }
@@ -1868,6 +1985,7 @@ export function createOfficeRoom(
       player.avatarId = auth.avatarId;
       player.teamId = auth.teamId ?? "";
       player.isOwner = auth.isOwner;
+      player.isAdmin = auth.isAdmin;
       player.status = "free";
       player.x = spot.x;
       player.y = spot.y;
@@ -1879,6 +1997,7 @@ export function createOfficeRoom(
       client.send(MSG.officeConfig, this.buildConfigPayload());
       void this.sendChatHistory(client, "office", "office");
       void this.sendChatHistory(client, "area", player.areaId);
+      void this.sendChatHistory(client, "channel", ANNOUNCEMENTS_CHANNEL_ID);
       console.log(
         `join office=${this.officeId} session=${client.sessionId} people=${this.state.players.size}`,
       );
@@ -1916,6 +2035,7 @@ export function createOfficeRoom(
       if (motion) motion.budget = createMoveBudget(Date.now());
       void this.sendChatHistory(client, "office", "office");
       void this.sendChatHistory(client, "area", player.areaId);
+      void this.sendChatHistory(client, "channel", ANNOUNCEMENTS_CHANNEL_ID);
       console.log(`reconnect office=${this.officeId} session=${client.sessionId}`);
     }
 

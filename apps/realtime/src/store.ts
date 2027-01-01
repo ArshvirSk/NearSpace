@@ -70,7 +70,7 @@ export interface UpsertMemberInput {
   displayName: string;
   avatarId: number;
   teamId: string | null;
-  role: "owner" | "member";
+  role: "owner" | "admin" | "member";
 }
 
 export function toPublicTeam(team: TeamRecord): PublicTeamInfo {
@@ -157,7 +157,7 @@ interface MemberRow {
   display_name: string;
   avatar_id: number;
   team_id: string | null;
-  role: "owner" | "member";
+  role: "owner" | "admin" | "member";
   last_seen: string;
 }
 

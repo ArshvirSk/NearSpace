@@ -38,7 +38,7 @@ export interface MemberProfile {
   displayName: string;
   avatarId: number;
   teamId: string | null;
-  role: "owner" | "member";
+  role: "owner" | "admin" | "member";
   lastSeen: string;
 }
 
@@ -89,9 +89,35 @@ export const statusMessageSchema = z.object({
   status: statusSchema,
 });
 
+export const ANNOUNCEMENTS_CHANNEL_ID = "ch-announcements" as const;
+export const GENERAL_CHANNEL_ID = "office" as const;
+
+export function teamChannelId(slug: string): string {
+  return `ch-team-${slug}`;
+}
+
+export function dmAreaKey(userIdA: string, userIdB: string): string {
+  const [a, b] = [userIdA, userIdB].sort();
+  return `dm:${a}:${b}`;
+}
+
 export const chatMessageSchema = z.object({
-  scope: z.enum(["office", "area"]),
+  scope: z.enum(["office", "area", "channel", "dm"]),
+  channelId: z
+    .string()
+    .regex(/^[a-z0-9_-]{1,64}$/)
+    .optional(),
+  targetUserId: z.string().min(1).max(64).optional(),
   body: z.string().trim().min(1).max(CHAT_MAX_LENGTH),
+});
+
+export const chatLoadSchema = z.object({
+  scope: z.enum(["office", "area", "channel", "dm"]),
+  channelId: z
+    .string()
+    .regex(/^[a-z0-9_-]{1,64}$/)
+    .optional(),
+  targetUserId: z.string().min(1).max(64).optional(),
 });
 
 export const ownerRemoveSchema = z.object({
@@ -204,6 +230,7 @@ export const MSG = {
   moveCorrect: "move:correct",
   status: "status",
   chat: "chat",
+  chatLoad: "chat:load",
   chatNew: "chat:new",
   chatHistory: "chat:history",
   mediaToken: "media:token",
@@ -322,7 +349,7 @@ export interface ChatRecord {
 }
 
 export interface ChatHistoryPayload {
-  scope: "office" | "area";
+  scope: "office" | "area" | "channel" | "dm";
   areaId: string;
   messages: ChatRecord[];
 }
@@ -394,6 +421,7 @@ export type ProfileUpdateMessage = z.infer<typeof profileUpdateSchema>;
 export type MoveMessage = z.infer<typeof moveMessageSchema>;
 export type StatusMessage = z.infer<typeof statusMessageSchema>;
 export type ChatMessage = z.infer<typeof chatMessageSchema>;
+export type ChatLoadMessage = z.infer<typeof chatLoadSchema>;
 export type OwnerRemoveMessage = z.infer<typeof ownerRemoveSchema>;
 export type OwnerTeamCreateMessage = z.infer<typeof ownerTeamCreateSchema>;
 export type OwnerTeamUpdateMessage = z.infer<typeof ownerTeamUpdateSchema>;
