@@ -12,10 +12,11 @@ import {
   type FloorTheme,
   type TemplateId,
 } from "@nearspace/shared";
+import { ArrowLeft, Check } from "lucide-react";
+import { AccountMenu } from "@/components/AccountMenu";
 import { createBrowserSupabase } from "@/lib/supabase/client";
 import { MapPreview } from "@/components/ui/MapPreview";
-import { ThemeToggle } from "@/components/ui/ThemeProvider";
-import { Badge, Button, Card, Input } from "@/components/ui/primitives";
+import { Badge, Button, Card, Input, ThemeToggle } from "@/components/ui";
 
 const TEMPLATE_LIST: TemplateId[] = ["studio", "company", "campus"];
 const FLOOR_THEME_LIST: FloorTheme[] = ["warm", "slate", "studio"];
@@ -37,9 +38,10 @@ interface DraftTeam {
 
 interface CreateOfficeWizardProps {
   ownerId: string;
+  ownerEmail?: string | null;
 }
 
-export function CreateOfficeWizard({ ownerId }: CreateOfficeWizardProps) {
+export function CreateOfficeWizard({ ownerId, ownerEmail = null }: CreateOfficeWizardProps) {
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [name, setName] = useState("");
   const [floorTheme, setFloorTheme] = useState<FloorTheme>("warm");
@@ -195,17 +197,23 @@ export function CreateOfficeWizard({ ownerId }: CreateOfficeWizardProps) {
 
   return (
     <div className="min-h-screen bg-bg text-fg">
-      <header className="mx-auto flex max-w-4xl items-center justify-between gap-4 px-6 py-4">
-        <Link
-          href="/dashboard"
-          className="text-xs font-medium text-muted hover:text-fg hover:underline"
-        >
-          ← Back to dashboard
-        </Link>
-        <ThemeToggle compact />
+      <header className="border-b border-border bg-surface/80 backdrop-blur-md">
+        <div className="mx-auto flex max-w-4xl items-center justify-between gap-4 px-6 py-3.5">
+          <Link
+            href="/dashboard"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-muted transition hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" aria-hidden />
+            Back to dashboard
+          </Link>
+          <div className="flex items-center gap-3">
+            <ThemeToggle compact />
+            <AccountMenu initialEmail={ownerEmail} />
+          </div>
+        </div>
       </header>
 
-      <main className="mx-auto flex max-w-4xl flex-col gap-6 px-6 pb-16 pt-2">
+      <main className="mx-auto flex max-w-4xl flex-col gap-6 px-6 pb-16 pt-8">
         <div className="flex flex-col gap-3">
           <h1 className="text-2xl font-semibold tracking-tight">Create a new office</h1>
           {/* Stepper */}
@@ -217,15 +225,15 @@ export function CreateOfficeWizard({ ownerId }: CreateOfficeWizardProps) {
                 <li
                   key={s.n}
                   aria-current={active ? "step" : undefined}
-                  className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 font-medium ${
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-medium ${
                     active
                       ? "border-accent bg-accent-soft text-accent"
                       : done
-                        ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                        ? "border-success/30 bg-success-soft text-success"
                         : "border-border bg-surface text-muted"
                   }`}
                 >
-                  <span>{done ? "✓" : s.n}</span>
+                  <span>{done ? <Check className="h-3 w-3" /> : s.n}</span>
                   <span>{s.label}</span>
                 </li>
               );

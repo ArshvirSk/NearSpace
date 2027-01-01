@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import {
   TEMPLATE_DEFINITIONS,
   generateInviteCode,
@@ -10,11 +9,21 @@ import {
   type LayoutConfig,
   type TemplateId,
 } from "@nearspace/shared";
+import {
+  Check,
+  Copy,
+  ExternalLink,
+  MoreHorizontal,
+  Play,
+  Plus,
+  RotateCcw,
+  Trash2,
+} from "lucide-react";
+import { AccountMenu } from "@/components/AccountMenu";
 import { getPublicEnv, realtimeHttpBaseUrl } from "@/lib/env";
 import { createBrowserSupabase } from "@/lib/supabase/client";
 import { MapPreview } from "@/components/ui/MapPreview";
-import { ThemeToggle } from "@/components/ui/ThemeProvider";
-import { Badge, Button, Card, Dialog } from "@/components/ui/primitives";
+import { Badge, Button, Card, Dialog, Menu, ThemeToggle } from "@/components/ui";
 
 export interface OwnerOfficeRow {
   id: string;
@@ -35,12 +44,10 @@ interface DashboardClientProps {
 }
 
 export function DashboardClient({ ownerId, ownerEmail, initialOffices }: DashboardClientProps) {
-  const router = useRouter();
   const [offices, setOffices] = useState<OwnerOfficeRow[]>(initialOffices);
   const [onlineCounts, setOnlineCounts] = useState<Record<string, number>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [menuOfficeId, setMenuOfficeId] = useState<string | null>(null);
   const [confirmAction, setConfirmAction] = useState<{
     kind: "reset" | "delete";
     office: OwnerOfficeRow;
@@ -120,7 +127,6 @@ export function DashboardClient({ ownerId, ownerEmail, initialOffices }: Dashboa
     if (!supabase) return;
     setBusyId(office.id);
     setConfirmAction(null);
-    setMenuOfficeId(null);
     setError(null);
     const { error: err } =
       kind === "reset"
@@ -146,32 +152,22 @@ export function DashboardClient({ ownerId, ownerEmail, initialOffices }: Dashboa
     }
   }
 
-  async function signOut() {
-    const supabase = createBrowserSupabase();
-    if (supabase) await supabase.auth.signOut();
-    router.push("/");
-    router.refresh();
-  }
-
   return (
     <div className="min-h-screen bg-bg text-fg">
-      <header className="border-b border-border bg-surface/70 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-4">
-          <div className="flex items-center gap-4">
-            <Link href="/" className="flex items-center gap-2 text-sm font-semibold tracking-tight">
-              <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-accent text-xs font-bold text-accent-fg">
-                N
-              </span>
-              <span>Nearspace</span>
-            </Link>
-            <span className="text-border-strong">/</span>
-            <span className="text-xs text-muted">{ownerEmail}</span>
-          </div>
+      <header className="border-b border-border bg-surface/80 backdrop-blur-md">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-3.5">
+          <Link
+            href="/"
+            className="flex items-center gap-2 text-sm font-semibold tracking-tight text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            <span className="inline-flex h-7 w-7 items-center justify-center rounded-[var(--radius-sm)] bg-accent text-xs font-bold text-accent-fg shadow-[var(--shadow-sm)]">
+              N
+            </span>
+            <span>Nearspace</span>
+          </Link>
           <div className="flex items-center gap-3">
             <ThemeToggle compact />
-            <Button variant="secondary" size="sm" onClick={() => void signOut()}>
-              Sign out
-            </Button>
+            <AccountMenu initialEmail={ownerEmail} />
           </div>
         </div>
       </header>
@@ -187,16 +183,18 @@ export function DashboardClient({ ownerId, ownerEmail, initialOffices }: Dashboa
           <div className="flex items-center gap-2">
             <Link
               href="/o/demo"
-              className="inline-flex items-center justify-center rounded-xl border border-border-strong bg-surface px-4 py-2 text-xs font-medium text-fg hover:bg-surface-2"
+              className="inline-flex items-center justify-center gap-1.5 rounded-[var(--radius-md)] border border-border-strong bg-surface px-3.5 py-2 text-xs font-medium text-fg shadow-[var(--shadow-sm)] transition hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             >
+              <Play className="h-3.5 w-3.5" aria-hidden />
               Open public demo
             </Link>
             <Link
               href="/dashboard/new"
               data-testid="new-office-button"
-              className="inline-flex items-center justify-center rounded-xl bg-accent px-4 py-2 text-xs font-medium text-accent-fg shadow-sm hover:opacity-90"
+              className="inline-flex items-center justify-center gap-1.5 rounded-[var(--radius-md)] bg-accent px-4 py-2 text-xs font-medium text-accent-fg shadow-[var(--shadow-sm)] transition hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             >
-              + New office
+              <Plus className="h-3.5 w-3.5" aria-hidden />
+              New office
             </Link>
           </div>
         </div>
@@ -237,7 +235,6 @@ export function DashboardClient({ ownerId, ownerEmail, initialOffices }: Dashboa
               const tpl = TEMPLATE_DEFINITIONS[tplId];
               const floor: FloorTheme =
                 o.floor_theme === "slate" || o.floor_theme === "studio" ? o.floor_theme : "warm";
-              const menuOpen = menuOfficeId === o.id;
 
               return (
                 <Card
@@ -256,55 +253,43 @@ export function DashboardClient({ ownerId, ownerEmail, initialOffices }: Dashboa
                         <h2 className="truncate text-base font-semibold">{o.name}</h2>
                         <p className="mt-0.5 truncate text-xs text-muted">{link}</p>
                       </div>
-                      <div className="relative">
-                        <button
-                          type="button"
-                          aria-label={`More actions for ${o.name}`}
-                          aria-expanded={menuOpen}
-                          onClick={() => setMenuOfficeId(menuOpen ? null : o.id)}
-                          className="rounded-lg border border-border px-2 py-1 text-xs text-muted hover:bg-surface-2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                        >
-                          ⋯
-                        </button>
-                        {menuOpen && (
-                          <div
-                            role="menu"
-                            className="absolute right-0 top-9 z-20 flex w-44 flex-col overflow-hidden rounded-xl border border-border-strong bg-surface p-1 text-xs shadow-xl"
+                      <Menu
+                        align="right"
+                        label={`Actions for ${o.name}`}
+                        items={[
+                          {
+                            id: "reset",
+                            label: "Reset invite link",
+                            icon: <RotateCcw className="h-3.5 w-3.5" />,
+                            disabled: busy,
+                            onSelect: () => setConfirmAction({ kind: "reset", office: o }),
+                          },
+                          {
+                            id: "delete",
+                            label: "Delete office",
+                            icon: <Trash2 className="h-3.5 w-3.5" />,
+                            tone: "danger",
+                            disabled: busy,
+                            onSelect: () => setConfirmAction({ kind: "delete", office: o }),
+                          },
+                        ]}
+                        trigger={
+                          <button
+                            type="button"
+                            aria-label={`More actions for ${o.name}`}
+                            className="flex h-8 w-8 items-center justify-center rounded-[var(--radius-sm)] border border-border text-muted transition hover:bg-surface-2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                           >
-                            <button
-                              type="button"
-                              role="menuitem"
-                              disabled={busy}
-                              onClick={() => {
-                                setMenuOfficeId(null);
-                                setConfirmAction({ kind: "reset", office: o });
-                              }}
-                              className="rounded-lg px-3 py-2 text-left hover:bg-surface-2 disabled:opacity-40"
-                            >
-                              Reset invite link
-                            </button>
-                            <button
-                              type="button"
-                              role="menuitem"
-                              disabled={busy}
-                              onClick={() => {
-                                setMenuOfficeId(null);
-                                setConfirmAction({ kind: "delete", office: o });
-                              }}
-                              className="rounded-lg px-3 py-2 text-left text-danger hover:bg-danger/10 disabled:opacity-40"
-                            >
-                              Delete office
-                            </button>
-                          </div>
-                        )}
-                      </div>
+                            <MoreHorizontal className="h-4 w-4" />
+                          </button>
+                        }
+                      />
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5">
                       <Badge tone={online > 0 ? "success" : "neutral"}>
                         <span
                           className={`h-1.5 w-1.5 rounded-full ${
-                            online > 0 ? "bg-emerald-500" : "bg-muted"
+                            online > 0 ? "bg-success" : "bg-muted"
                           }`}
                         />
                         {online} online
@@ -321,16 +306,28 @@ export function DashboardClient({ ownerId, ownerEmail, initialOffices }: Dashboa
                   <div className="flex items-center gap-2 pt-1 text-xs">
                     <Link
                       href={`/o/${o.invite_code}`}
-                      className="flex-1 rounded-xl bg-accent px-3 py-2 text-center font-medium text-accent-fg hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-[var(--radius-md)] bg-accent px-3 py-2 font-medium text-accent-fg shadow-[var(--shadow-sm)] transition hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                     >
+                      <ExternalLink className="h-3.5 w-3.5" aria-hidden />
                       Open
                     </Link>
                     <Button
                       variant="secondary"
                       size="sm"
+                      className="gap-1.5"
                       onClick={() => void copyLink(o.id, o.invite_code)}
                     >
-                      {copiedId === o.id ? "Copied!" : "Copy link"}
+                      {copiedId === o.id ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 text-success" aria-hidden />
+                          Copied
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5" aria-hidden />
+                          Copy link
+                        </>
+                      )}
                     </Button>
                   </div>
                 </Card>

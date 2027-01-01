@@ -38,6 +38,7 @@ import {
   type TemplateId,
   type WaveReceivedPayload,
 } from "@nearspace/shared";
+import { AccountMenu } from "@/components/AccountMenu";
 import { DeviceCheck } from "@/components/DeviceCheck";
 import { ManageOfficeModal } from "@/components/ManageOfficeModal";
 import { Minimap } from "@/components/Minimap";
@@ -53,10 +54,11 @@ import { ProfileModal } from "@/components/ProfileModal";
 import { ScreenShareView } from "@/components/ScreenShareView";
 import { SmallScreenGuard } from "@/components/SmallScreenGuard";
 import { SelfViewTile, VideoTiles } from "@/components/VideoTiles";
-import { ArrowLeft, Users } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Clock, LogOut, ShieldAlert, Users } from "lucide-react";
 import {
   Badge,
   Button,
+  Card,
   Dialog,
   Input,
   Select,
@@ -66,6 +68,7 @@ import {
   type ToastItem,
   type ToastTone,
 } from "@/components/ui";
+import { recordRecentOffice } from "@/lib/recentOffices";
 import { createBus, type GameBus, type HudInfo, type MapContextMenuPayload } from "@/game/events";
 import { MapContextMenu, type ContextMenuItem } from "@/components/MapContextMenu";
 import { getPublicEnv, realtimeHttpBaseUrl } from "@/lib/env";
@@ -384,15 +387,66 @@ export function OfficeClient({ inviteCode }: OfficeClientProps) {
     return (
       <>
         <SmallScreenGuard />
-        <main className="mx-auto flex min-h-screen max-w-md flex-col items-start justify-center gap-4 p-6">
-          <h1 className="text-2xl font-semibold">Can&apos;t open office</h1>
-          <p role="alert" className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm">
-            {inviteError}
-          </p>
-          <Link href="/" className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white">
-            Back home
-          </Link>
-        </main>
+        <div className="flex min-h-screen flex-col bg-bg text-fg">
+          <header className="border-b border-border bg-surface/80 backdrop-blur-md">
+            <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-6 py-3.5">
+              <Link
+                href="/"
+                className="flex items-center gap-2 text-sm font-semibold tracking-tight text-fg"
+              >
+                <span className="inline-flex h-7 w-7 items-center justify-center rounded-[var(--radius-sm)] bg-accent text-xs font-bold text-accent-fg">
+                  N
+                </span>
+                <span>Nearspace</span>
+              </Link>
+              <div className="flex items-center gap-3">
+                <ThemeToggle compact />
+                <AccountMenu />
+              </div>
+            </div>
+          </header>
+          <main className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-6 py-12">
+            <Card className="flex flex-col gap-4 p-6">
+              <div className="flex items-center gap-3">
+                <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-danger-soft text-danger">
+                  <AlertTriangle className="h-5 w-5" aria-hidden />
+                </span>
+                <div>
+                  <h1 className="text-lg font-semibold text-fg">Can&apos;t open office</h1>
+                  <p className="text-xs text-muted">
+                    This invite link may have expired or been reset.
+                  </p>
+                </div>
+              </div>
+              <p
+                role="alert"
+                className="rounded-[var(--radius-md)] border border-danger/30 bg-danger-soft px-3.5 py-2.5 text-xs text-danger"
+              >
+                {inviteError}
+              </p>
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <Link
+                  href="/o/demo"
+                  className="inline-flex items-center justify-center rounded-[var(--radius-md)] bg-accent px-4 py-2 text-xs font-medium text-accent-fg shadow-[var(--shadow-sm)] transition hover:bg-accent-hover"
+                >
+                  Try the demo
+                </Link>
+                <Link
+                  href="/dashboard"
+                  className="inline-flex items-center justify-center rounded-[var(--radius-md)] border border-border-strong bg-surface px-4 py-2 text-xs font-medium text-fg transition hover:bg-surface-2"
+                >
+                  My offices
+                </Link>
+                <Link
+                  href="/"
+                  className="inline-flex items-center justify-center rounded-[var(--radius-md)] px-3 py-2 text-xs font-medium text-muted transition hover:bg-surface-2 hover:text-fg"
+                >
+                  Back home
+                </Link>
+              </div>
+            </Card>
+          </main>
+        </div>
       </>
     );
   }
@@ -403,9 +457,9 @@ export function OfficeClient({ inviteCode }: OfficeClientProps) {
         <SmallScreenGuard />
         <main
           role="status"
-          className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center gap-3 p-6 text-sm text-muted"
+          className="flex min-h-screen flex-col items-center justify-center gap-3 bg-bg p-6 text-sm text-muted"
         >
-          <div className="h-6 w-6 animate-spin rounded-full border-2 border-current/25 border-t-accent" />
+          <div className="h-6 w-6 animate-spin rounded-full border-2 border-border-strong border-t-accent" />
           <span>Loading office…</span>
         </main>
       </>
@@ -416,15 +470,30 @@ export function OfficeClient({ inviteCode }: OfficeClientProps) {
     return (
       <>
         <SmallScreenGuard />
-        <main className="mx-auto flex min-h-screen max-w-md flex-col items-start justify-center gap-4 p-6">
-          <h1 className="text-2xl font-semibold">Removed from {resolved.name}</h1>
-          <p role="alert" className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm">
-            {phase.reason}
-          </p>
-          <Link href="/" className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white">
-            Back home
-          </Link>
-        </main>
+        <div className="flex min-h-screen flex-col items-center justify-center bg-bg p-6 text-fg">
+          <Card className="flex w-full max-w-md flex-col gap-4 p-6">
+            <div className="flex items-center gap-3">
+              <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-danger-soft text-danger">
+                <ShieldAlert className="h-5 w-5" aria-hidden />
+              </span>
+              <h1 className="text-lg font-semibold">Removed from {resolved.name}</h1>
+            </div>
+            <p
+              role="alert"
+              className="rounded-[var(--radius-md)] border border-danger/30 bg-danger-soft px-3.5 py-2.5 text-xs text-danger"
+            >
+              {phase.reason}
+            </p>
+            <div className="flex gap-2">
+              <Link
+                href="/"
+                className="inline-flex items-center justify-center rounded-[var(--radius-md)] bg-accent px-4 py-2 text-xs font-medium text-accent-fg transition hover:bg-accent-hover"
+              >
+                Back home
+              </Link>
+            </div>
+          </Card>
+        </div>
       </>
     );
   }
@@ -433,31 +502,40 @@ export function OfficeClient({ inviteCode }: OfficeClientProps) {
     return (
       <>
         <SmallScreenGuard />
-        <main
+        <div
           data-testid="idle-screen"
-          className="mx-auto flex min-h-screen max-w-md flex-col items-start justify-center gap-4 p-6"
+          className="flex min-h-screen flex-col items-center justify-center bg-bg p-6 text-fg"
         >
-          <h1 className="text-2xl font-semibold">Still there?</h1>
-          <p role="status" className="text-sm text-muted">
-            {phase.reason}
-          </p>
-          <div className="flex gap-3">
-            <button
-              type="button"
-              data-testid="rejoin-button"
-              onClick={() => void performJoin()}
-              className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white"
-            >
-              Rejoin
-            </button>
-            <Link
-              href="/"
-              className="rounded-lg border border-current/25 px-4 py-2 text-sm font-medium hover:bg-current/5"
-            >
-              Back home
-            </Link>
-          </div>
-        </main>
+          <Card className="flex w-full max-w-md flex-col gap-4 p-6">
+            <div className="flex items-center gap-3">
+              <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-warning-soft text-warning">
+                <Clock className="h-5 w-5" aria-hidden />
+              </span>
+              <div>
+                <h1 className="text-lg font-semibold">Still there?</h1>
+                <p role="status" className="text-xs text-muted">
+                  {phase.reason}
+                </p>
+              </div>
+            </div>
+            <div className="flex gap-2">
+              <Button
+                variant="primary"
+                size="sm"
+                data-testid="rejoin-button"
+                onClick={() => void performJoin()}
+              >
+                Rejoin
+              </Button>
+              <Link
+                href="/"
+                className="inline-flex items-center justify-center rounded-[var(--radius-md)] border border-border-strong bg-surface px-4 py-2 text-xs font-medium text-fg transition hover:bg-surface-2"
+              >
+                Back home
+              </Link>
+            </div>
+          </Card>
+        </div>
       </>
     );
   }
@@ -493,33 +571,38 @@ export function OfficeClient({ inviteCode }: OfficeClientProps) {
     return (
       <>
         <SmallScreenGuard />
-        <main className="mx-auto flex min-h-screen max-w-md flex-col items-start justify-center gap-4 p-6">
-          <h1 className="text-2xl font-semibold">You left {resolved.name}</h1>
-          <p role="status" className="text-sm text-muted">
-            You left the office. Your profile is saved if you want to jump back in.
-          </p>
-          <div className="flex flex-wrap gap-3">
-            <button
-              type="button"
-              onClick={() => void performJoin()}
-              className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:opacity-90"
-            >
-              Rejoin
-            </button>
-            <Link
-              href="/dashboard"
-              className="rounded-lg border border-current/25 px-4 py-2 text-sm font-medium hover:bg-current/5"
-            >
-              Dashboard
-            </Link>
-            <Link
-              href="/"
-              className="rounded-lg border border-current/25 px-4 py-2 text-sm font-medium hover:bg-current/5"
-            >
-              Back home
-            </Link>
-          </div>
-        </main>
+        <div className="flex min-h-screen flex-col items-center justify-center bg-bg p-6 text-fg">
+          <Card className="flex w-full max-w-md flex-col gap-4 p-6">
+            <div className="flex items-center gap-3">
+              <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-surface-2 text-fg-subtle">
+                <LogOut className="h-5 w-5" aria-hidden />
+              </span>
+              <div>
+                <h1 className="text-lg font-semibold">You left {resolved.name}</h1>
+                <p role="status" className="text-xs text-muted">
+                  Your profile is saved if you want to jump back in.
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="primary" size="sm" onClick={() => void performJoin()}>
+                Rejoin
+              </Button>
+              <Link
+                href="/dashboard"
+                className="inline-flex items-center justify-center rounded-[var(--radius-md)] border border-border-strong bg-surface px-4 py-2 text-xs font-medium text-fg transition hover:bg-surface-2"
+              >
+                My offices
+              </Link>
+              <Link
+                href="/"
+                className="inline-flex items-center justify-center rounded-[var(--radius-md)] px-3 py-2 text-xs font-medium text-muted transition hover:bg-surface-2 hover:text-fg"
+              >
+                Back home
+              </Link>
+            </div>
+          </Card>
+        </div>
       </>
     );
   }
@@ -1375,10 +1458,11 @@ function Office({
   useEffect(() => {
     const prevTitle = document.title;
     document.title = `${officeName} · Nearspace`;
+    if (inviteCode) recordRecentOffice(inviteCode, officeName);
     return () => {
       document.title = prevTitle;
     };
-  }, [officeName]);
+  }, [officeName, inviteCode]);
 
   const refreshDevices = useCallback(async () => {
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.enumerateDevices) return;

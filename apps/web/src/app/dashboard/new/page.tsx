@@ -30,5 +30,5 @@ export default async function NewOfficePage() {
     redirect("/signin");
   }
 
-  return <CreateOfficeWizard ownerId={user.id} />;
+  return <CreateOfficeWizard ownerId={user.id} ownerEmail={user.email ?? null} />;
 }
