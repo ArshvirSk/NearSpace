@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Client, type Room } from "@colyseus/sdk";
 import {
+  ASSETS,
   AVATAR_COUNT,
   AVATAR_FRAMES,
   DEMO_BOT,
@@ -116,7 +117,7 @@ function AvatarPreview({ id, size = 48 }: { id: number; size?: number }) {
         display: "inline-block",
         width: size,
         height: size,
-        backgroundImage: "url(/assets/avatars-v2.png)",
+        backgroundImage: `url(${ASSETS.avatars})`,
         backgroundSize: `${AVATAR_COUNT * AVATAR_FRAMES * 32 * scale}px ${4 * 32 * scale}px`,
         backgroundPosition: `${-id * AVATAR_FRAMES * 32 * scale}px 0`,
         imageRendering: "pixelated",

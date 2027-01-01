@@ -1,6 +1,6 @@
-import officeJson from "./map/office-v2.json";
-import studioJson from "./map/studio.json";
-import campusJson from "./map/campus.json";
+import officeJson from "../../../assets/maps/company.json";
+import studioJson from "../../../assets/maps/studio.json";
+import campusJson from "../../../assets/maps/campus.json";
 import { PLAYER_HALF_SIZE, TILE_SIZE } from "./constants";
 import { OBJECT_SPECS, type ObjectKind } from "./objects";
 import type { Direction, TemplateId } from "./protocol";

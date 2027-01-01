@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import {
+  ASSETS,
   AVATAR_COUNT,
   AVATAR_FRAMES,
   MAX_NAME_LENGTH,
@@ -18,7 +19,7 @@ function AvatarSprite({ id, size = 40 }: { id: number; size?: number }) {
         display: "inline-block",
         width: size,
         height: size,
-        backgroundImage: "url(/assets/avatars-v2.png)",
+        backgroundImage: `url(${ASSETS.avatars})`,
         backgroundSize: `${AVATAR_COUNT * AVATAR_FRAMES * 32 * scale}px ${4 * 32 * scale}px`,
         backgroundPosition: `${-id * AVATAR_FRAMES * 32 * scale}px 0`,
         imageRendering: "pixelated",

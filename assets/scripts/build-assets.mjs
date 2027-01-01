@@ -5,7 +5,7 @@
 //    16×16 grid using Kenney's palette & warm shading, then scaled 2× (nearest-neighbor).
 //  - 14 avatars (4 directions × 4 frames: idle, idle-breathe, walk-a, walk-b), 16×16 → 32×32.
 //
-// Run: node packages/shared/scripts/build-assets-v2.mjs
+// Run: node assets/scripts/build-assets.mjs (or pnpm assets:build)
 
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { deflateSync, inflateSync } from "node:zlib";
@@ -13,8 +13,9 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const KENNEY_PATH = resolve(here, "../assets/kenney-indoor/roguelikeIndoor_transparent.png");
-const OUT_DIR = resolve(here, "../../../apps/web/public/assets");
+const KENNEY_PATH = resolve(here, "../source/kenney-indoor/roguelikeIndoor_transparent.png");
+const OUT_DIR = resolve(here, "../../apps/web/public/assets");
+const TILES_META_OUT = resolve(here, "../maps/tiles.json");
 
 // ---------- Zero-dependency PNG decoder/encoder ----------
 function decodePng(buf) {
@@ -1104,12 +1105,12 @@ AVATARS.forEach((a, ai) => {
 
 mkdirSync(OUT_DIR, { recursive: true });
 writeFileSync(
-  resolve(OUT_DIR, "office-tiles-v2.png"),
+  resolve(OUT_DIR, "office-tiles.png"),
   encodePng(ATLAS_COLS * TILE_PX, ATLAS_ROWS * TILE_PX, atlasBuf),
 );
-writeFileSync(resolve(OUT_DIR, "avatars-v2.png"), encodePng(avW, avH, avBuf));
+writeFileSync(resolve(OUT_DIR, "avatars.png"), encodePng(avW, avH, avBuf));
 writeFileSync(
-  resolve(here, "../src/art/tilesV2.json"),
+  TILES_META_OUT,
   JSON.stringify(
     {
       tileSize: TILE_PX,

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { tilesV2, type FloorTheme } from "@nearspace/shared";
+import { ASSETS, tilesV2, type FloorTheme } from "@nearspace/shared";
 
 const TILE = 32;
 const MAP_W = 26;
@@ -66,11 +66,11 @@ export function SampleRoomPreview() {
         }
 
         preload() {
-          this.load.spritesheet("tilesV2", "/assets/office-tiles-v2.png", {
+          this.load.spritesheet("tilesV2", ASSETS.tileset, {
             frameWidth: TILE,
             frameHeight: TILE,
           });
-          this.load.spritesheet("avatarsV2", "/assets/avatars-v2.png", {
+          this.load.spritesheet("avatarsV2", ASSETS.avatars, {
             frameWidth: TILE,
             frameHeight: TILE,
           });

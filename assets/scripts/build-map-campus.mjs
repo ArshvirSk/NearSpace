@@ -20,10 +20,10 @@ import { buildSeatsObjectGroup } from "./seats-helper.mjs";
 import { buildObjectsObjectGroup } from "./objects-helper.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const TILES_META = JSON.parse(readFileSync(resolve(here, "../src/art/tilesV2.json"), "utf8"));
-const TILES_PNG = resolve(here, "../../../apps/web/public/assets/office-tiles-v2.png");
-const MAP_OUT = resolve(here, "../src/map/campus.json");
-const PREVIEW_OUT = resolve(here, "../../../apps/web/public/assets/map-preview-campus.png");
+const TILES_META = JSON.parse(readFileSync(resolve(here, "../maps/tiles.json"), "utf8"));
+const TILES_PNG = resolve(here, "../../apps/web/public/assets/office-tiles.png");
+const MAP_OUT = resolve(here, "../maps/campus.json");
+const PREVIEW_OUT = resolve(here, "../../apps/web/public/assets/map-preview-campus.png");
 
 const T = TILES_META.tileSize; // 32
 const W = 56;
@@ -552,7 +552,7 @@ function buildCampusMap() {
         tileheight: T,
         tilecount: TILE_COUNT,
         columns: TILES_META.cols,
-        image: "../../../../apps/web/public/assets/office-tiles-v2.png",
+        image: "../../apps/web/public/assets/office-tiles.png",
         imagewidth: TILES_META.cols * T,
         imageheight: TILES_META.rows * T,
       },

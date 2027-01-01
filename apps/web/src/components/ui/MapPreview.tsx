@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  ASSETS,
   TEMPLATE_DEFINITIONS,
   getMapForTemplate,
   resolveOfficeSlots,
@@ -16,11 +17,7 @@ const FLOOR_BG: Record<FloorTheme, string> = {
   studio: "#e5e3dc",
 };
 
-const MAP_PREVIEW_SRC: Record<TemplateId, string> = {
-  studio: "/assets/map-preview-studio.png",
-  company: "/assets/map-preview-company.png",
-  campus: "/assets/map-preview-campus.png",
-};
+const MAP_PREVIEW_SRC = ASSETS.mapPreviews;
 
 export interface MapPreviewProps {
   templateId: TemplateId;

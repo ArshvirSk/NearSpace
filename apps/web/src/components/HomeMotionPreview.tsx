@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { ASSETS } from "@nearspace/shared";
 
 /**
  * Interactive top-down office preview in motion for the Home hero.
@@ -85,7 +86,7 @@ export function HomeMotionPreview() {
       >
         {/* Real rendered Studio map */}
         <image
-          href="/assets/map-preview-studio.png"
+          href={ASSETS.mapPreviews.studio}
           x="0"
           y="0"
           width="832"

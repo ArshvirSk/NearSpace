@@ -1,3 +1,4 @@
+export * from "./assets";
 export * from "./constants";
 export * from "./objects";
 export * from "./protocol";
@@ -8,4 +9,4 @@ export * from "./proximity";
 export * from "./rateLimit";
 export * from "./state";
 export * from "./templates";
-export { default as tilesV2 } from "./art/tilesV2.json";
+export { default as tilesV2 } from "../../../assets/maps/tiles.json";

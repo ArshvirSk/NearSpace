@@ -212,9 +212,9 @@ describe("findPath", () => {
 });
 
 describe("assets", () => {
-  it("v2 avatar sheet has AVATAR_COUNT avatars of AVATAR_FRAMES frames", () => {
+  it("avatar sheet has AVATAR_COUNT avatars of AVATAR_FRAMES frames", () => {
     const png = readFileSync(
-      fileURLToPath(new URL("../../../apps/web/public/assets/avatars-v2.png", import.meta.url)),
+      fileURLToPath(new URL("../../../apps/web/public/assets/avatars.png", import.meta.url)),
     );
     expect(png.readUInt32BE(16)).toBe(AVATAR_COUNT * AVATAR_FRAMES * 32);
     expect(png.readUInt32BE(20)).toBe(4 * 32);

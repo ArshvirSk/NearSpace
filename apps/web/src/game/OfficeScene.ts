@@ -1,6 +1,7 @@
 import Phaser from "phaser";
 import type { Room } from "@colyseus/sdk";
 import {
+  ASSETS,
   AVATAR_COUNT,
   AVATAR_FRAMES,
   CONNECT_RADIUS,
@@ -235,11 +236,11 @@ export class OfficeScene extends Phaser.Scene {
   }
 
   preload() {
-    this.load.spritesheet("tilesV2", "/assets/office-tiles-v2.png", {
+    this.load.spritesheet("tilesV2", ASSETS.tileset, {
       frameWidth: TILE_SIZE,
       frameHeight: TILE_SIZE,
     });
-    this.load.spritesheet("avatarsV2", "/assets/avatars-v2.png", {
+    this.load.spritesheet("avatarsV2", ASSETS.avatars, {
       frameWidth: TILE_SIZE,
       frameHeight: TILE_SIZE,
     });

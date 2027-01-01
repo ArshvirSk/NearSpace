@@ -13,7 +13,8 @@
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",
     "test": "pnpm -r test",
-    "e2e": "pnpm --filter @nearspace/web e2e"
+    "e2e": "pnpm --filter @nearspace/web e2e",
+    "assets:build": "node assets/scripts/build-all.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.0",
