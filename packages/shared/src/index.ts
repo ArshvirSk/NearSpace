@@ -1,4 +1,5 @@
 export * from "./constants";
+export * from "./objects";
 export * from "./protocol";
 export * from "./map";
 export * from "./movement";

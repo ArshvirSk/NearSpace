@@ -10,6 +10,8 @@ import {
   MEDIA_TOKEN_RATE_MAX,
   MEDIA_TOKEN_RATE_WINDOW_MS,
   MSG,
+  OBJECT_SPECS,
+  ObjectState,
   OfficeState,
   PlayerState,
   RECONNECT_WINDOW_S,
@@ -29,6 +31,7 @@ import {
   knockRespondSchema,
   mediaTokenRequestSchema,
   moveMessageSchema,
+  objectInteractSchema,
   ownerAssignTeamSchema,
   ownerEntrySetSchema,
   ownerRemoveSchema,
@@ -56,6 +59,7 @@ import {
   type LayoutConfig,
   type MoveBudget,
   type MoveCorrection,
+  type ObjectDeniedPayload,
   type OfficeConfigPayload,
   type OfficeMap,
   type ProfileUpdatedPayload,
@@ -174,6 +178,10 @@ export function createOfficeRoom(
     >();
     private knockSeq = 1;
     private emoteTimers = new Map<string, ReturnType<typeof setTimeout>>();
+    private objectCooldowns = new Map<string, number>();
+    private objectLockTimers = new Map<string, ReturnType<typeof setTimeout>>();
+    private heldItemTimers = new Map<string, ReturnType<typeof setTimeout>>();
+    private petHappyUntil = 0;
     private tokenLimiter = new RateLimiter(MEDIA_TOKEN_RATE_MAX, MEDIA_TOKEN_RATE_WINDOW_MS);
     private chatLimiter = new RateLimiter(CHAT_RATE_MAX, CHAT_RATE_WINDOW_MS);
     /** Tracks which LiveKit area each session currently holds a token for, so we can evict on leave. */
@@ -336,6 +344,37 @@ export function createOfficeRoom(
       }
     }
 
+    private initMapObjects() {
+      const map = this.currentMap();
+      for (const def of map.objects) {
+        if (this.state.objects.has(def.id)) continue;
+        const st = new ObjectState();
+        st.id = def.id;
+        st.kind = def.kind;
+        st.toggled = def.kind === "lamp";
+        st.x = def.x;
+        st.y = def.y;
+        st.mood = "walk";
+        st.note =
+          def.kind === "whiteboard" ? `${def.label}\n\n• Add shared notes for the team.` : "";
+        this.state.objects.set(def.id, st);
+      }
+    }
+
+    private releaseObjectLocksFor(sessionId: string) {
+      for (const [id, st] of this.state.objects.entries()) {
+        if (st.lockedBy === sessionId) {
+          st.lockedBy = "";
+          st.lockedByName = "";
+          const timer = this.objectLockTimers.get(id);
+          if (timer) {
+            clearTimeout(timer);
+            this.objectLockTimers.delete(id);
+          }
+        }
+      }
+    }
+
     override onCreate(options?: OfficeRoomCreateOptions) {
       if (options?.roomId) this.roomId = options.roomId;
       this.officeId = options?.officeId ?? this.roomId;
@@ -348,6 +387,41 @@ export function createOfficeRoom(
       if (typeof options?.maxPeople === "number") {
         this.maxClients = Math.max(1, Math.min(MAX_PEOPLE_HARD_CAP, options.maxPeople));
       }
+      this.initMapObjects();
+
+      // Gentle server-driven Office Pet AI (wanders near its lounge home, occasionally naps)
+      this.clock.setInterval(() => {
+        const pet = this.state.objects.get("pet-mochi");
+        const map = this.currentMap();
+        const home = map.objects.find((o) => o.id === "pet-mochi");
+        if (!pet || !home) return;
+        if (Date.now() < this.petHappyUntil) return;
+        if (Math.random() < 0.28) {
+          pet.mood = "sleep";
+          return;
+        }
+        pet.mood = "walk";
+        const dirs = [
+          [32, 0],
+          [-32, 0],
+          [0, 32],
+          [0, -32],
+          [32, 32],
+          [-32, 32],
+          [32, -32],
+          [-32, -32],
+        ] as const;
+        for (let tries = 0; tries < 6; tries++) {
+          const [dx, dy] = dirs[Math.floor(Math.random() * dirs.length)]!;
+          const nx = pet.x + dx;
+          const ny = pet.y + dy;
+          if (Math.hypot(nx - home.x, ny - home.y) <= 135 && !isBoxBlocked(map, nx, ny)) {
+            pet.x = nx;
+            pet.y = ny;
+            break;
+          }
+        }
+      }, 2800);
       if (this.isDemo) {
         void this.pruneDemoChat();
         this.clock.setInterval(
@@ -1101,6 +1175,117 @@ export function createOfficeRoom(
         this.releaseSeat(client.sessionId, true);
       });
 
+      this.onMessage(MSG.objectInteract, (client, raw: unknown) => {
+        const parsed = objectInteractSchema.safeParse(raw);
+        if (!parsed.success) return;
+        const player = this.state.players.get(client.sessionId);
+        if (!player) return;
+        this.touch(client.sessionId);
+
+        const { objectId, action, payload } = parsed.data;
+        const map = this.currentMap();
+        const def = map.objects.find((o) => o.id === objectId);
+        const st = this.state.objects.get(objectId);
+        if (!def || !st) {
+          const denied: ObjectDeniedPayload = { objectId, reason: "not_found" };
+          client.send(MSG.objectDenied, denied);
+          return;
+        }
+        const spec = OBJECT_SPECS[def.kind];
+
+        if (action !== "update_note") {
+          const dLive = Math.hypot(player.x - st.x, player.y - st.y);
+          const dApproach = Math.hypot(player.x - def.approachX, player.y - def.approachY);
+          if (Math.min(dLive, dApproach) > spec.maxDistancePx) {
+            const denied: ObjectDeniedPayload = { objectId, reason: "too_far" };
+            client.send(MSG.objectDenied, denied);
+            return;
+          }
+        }
+
+        // Atomic single-user lock check
+        if (spec.singleUser && st.lockedBy && st.lockedBy !== client.sessionId) {
+          const denied: ObjectDeniedPayload = {
+            objectId,
+            reason: "busy",
+            holderName: st.lockedByName || undefined,
+          };
+          client.send(MSG.objectDenied, denied);
+          return;
+        }
+
+        // Cooldown check
+        const now = Date.now();
+        if (spec.cooldownMs > 0 && action !== "update_note") {
+          const nextAllowed = this.objectCooldowns.get(objectId) ?? 0;
+          if (now < nextAllowed) {
+            const denied: ObjectDeniedPayload = { objectId, reason: "cooldown" };
+            client.send(MSG.objectDenied, denied);
+            return;
+          }
+          this.objectCooldowns.set(objectId, now + spec.cooldownMs);
+        }
+
+        // Acquire exclusive lock if singleUser
+        if (spec.singleUser && spec.lockDurationMs > 0) {
+          st.lockedBy = client.sessionId;
+          st.lockedByName = player.name;
+          const prevT = this.objectLockTimers.get(objectId);
+          if (prevT) clearTimeout(prevT);
+          this.objectLockTimers.set(
+            objectId,
+            setTimeout(() => {
+              const cur = this.state.objects.get(objectId);
+              if (cur && cur.lockedBy === client.sessionId) {
+                cur.lockedBy = "";
+                cur.lockedByName = "";
+              }
+              this.objectLockTimers.delete(objectId);
+            }, spec.lockDurationMs),
+          );
+        }
+
+        if (def.kind === "coffee_machine" && action === "brew") {
+          player.heldItem = "coffee";
+          player.posture = "coffee";
+          st.seq += 1;
+          const prevHold = this.heldItemTimers.get(client.sessionId);
+          if (prevHold) clearTimeout(prevHold);
+          this.heldItemTimers.set(
+            client.sessionId,
+            setTimeout(
+              () => {
+                const p = this.state.players.get(client.sessionId);
+                if (p && p.heldItem === "coffee") p.heldItem = "";
+                this.heldItemTimers.delete(client.sessionId);
+              },
+              3 * 60 * 1000,
+            ),
+          );
+        } else if (def.kind === "lamp" && action === "toggle") {
+          st.toggled = !st.toggled;
+          st.seq += 1;
+        } else if (def.kind === "whiteboard" && action === "update_note") {
+          st.note = (payload ?? "").slice(0, 2000);
+          st.seq += 1;
+        } else if (def.kind === "pet" && action === "pet") {
+          st.mood = "happy";
+          st.seq += 1;
+          this.petHappyUntil = Date.now() + 4000;
+        } else if (def.kind === "water_cooler" && action === "sip") {
+          player.heldItem = "water";
+          st.seq += 1;
+        } else if (def.kind === "snack_shelf" && action === "snack") {
+          player.heldItem = "snack";
+          st.seq += 1;
+        } else if (def.kind === "speaker" && action === "toggle") {
+          st.toggled = !st.toggled;
+          st.seq += 1;
+        } else if (def.kind === "gong" && action === "ring") {
+          st.seq += 1;
+        }
+      });
+
       this.onMessage(MSG.emote, (client, raw: unknown) => {
         const parsed = emoteMessageSchema.safeParse(raw);
         if (!parsed.success) return;
@@ -1656,6 +1841,7 @@ export function createOfficeRoom(
       const dropped = this.state.players.get(client.sessionId);
       if (!dropped) return;
       this.releaseSeat(client.sessionId, false);
+      this.releaseObjectLocksFor(client.sessionId);
       dropped.emote = "";
       dropped.voiceLevel = 0;
       const deferred = this.allowReconnection(client, reconnectWindowS);
@@ -1687,6 +1873,12 @@ export function createOfficeRoom(
 
     override onLeave(client: Client, code?: number) {
       this.releaseSeat(client.sessionId, false);
+      this.releaseObjectLocksFor(client.sessionId);
+      const ht = this.heldItemTimers.get(client.sessionId);
+      if (ht) {
+        clearTimeout(ht);
+        this.heldItemTimers.delete(client.sessionId);
+      }
       this.pendingReconnections.delete(client.sessionId);
       this.admittedPasses.delete(client.sessionId);
       const et = this.emoteTimers.get(client.sessionId);

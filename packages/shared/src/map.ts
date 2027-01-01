@@ -2,6 +2,7 @@ import officeJson from "./map/office-v2.json";
 import studioJson from "./map/studio.json";
 import campusJson from "./map/campus.json";
 import { PLAYER_HALF_SIZE, TILE_SIZE } from "./constants";
+import { OBJECT_SPECS, type ObjectKind } from "./objects";
 import type { Direction, TemplateId } from "./protocol";
 
 export interface Vec2 {
@@ -66,6 +67,17 @@ export interface SeatDef {
   deskTy?: number;
 }
 
+export interface MapObjectDef {
+  id: string;
+  kind: ObjectKind;
+  label: string;
+  x: number;
+  y: number;
+  approachX: number;
+  approachY: number;
+  singleUser: boolean;
+}
+
 export interface OfficeMap {
   tilesWide: number;
   tilesHigh: number;
@@ -76,6 +88,7 @@ export interface OfficeMap {
   areas: AreaRect[];
   doors: DoorRect[];
   seats: SeatDef[];
+  objects: MapObjectDef[];
   spawn: Vec2;
 }
 
@@ -90,6 +103,7 @@ export function parseOfficeMap(json: TiledMapJson): OfficeMap {
   const areas: AreaRect[] = [];
   const doors: DoorRect[] = [];
   const seats: SeatDef[] = [];
+  const objects: MapObjectDef[] = [];
   let spawn: Vec2 | undefined;
 
   for (const layer of json.layers) {
@@ -165,6 +179,24 @@ export function parseOfficeMap(json: TiledMapJson): OfficeMap {
           ...(typeof deskTx === "number" && typeof deskTy === "number" ? { deskTx, deskTy } : {}),
         });
       }
+    } else if (layer.type === "objectgroup" && layer.name === "objects") {
+      for (const o of layer.objects) {
+        const prop = (n: string) => o.properties?.find((p) => p.name === n)?.value;
+        const rawKind = String(prop("kind") ?? "lamp") as ObjectKind;
+        const spec = OBJECT_SPECS[rawKind] ?? OBJECT_SPECS.lamp;
+        const approachX = Number(prop("approachX") ?? o.x);
+        const approachY = Number(prop("approachY") ?? o.y);
+        objects.push({
+          id: String(prop("objectId") ?? o.name),
+          kind: spec.kind,
+          label: String(prop("label") ?? spec.defaultLabel),
+          x: o.x,
+          y: o.y,
+          approachX: Number.isFinite(approachX) ? approachX : o.x,
+          approachY: Number.isFinite(approachY) ? approachY : o.y,
+          singleUser: spec.singleUser,
+        });
+      }
     }
   }
   if (!spawn) throw new Error("map has no spawn point");
@@ -177,6 +209,7 @@ export function parseOfficeMap(json: TiledMapJson): OfficeMap {
     areas,
     doors,
     seats,
+    objects,
     spawn,
   };
 }
@@ -268,6 +301,39 @@ export function nearestSeat(
     if (d <= bestDist) {
       bestDist = d;
       best = s;
+    }
+  }
+  return best;
+}
+
+/** Finds an interactive object whose center is within `radius` px of `(x, y)`. */
+export function objectAt(map: OfficeMap, x: number, y: number, radius = 22): MapObjectDef | null {
+  let best: MapObjectDef | null = null;
+  let bestDist = radius;
+  for (const o of map.objects) {
+    const d = Math.hypot(o.x - x, o.y - y);
+    if (d <= bestDist) {
+      bestDist = d;
+      best = o;
+    }
+  }
+  return best;
+}
+
+/** Finds the nearest interactive object within `maxDist` px of `(x, y)`. */
+export function nearestObject(
+  map: OfficeMap,
+  x: number,
+  y: number,
+  maxDist = 76,
+): MapObjectDef | null {
+  let best: MapObjectDef | null = null;
+  let bestDist = maxDist;
+  for (const o of map.objects) {
+    const d = Math.hypot(o.x - x, o.y - y);
+    if (d <= bestDist) {
+      bestDist = d;
+      best = o;
     }
   }
   return best;

@@ -228,6 +228,8 @@ export const MSG = {
   seatClaim: "seat:claim",
   seatLeave: "seat:leave",
   seatDenied: "seat:denied",
+  objectInteract: "object:interact",
+  objectDenied: "object:denied",
   emote: "emote",
   speaking: "speaking",
   waveReceived: "wave:received",
@@ -279,6 +281,20 @@ export interface SeatDeniedPayload {
   seatId: string;
   reason: SeatDenyReason;
   occupantName?: string;
+}
+
+export const objectInteractSchema = z.object({
+  objectId: z.string().min(1).max(64),
+  action: z.string().min(1).max(32),
+  payload: z.string().max(2000).optional(),
+});
+
+export type ObjectDenyReason = "busy" | "too_far" | "cooldown" | "not_found";
+
+export interface ObjectDeniedPayload {
+  objectId: string;
+  reason: ObjectDenyReason;
+  holderName?: string;
 }
 
 export interface ProfileUpdatedPayload {
@@ -388,6 +404,7 @@ export type OwnerSpeakerSetMessage = z.infer<typeof ownerSpeakerSetSchema>;
 export type KnockRequestMessage = z.infer<typeof knockRequestSchema>;
 export type KnockRespondMessage = z.infer<typeof knockRespondSchema>;
 export type SeatClaimMessage = z.infer<typeof seatClaimSchema>;
+export type ObjectInteractMessage = z.infer<typeof objectInteractSchema>;
 export type Status = z.infer<typeof statusSchema>;
 export type Direction = z.infer<typeof directionSchema>;
 export type TemplateId = z.infer<typeof templateIdSchema>;

@@ -17,6 +17,7 @@ export const PlayerState = schema(
     isSpeaker: t.boolean().default(false),
     posture: t.string().default("stand"),
     seatId: t.string().default(""),
+    heldItem: t.string().default(""),
     emote: t.string().default(""),
     emoteSeq: t.number().default(0),
     voiceLevel: t.number().default(0),
@@ -25,6 +26,23 @@ export const PlayerState = schema(
 );
 export type PlayerState = SchemaType<typeof PlayerState>;
 
+export const ObjectState = schema(
+  {
+    id: t.string().default(""),
+    kind: t.string().default(""),
+    toggled: t.boolean().default(true),
+    lockedBy: t.string().default(""),
+    lockedByName: t.string().default(""),
+    note: t.string().default(""),
+    x: t.number().default(0),
+    y: t.number().default(0),
+    mood: t.string().default("walk"),
+    seq: t.number().default(0),
+  },
+  "ObjectState",
+);
+export type ObjectState = SchemaType<typeof ObjectState>;
+
 export const OfficeState = schema(
   {
     players: t.map(PlayerState),
@@ -32,6 +50,8 @@ export const OfficeState = schema(
     shares: t.map("string"),
     /** Maps seatId -> sessionId of the occupant (claimed atomically on the server). */
     seats: t.map("string"),
+    /** Data-driven interactive office objects (coffee, whiteboards, lamps, pet, etc.). */
+    objects: t.map(ObjectState),
   },
   "OfficeState",
 );

@@ -10,6 +10,7 @@ import {
   EMPTY_LAYOUT_CONFIG,
   MAX_NAME_LENGTH,
   MSG,
+  OBJECT_SPECS,
   OfficeState,
   RECONNECT_WINDOW_S,
   canEnterSlot,
@@ -25,6 +26,7 @@ import {
   type KnockResultPayload,
   type LayoutConfig,
   type MemberProfile,
+  type ObjectDeniedPayload,
   type OfficeConfigPayload,
   type ProfileUpdatedPayload,
   type PublicTeamInfo,
@@ -712,6 +714,11 @@ function Office({
   const [camPickerOpen, setCamPickerOpen] = useState(false);
   const [reactOpen, setReactOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [activeWhiteboard, setActiveWhiteboard] = useState<{
+    objectId: string;
+    label: string;
+  } | null>(null);
+  const [whiteboardText, setWhiteboardText] = useState("");
   const [contextMenu, setContextMenu] = useState<MapContextMenuPayload | null>(null);
   const [spotlightEnabled, setSpotlightEnabled] = useState<boolean>(() => {
     if (typeof window === "undefined") return true;
@@ -929,6 +936,11 @@ function Office({
       setSelectedPerson(null);
       setContextMenu(payload);
     });
+    const offOpenWhiteboard = bus.on("openWhiteboard", ({ objectId, label }) => {
+      const note = room.state.objects.get(objectId)?.note ?? "";
+      setWhiteboardText(note);
+      setActiveWhiteboard({ objectId, label });
+    });
 
     const handleDrop = () => {
       if (kickedRef.current) return;
@@ -1000,6 +1012,19 @@ function Office({
         showToast("Move closer to take that seat.");
       }
     });
+    const offObjDenied = room.onMessage(MSG.objectDenied, (payload: ObjectDeniedPayload) => {
+      if (payload.reason === "busy") {
+        showToast(
+          payload.holderName
+            ? `In use by ${payload.holderName}`
+            : "Someone is using that right now.",
+        );
+      } else if (payload.reason === "too_far") {
+        showToast("Move closer to use that.");
+      } else if (payload.reason === "cooldown") {
+        showToast("Give it a moment before using again.");
+      }
+    });
     const offRemoved = room.onMessage(MSG.removed, (p: RemovedPayload) => {
       kickedRef.current = true;
       onRemoved(p.reason);
@@ -1055,6 +1080,7 @@ function Office({
       offHud();
       offRestricted();
       offContextMenu();
+      offOpenWhiteboard();
       offHistory();
       offChatNew();
       offError();
@@ -1063,6 +1089,7 @@ function Office({
       offKnockIn();
       offKnockRes();
       offSeatDenied();
+      offObjDenied();
       offRemoved();
       offIdle();
       game?.destroy(true);
@@ -1224,6 +1251,18 @@ function Office({
     }
   }
 
+  // Keep open shared whiteboard text synced with live room state
+  useEffect(() => {
+    if (!activeWhiteboard) return;
+    const id = setInterval(() => {
+      const remote = room.state.objects.get(activeWhiteboard.objectId)?.note;
+      if (typeof remote === "string") {
+        setWhiteboardText((cur) => (cur === remote ? cur : remote));
+      }
+    }, 350);
+    return () => clearInterval(id);
+  }, [activeWhiteboard, room]);
+
   function getContextMenuSpec(payload: MapContextMenuPayload): {
     title: string;
     subtitle?: string;
@@ -1268,6 +1307,36 @@ function Office({
       return {
         title: "Seat",
         items: [{ id: "take-seat", label: "Take seat", hint: "E" }],
+      };
+    }
+
+    if (target.kind === "object") {
+      if (target.lockedByName) {
+        return {
+          title: target.label,
+          items: [
+            {
+              id: "obj-busy",
+              label: `In use by ${target.lockedByName}`,
+              disabled: true,
+            },
+          ],
+        };
+      }
+      const spec = OBJECT_SPECS[target.objectKind];
+      return {
+        title: target.label,
+        subtitle:
+          target.objectKind === "lamp"
+            ? target.toggled
+              ? "Currently on"
+              : "Currently off"
+            : undefined,
+        items: spec.actions.map((a) => ({
+          id: `obj:${a.id}`,
+          label: a.label,
+          hint: a.hint,
+        })),
       };
     }
 
@@ -1328,6 +1397,13 @@ function Office({
     if (target.kind === "seat") {
       if (actionId === "stand-up") bus.emit("leaveSeat", undefined);
       else if (actionId === "take-seat") bus.emit("claimSeat", target.seatId);
+      return;
+    }
+    if (target.kind === "object") {
+      if (actionId.startsWith("obj:")) {
+        const act = actionId.slice(4);
+        bus.emit("interactObject", { objectId: target.objectId, action: act });
+      }
       return;
     }
     if (target.kind === "door") {
@@ -2278,6 +2354,58 @@ function Office({
             >
               Keyboard &amp; mouse shortcuts (?)
             </button>
+          </div>
+        )}
+
+        {activeWhiteboard && (
+          <div
+            role="dialog"
+            aria-label={activeWhiteboard.label}
+            data-testid="whiteboard-modal"
+            className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setActiveWhiteboard(null);
+            }}
+          >
+            <div className="flex w-full max-w-lg flex-col gap-3 rounded-2xl border border-white/15 bg-zinc-900/95 p-5 text-white shadow-2xl">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-semibold">{activeWhiteboard.label}</h2>
+                  <p className="text-[11px] text-white/60">
+                    Shared live notes · saved per board for everyone in this office
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close whiteboard"
+                  onClick={() => setActiveWhiteboard(null)}
+                  className="rounded-lg px-2 py-1 text-xs text-white/70 hover:bg-white/10"
+                >
+                  Close
+                </button>
+              </div>
+              <textarea
+                data-testid="whiteboard-textarea"
+                rows={10}
+                maxLength={2000}
+                value={whiteboardText}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setWhiteboardText(val);
+                  room.send(MSG.objectInteract, {
+                    objectId: activeWhiteboard.objectId,
+                    action: "update_note",
+                    payload: val,
+                  });
+                }}
+                placeholder="Write notes, action items, or meeting links…"
+                className="w-full resize-none rounded-xl border border-white/15 bg-zinc-950/80 p-3 font-mono text-xs text-white placeholder:text-white/35 focus:border-accent focus:outline-none"
+              />
+              <div className="flex items-center justify-between text-[11px] text-white/50">
+                <span>{whiteboardText.length} / 2000 characters</span>
+                <span>Synced live</span>
+              </div>
+            </div>
           </div>
         )}
 

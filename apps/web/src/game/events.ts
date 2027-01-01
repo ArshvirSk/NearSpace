@@ -1,4 +1,4 @@
-import type { FloorTheme, OfficeConfigPayload, Vec2 } from "@nearspace/shared";
+import type { FloorTheme, ObjectKind, OfficeConfigPayload, Vec2 } from "@nearspace/shared";
 
 /** A tiny typed event bus. Phaser and React talk only through this, never by importing each other. */
 export type Handler<T> = (payload: T) => void;
@@ -66,6 +66,18 @@ export type MapContextTarget =
       y: number;
       canEnter: boolean;
       reason?: string;
+    }
+  | {
+      kind: "object";
+      objectId: string;
+      objectKind: ObjectKind;
+      label: string;
+      x: number;
+      y: number;
+      approachX: number;
+      approachY: number;
+      lockedByName: string | null;
+      toggled: boolean;
     };
 
 export interface MapContextMenuPayload {
@@ -102,6 +114,10 @@ export interface GameEvents {
   claimSeat: string;
   /** Stand up from current seat. */
   leaveSeat: undefined;
+  /** Walk to an interactive object and trigger an action. */
+  interactObject: { objectId: string; action: string };
+  /** Open the shared whiteboard UI for a specific board. */
+  openWhiteboard: { objectId: string; label: string };
   /** Custom right-click context menu on the map canvas. */
   mapContextMenu: MapContextMenuPayload;
   /** Live update of teams and template slot overrides from server. */

@@ -17,6 +17,7 @@ import { deflateSync, inflateSync } from "node:zlib";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildSeatsObjectGroup } from "./seats-helper.mjs";
+import { buildObjectsObjectGroup } from "./objects-helper.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const TILES_META = JSON.parse(readFileSync(resolve(here, "../src/art/tilesV2.json"), "utf8"));
@@ -253,7 +254,7 @@ function buildStudioMap() {
     tiledversion: "1.10.2",
     type: "map",
     version: "2.0",
-    nextlayerid: 10,
+    nextlayerid: 11,
     nextobjectid: 12,
     tilesets: [
       {
@@ -409,6 +410,23 @@ function buildStudioMap() {
             accent: "#5b4128",
           }),
         ],
+      }),
+      buildObjectsObjectGroup({
+        W,
+        H,
+        T,
+        IDX,
+        furniture,
+        walls,
+        areas: [
+          rectObj(1, "Meeting room A", 19, 1, 24, 8, {
+            areaId: "room-a",
+            private: true,
+            spaceType: "meeting_small",
+            accent: "#1d4ed8",
+          }),
+        ],
+        petTile: { tx: 13, ty: 10 },
       }),
     ],
   };
