@@ -386,6 +386,7 @@ export class OfficeScene extends Phaser.Scene {
       [tileId("CHAIR_WOOD_L") + 1, { dir: "left", isDesk: false }],
       [tileId("CHAIR_WOOD_R") + 1, { dir: "right", isDesk: false }],
     ]);
+    const upBackrestGids = new Set([tileId("CHAIR_MOD_U") + 1, tileId("CHAIR_WOOD_U") + 1]);
     for (let ty = 0; ty < H; ty++) {
       for (let tx = 0; tx < W; tx++) {
         const gid = chairsData[ty * W + tx] ?? 0;
@@ -395,6 +396,14 @@ export class OfficeScene extends Phaser.Scene {
         this.add
           .image(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, "tilesV2", gid - 1)
           .setDepth(ty * TILE_SIZE + 14);
+        // For north-facing chairs, layer the chair's own backrest in front of a seated avatar
+        // (depth ty*32+18 > seat center ty*32+16) so the person sits IN the chair, not over it.
+        if (upBackrestGids.has(gid)) {
+          this.add
+            .image(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, "tilesV2", gid - 1)
+            .setCrop(0, 18, TILE_SIZE, TILE_SIZE - 18)
+            .setDepth(ty * TILE_SIZE + 18);
+        }
       }
     }
 
@@ -1088,12 +1097,19 @@ export class OfficeScene extends Phaser.Scene {
   }
 
   private placeFigure(f: Figure, x: number, y: number, time = 0) {
-    // Feet sit on (x, y); seated posture tucks slightly lower into the chair.
-    const seatY = f.posture === "sit" || f.posture === "type" ? 3 : 0;
+    // Feet sit on (x, y); when seated, tuck lower into the cushion and hide standing legs
+    // so the avatar sits cleanly IN the chair/sofa (with backrest layered in front for UP chairs).
+    const seated = f.posture === "sit" || f.posture === "type";
+    const seatY = seated ? 2 : 0;
+    if (seated) {
+      f.sprite.setCrop(0, 0, TILE_SIZE, 24);
+    } else {
+      f.sprite.setCrop();
+    }
     const danceBounce =
       !this.reducedMotion && f.emote === "dance" ? Math.abs(Math.sin(time * 0.012)) * -5 : 0;
     const typeJitter =
-      !this.reducedMotion && f.posture === "type" ? Math.sin(time * 0.025) * 0.8 : 0;
+      !this.reducedMotion && f.posture === "type" ? Math.sin(time * 0.025) * 0.7 : 0;
     f.sprite.setPosition(x + typeJitter, y - 10 + seatY + danceBounce).setDepth(y);
     f.label.setPosition(x, y - 30 + seatY);
     f.statusDot.setPosition(x - f.label.width / 2 - 4, f.label.y - f.label.height / 2);
