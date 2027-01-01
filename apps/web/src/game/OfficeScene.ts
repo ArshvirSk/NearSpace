@@ -25,6 +25,7 @@ import {
   findPath,
   floorDataFromTemplate,
   getCatalogItem,
+  getRoomPrefab,
   isBoxBlocked,
   moveWithSlide,
   nearestObject,
@@ -34,7 +35,9 @@ import {
   resolveOfficeSlots,
   seatAt,
   slotAt,
+  stampRoomPrefab,
   tilesV2,
+  upsertTilePatch,
   zoneNameAt,
   type Direction,
   type FloorData,
@@ -179,20 +182,27 @@ export class OfficeScene extends Phaser.Scene {
   private lastFollowPathAt = 0;
 
   private floorCanvasTex?: Phaser.Textures.CanvasTexture;
+  private wallAndDoorSprites: Phaser.GameObjects.GameObject[] = [];
   private furnitureChairSprites: Phaser.GameObjects.GameObject[] = [];
   private editorActive = false;
   private editorDraft: FloorData | null = null;
-  private editorTool: "select" | "place" = "select";
+  private editorTool:
+    "select" | "place" | "paint_floor" | "draw_wall" | "erase_wall" | "place_prefab" = "select";
   private editorCatalogId: string | null = null;
   private editorRotation: Direction = "down";
   private editorColor = "default";
+  private editorFloorBrushKey = "FLOOR_WARM_A";
+  private editorWallBrushKind: "glass" | "solid" = "glass";
+  private editorPrefabId: string | null = null;
+  private editorPainting = false;
+  private editorPaintMutated = false;
   private editorSelectedIds = new Set<string>();
   private editorDraggingIds: string[] = [];
   private editorDragAnchorTx = 0;
   private editorDragAnchorTy = 0;
   private editorGridGfx?: Phaser.GameObjects.Graphics;
   private editorDraftSprites: Phaser.GameObjects.GameObject[] = [];
-  private editorGhostSprites: Phaser.GameObjects.Image[] = [];
+  private editorGhostSprites: Phaser.GameObjects.GameObject[] = [];
   private editorGhostBox?: Phaser.GameObjects.Graphics;
   private editorHoverTile: { tx: number; ty: number } | null = null;
   private floorLayerData: number[] = [];
@@ -440,8 +450,6 @@ export class OfficeScene extends Phaser.Scene {
   create() {
     const map = this.activeMap();
     const mapJson = this.activeMapJson();
-    const W = map.tilesWide;
-    const H = map.tilesHigh;
 
     // 1 & 2. Bake static floor + decor into ONE contiguous CanvasTexture so there are
     // mathematically ZERO tile seams at any zoom level.
@@ -455,67 +463,13 @@ export class OfficeScene extends Phaser.Scene {
       this.add.image(0, 0, "baked-floor").setOrigin(0, 0).setDepth(0);
     }
 
-    // 3. Y-depth sorted blocking layers: walls & furniture + soft 2.5D drop shadows (depth 1.5)
-    const dropShadows = this.add.graphics().setDepth(1.5);
-    const castDropShadow = (tx: number, ty: number) => {
-      const sx = tx * TILE_SIZE;
-      const sy = (ty + 1) * TILE_SIZE;
-      dropShadows.fillStyle(0x140f0a, 0.16);
-      dropShadows.fillRect(sx, sy, TILE_SIZE, 3);
-      dropShadows.fillStyle(0x140f0a, 0.08);
-      dropShadows.fillRect(sx, sy + 3, TILE_SIZE, 3);
-    };
-
-    const wallsData = getTileLayer(mapJson, "walls") ?? [];
-    this.wallsLayerData = wallsData;
-    const glassVGid = tileId("GLASS_V") + 1;
-    const wallCapGid = tileId("WALL_CAP") + 1;
-    for (let ty = 0; ty < H; ty++) {
-      for (let tx = 0; tx < W; tx++) {
-        const gid = wallsData[ty * W + tx] ?? 0;
-        if (gid === 0) continue;
-        const depth =
-          ty === 0
-            ? TILE_SIZE
-            : gid === wallCapGid
-              ? map.heightPx + 10
-              : gid === glassVGid
-                ? (ty + 1) * TILE_SIZE - 1
-                : (ty + 1) * TILE_SIZE;
-        this.add
-          .image(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, "tilesV2", gid - 1)
-          .setDepth(depth);
-        // Cast soft downward shadow when the tile directly south is not another wall
-        if (gid !== wallCapGid && ty + 1 < H && (wallsData[(ty + 1) * W + tx] ?? 0) === 0) {
-          castDropShadow(tx, ty);
-        }
-      }
-    }
-
+    // 3. Y-depth sorted blocking layers: walls, doors, furniture & chairs (live-rebuildable on publish)
+    this.rebuildWallsAndDoors();
     this.rebuildFurnitureAndChairs();
 
     this.reducedMotion =
       typeof window !== "undefined" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-    // 5. Animated sliding glass doors on private rooms
-    for (const d of map.doors) {
-      const tx = Math.floor(d.x / TILE_SIZE);
-      const ty = Math.floor(d.y / TILE_SIZE);
-      const left = this.add
-        .image(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, "tilesV2", tileId("DOOR_CLOSED_L"))
-        .setDepth((ty + 1) * TILE_SIZE);
-      const right = this.add
-        .image((tx + 1) * TILE_SIZE + 16, ty * TILE_SIZE + 16, "tilesV2", tileId("DOOR_CLOSED_R"))
-        .setDepth((ty + 1) * TILE_SIZE);
-      this.doors.push({
-        cx: d.x + d.width / 2,
-        cy: d.y + d.height / 2,
-        left,
-        right,
-        open: false,
-      });
-    }
 
     // 6. Crisp, unclipped zone & room signs (live-updatable when owner edits teams or slots)
     this.renderSlotSigns();
@@ -701,6 +655,30 @@ export class OfficeScene extends Phaser.Scene {
       if (this.editorActive && pointer.leftButtonDown()) {
         const tx = Math.floor(pointer.worldX / TILE_SIZE);
         const ty = Math.floor(pointer.worldY / TILE_SIZE);
+        if (
+          (this.editorTool === "paint_floor" ||
+            this.editorTool === "draw_wall" ||
+            this.editorTool === "erase_wall") &&
+          this.editorDraft
+        ) {
+          this.editorPainting = true;
+          this.editorPaintMutated = false;
+          this.applyBrushAt(tx, ty);
+          return;
+        }
+        if (this.editorTool === "place_prefab" && this.editorPrefabId && this.editorDraft) {
+          if (this.isPrefabValid(this.editorPrefabId, tx, ty)) {
+            const nextDraft = stampRoomPrefab(this.editorDraft, this.editorPrefabId, tx, ty);
+            this.editorDraft = nextDraft;
+            this.renderEditorDraft();
+            this.bus.emit("floorEditorDraftChange", {
+              draft: nextDraft,
+              selectedIds: [],
+              mutated: true,
+            });
+          }
+          return;
+        }
         if (this.editorTool === "place" && this.editorCatalogId && this.editorDraft) {
           if (this.isPlacementValid(this.editorCatalogId, tx, ty)) {
             const newObj: PlacedObject = {
@@ -781,12 +759,24 @@ export class OfficeScene extends Phaser.Scene {
         const tx = Math.floor(pointer.worldX / TILE_SIZE);
         const ty = Math.floor(pointer.worldY / TILE_SIZE);
         this.editorHoverTile = { tx, ty };
+        if (this.editorPainting && pointer.leftButtonDown()) {
+          this.applyBrushAt(tx, ty);
+          return;
+        }
         if (this.editorDraggingIds.length > 0 && pointer.leftButtonDown()) {
           this.updateEditorGroupGhost(tx - this.editorDragAnchorTx, ty - this.editorDragAnchorTy);
           return;
         }
         if (this.editorTool === "place" && this.editorCatalogId) {
           this.updateEditorGhost(tx, ty);
+        } else if (this.editorTool === "place_prefab" && this.editorPrefabId) {
+          this.updatePrefabGhost(tx, ty);
+        } else if (
+          this.editorTool === "paint_floor" ||
+          this.editorTool === "draw_wall" ||
+          this.editorTool === "erase_wall"
+        ) {
+          this.updateBrushGhost(tx, ty);
         }
       }
       if (!this.isPointerDown) {
@@ -835,6 +825,18 @@ export class OfficeScene extends Phaser.Scene {
     });
 
     const finishPointer = (pointer: Phaser.Input.Pointer, allowMove: boolean) => {
+      if (this.editorActive && this.editorPainting) {
+        this.editorPainting = false;
+        if (this.editorPaintMutated && this.editorDraft) {
+          this.editorPaintMutated = false;
+          this.bus.emit("floorEditorDraftChange", {
+            draft: this.editorDraft,
+            selectedIds: [...this.editorSelectedIds],
+            mutated: true,
+          });
+        }
+        return;
+      }
       if (this.editorActive && this.editorDraggingIds.length > 0 && this.editorDraft) {
         const dragIds = new Set(this.editorDraggingIds);
         this.editorDraggingIds = [];
@@ -1043,7 +1045,11 @@ export class OfficeScene extends Phaser.Scene {
       this.activeMapCache = null;
       this.resolvedSlots = resolveOfficeSlots(this.templateId, this.layoutConfig, this.teams);
       if (prevFloor !== cfg.layoutConfig.floorData) {
+        const nextJson = this.activeMapJson();
+        this.floorLayerData = getTileLayer(nextJson, "floor") ?? [];
+        this.decorLayerData = getTileLayer(nextJson, "decor") ?? [];
         this.bakeFloorAndDecor(this.currentTheme);
+        this.rebuildWallsAndDoors();
         this.rebuildFurnitureAndChairs();
       }
       this.renderSlotSigns();
@@ -1056,9 +1062,13 @@ export class OfficeScene extends Phaser.Scene {
       this.editorCatalogId = state.catalogId;
       this.editorRotation = state.rotation;
       this.editorColor = state.color;
+      this.editorFloorBrushKey = state.floorBrushKey ?? "FLOOR_WARM_A";
+      this.editorWallBrushKind = state.wallBrushKind ?? "glass";
+      this.editorPrefabId = state.prefabId ?? null;
       this.editorSelectedIds = new Set(state.selectedIds);
       if (!state.active) {
         this.editorDraggingIds = [];
+        this.editorPainting = false;
         this.clearEditorGrid();
         this.clearEditorDraft();
         this.clearEditorGhost();
@@ -1067,6 +1077,15 @@ export class OfficeScene extends Phaser.Scene {
         this.renderEditorDraft();
         if (state.tool === "place" && state.catalogId && this.editorHoverTile) {
           this.updateEditorGhost(this.editorHoverTile.tx, this.editorHoverTile.ty);
+        } else if (state.tool === "place_prefab" && state.prefabId && this.editorHoverTile) {
+          this.updatePrefabGhost(this.editorHoverTile.tx, this.editorHoverTile.ty);
+        } else if (
+          (state.tool === "paint_floor" ||
+            state.tool === "draw_wall" ||
+            state.tool === "erase_wall") &&
+          this.editorHoverTile
+        ) {
+          this.updateBrushGhost(this.editorHoverTile.tx, this.editorHoverTile.ty);
         } else {
           this.clearEditorGhost();
         }
@@ -1156,6 +1175,59 @@ export class OfficeScene extends Phaser.Scene {
       offHideSelf();
       offFloorEditor();
     });
+  }
+
+  private rebuildWallsAndDoors() {
+    if (!this.sys || this.sys.settings.status >= Phaser.Scenes.SHUTDOWN) return;
+    for (const obj of this.wallAndDoorSprites) obj.destroy();
+    this.wallAndDoorSprites = [];
+    this.doors = [];
+
+    const map = this.activeMap();
+    const mapJson = this.activeMapJson();
+    const W = map.tilesWide;
+    const H = map.tilesHigh;
+    const wallsData = getTileLayer(mapJson, "walls") ?? [];
+
+    const shadowGfx = this.add.graphics().setDepth(2);
+    shadowGfx.fillStyle(0x140f0a, 0.16);
+    for (let ty = 0; ty < H; ty++) {
+      for (let tx = 0; tx < W; tx++) {
+        const gid = wallsData[ty * W + tx] ?? 0;
+        if (gid === 0) continue;
+        const img = this.add
+          .image(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, "tilesV2", gid - 1)
+          .setDepth((ty + 1) * TILE_SIZE);
+        this.wallAndDoorSprites.push(img);
+        // 2.5D downward drop shadow underneath walls that sit above open floor
+        if (ty + 1 < H && (wallsData[(ty + 1) * W + tx] ?? 0) === 0) {
+          shadowGfx.fillRect(tx * TILE_SIZE, (ty + 1) * TILE_SIZE, TILE_SIZE, 5);
+        }
+      }
+    }
+    this.wallAndDoorSprites.push(shadowGfx);
+
+    const doorClosedL = tileId("DOOR_CLOSED_L");
+    const doorClosedR = tileId("DOOR_CLOSED_R");
+    for (const d of map.doors) {
+      const leftTx = Math.floor(d.x / TILE_SIZE);
+      const rightTx = leftTx + 1;
+      const ty = Math.floor(d.y / TILE_SIZE);
+      const left = this.add
+        .image(leftTx * TILE_SIZE + 16, ty * TILE_SIZE + 16, "tilesV2", doorClosedL)
+        .setDepth((ty + 1) * TILE_SIZE);
+      const right = this.add
+        .image(rightTx * TILE_SIZE + 16, ty * TILE_SIZE + 16, "tilesV2", doorClosedR)
+        .setDepth((ty + 1) * TILE_SIZE);
+      this.wallAndDoorSprites.push(left, right);
+      this.doors.push({
+        cx: (leftTx + 1) * TILE_SIZE,
+        cy: ty * TILE_SIZE + 16,
+        left,
+        right,
+        open: false,
+      });
+    }
   }
 
   private rebuildFurnitureAndChairs() {
@@ -1365,6 +1437,69 @@ export class OfficeScene extends Phaser.Scene {
   private renderEditorDraft() {
     this.clearEditorDraft();
     if (!this.editorActive || !this.editorDraft) return;
+
+    // 1. Draft tile patches (painted floor tiles, drawn walls, erased wall markers)
+    for (const patch of this.editorDraft.tilePatches) {
+      if (patch.layer === "floor" && patch.gid > 0) {
+        const img = this.add
+          .image(patch.tx * TILE_SIZE + 16, patch.ty * TILE_SIZE + 16, "tilesV2", patch.gid - 1)
+          .setAlpha(0.95)
+          .setDepth(1404);
+        this.editorDraftSprites.push(img);
+      } else if (patch.layer === "walls") {
+        if (patch.gid > 0) {
+          const img = this.add
+            .image(patch.tx * TILE_SIZE + 16, patch.ty * TILE_SIZE + 16, "tilesV2", patch.gid - 1)
+            .setAlpha(0.92)
+            .setDepth(1406);
+          this.editorDraftSprites.push(img);
+        } else {
+          // Visual indicator for erased wall
+          const g = this.add.graphics().setDepth(1406);
+          g.fillStyle(0xdc2626, 0.14);
+          g.lineStyle(1.5, 0xdc2626, 0.65);
+          const x = patch.tx * TILE_SIZE + 3;
+          const y = patch.ty * TILE_SIZE + 3;
+          const s = TILE_SIZE - 6;
+          g.fillRect(x, y, s, s);
+          g.lineBetween(x, y, x + s, y + s);
+          g.lineBetween(x + s, y, x, y + s);
+          this.editorDraftSprites.push(g);
+        }
+      }
+    }
+
+    // 2. Draft added rooms (prefabs)
+    for (const room of this.editorDraft.addedRooms) {
+      const colorNum = parseInt((room.accent || "#2563eb").replace("#", ""), 16);
+      const g = this.add.graphics().setDepth(1408);
+      g.lineStyle(2, colorNum, 0.85);
+      g.fillStyle(colorNum, 0.08);
+      g.fillRect(room.x, room.y, room.width, room.height);
+      g.strokeRect(room.x, room.y, room.width, room.height);
+      this.editorDraftSprites.push(g);
+
+      const label = this.add
+        .text(
+          room.x + room.width / 2,
+          room.y + room.height + 6,
+          room.isPrivate ? `● ${room.name} · Private` : room.name,
+          {
+            fontFamily: "system-ui, sans-serif",
+            fontSize: "9.5px",
+            fontStyle: "bold",
+            color: "#ffffff",
+            backgroundColor: "#0f172ad9",
+            padding: { x: 6, y: 2 },
+            resolution: 2,
+          },
+        )
+        .setOrigin(0.5, 0)
+        .setDepth(1425);
+      this.editorDraftSprites.push(label);
+    }
+
+    // 3. Draft placed objects
     const draggingSet = new Set(this.editorDraggingIds);
     for (const placed of this.editorDraft.placedObjects) {
       if (draggingSet.has(placed.id)) continue;
@@ -1536,6 +1671,151 @@ export class OfficeScene extends Phaser.Scene {
       item.widthTiles * TILE_SIZE - 2,
       item.heightTiles * TILE_SIZE - 2,
     );
+    this.editorGhostBox = box;
+  }
+
+  private isBrushTileValid(tx: number, ty: number): boolean {
+    const map = this.activeMap();
+    if (tx < 1 || ty < 1 || tx >= map.tilesWide - 1 || ty >= map.tilesHigh - 1) return false;
+    if (this.editorTool === "draw_wall") {
+      const spawnTx = Math.floor(map.spawn.x / TILE_SIZE);
+      const spawnTy = Math.floor(map.spawn.y / TILE_SIZE);
+      if (tx === spawnTx && ty === spawnTy) return false;
+    }
+    return true;
+  }
+
+  private applyBrushAt(tx: number, ty: number) {
+    if (!this.editorDraft || !this.isBrushTileValid(tx, ty)) return;
+    let nextPatch: { layer: "floor" | "walls"; tx: number; ty: number; gid: number } | null = null;
+    if (this.editorTool === "paint_floor") {
+      const gid = tileId(this.editorFloorBrushKey) + 1;
+      nextPatch = { layer: "floor", tx, ty, gid };
+    } else if (this.editorTool === "draw_wall") {
+      const key = this.editorWallBrushKind === "glass" ? "GLASS_H" : "WALL_MID";
+      nextPatch = { layer: "walls", tx, ty, gid: tileId(key) + 1 };
+    } else if (this.editorTool === "erase_wall") {
+      nextPatch = { layer: "walls", tx, ty, gid: 0 };
+    }
+    if (!nextPatch) return;
+    const existing = this.editorDraft.tilePatches.find(
+      (p) => p.layer === nextPatch!.layer && p.tx === tx && p.ty === ty,
+    );
+    if (existing && existing.gid === nextPatch.gid) return;
+    const nextDraft: FloorData = {
+      ...this.editorDraft,
+      tilePatches: upsertTilePatch(this.editorDraft.tilePatches, nextPatch),
+    };
+    this.editorDraft = nextDraft;
+    this.editorPaintMutated = true;
+    this.renderEditorDraft();
+  }
+
+  private updateBrushGhost(tx: number, ty: number) {
+    this.clearEditorGhost();
+    const valid = this.isBrushTileValid(tx, ty);
+    const color = !valid ? 0xdc2626 : this.editorTool === "erase_wall" ? 0xf59e0b : 0x16a34a;
+    if (valid && this.editorTool === "paint_floor") {
+      this.editorGhostSprites.push(
+        this.add
+          .image(
+            tx * TILE_SIZE + 16,
+            ty * TILE_SIZE + 16,
+            "tilesV2",
+            tileId(this.editorFloorBrushKey),
+          )
+          .setAlpha(0.75)
+          .setDepth(1430),
+      );
+    } else if (valid && this.editorTool === "draw_wall") {
+      const key = this.editorWallBrushKind === "glass" ? "GLASS_H" : "WALL_MID";
+      this.editorGhostSprites.push(
+        this.add
+          .image(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, "tilesV2", tileId(key))
+          .setAlpha(0.75)
+          .setDepth(1430),
+      );
+    }
+    const box = this.add.graphics().setDepth(1435);
+    box.lineStyle(2, color, 0.95);
+    box.fillStyle(color, 0.18);
+    box.fillRect(tx * TILE_SIZE + 1, ty * TILE_SIZE + 1, TILE_SIZE - 2, TILE_SIZE - 2);
+    box.strokeRect(tx * TILE_SIZE + 1, ty * TILE_SIZE + 1, TILE_SIZE - 2, TILE_SIZE - 2);
+    this.editorGhostBox = box;
+  }
+
+  private isPrefabValid(prefabId: string, tx: number, ty: number): boolean {
+    const spec = getRoomPrefab(prefabId);
+    if (!spec) return false;
+    const map = this.activeMap();
+    if (
+      tx < 1 ||
+      ty < 1 ||
+      tx + spec.widthTiles > map.tilesWide - 1 ||
+      ty + spec.heightTiles > map.tilesHigh - 1
+    ) {
+      return false;
+    }
+    const spawnTx = Math.floor(map.spawn.x / TILE_SIZE);
+    const spawnTy = Math.floor(map.spawn.y / TILE_SIZE);
+    if (
+      spawnTx >= tx &&
+      spawnTx < tx + spec.widthTiles &&
+      spawnTy >= ty &&
+      spawnTy < ty + spec.heightTiles
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  private updatePrefabGhost(tx: number, ty: number) {
+    this.clearEditorGhost();
+    if (!this.editorPrefabId) return;
+    const spec = getRoomPrefab(this.editorPrefabId);
+    if (!spec) return;
+    const valid = this.isPrefabValid(spec.id, tx, ty);
+    const color = valid ? 0x16a34a : 0xdc2626;
+    const box = this.add.graphics().setDepth(1435);
+    box.lineStyle(2.5, color, 0.95);
+    box.fillStyle(color, 0.16);
+    box.fillRect(
+      tx * TILE_SIZE + 1,
+      ty * TILE_SIZE + 1,
+      spec.widthTiles * TILE_SIZE - 2,
+      spec.heightTiles * TILE_SIZE - 2,
+    );
+    box.strokeRect(
+      tx * TILE_SIZE + 1,
+      ty * TILE_SIZE + 1,
+      spec.widthTiles * TILE_SIZE - 2,
+      spec.heightTiles * TILE_SIZE - 2,
+    );
+    if (spec.hasWalls) {
+      const doorOffsetX = Math.floor((spec.widthTiles - 2) / 2);
+      const doorX = (tx + doorOffsetX) * TILE_SIZE;
+      const doorY = (ty + spec.heightTiles - 1) * TILE_SIZE;
+      box.fillStyle(0xffffff, 0.55);
+      box.fillRect(doorX + 2, doorY + 4, TILE_SIZE * 2 - 4, TILE_SIZE - 8);
+    }
+    const label = this.add
+      .text(
+        (tx + spec.widthTiles / 2) * TILE_SIZE,
+        (ty + spec.heightTiles / 2) * TILE_SIZE,
+        spec.name,
+        {
+          fontFamily: "system-ui, sans-serif",
+          fontSize: "10px",
+          fontStyle: "bold",
+          color: "#ffffff",
+          backgroundColor: valid ? "#16a34ad9" : "#dc2626d9",
+          padding: { x: 6, y: 3 },
+          resolution: 2,
+        },
+      )
+      .setOrigin(0.5, 0.5)
+      .setDepth(1436);
+    this.editorGhostSprites.push(label);
     this.editorGhostBox = box;
   }
 
@@ -1769,6 +2049,32 @@ export class OfficeScene extends Phaser.Scene {
           .setDepth(1450);
         this.slotLabels.set(s.id, sign);
       }
+    }
+
+    // Labels for custom added rooms (prefabs) published in floorData
+    const addedRooms = this.layoutConfig.floorData?.addedRooms ?? [];
+    for (const r of addedRooms) {
+      const sign = this.add
+        .text(
+          r.x + r.width / 2,
+          r.y + r.height + 10,
+          r.isPrivate ? `● ${r.name} · Closed (0)` : r.name.toUpperCase(),
+          {
+            fontFamily: "system-ui, sans-serif",
+            fontSize: "9.5px",
+            fontStyle: "bold",
+            color: "#f1f5f9",
+            backgroundColor: "#0f172ab8",
+            padding: { x: 6, y: 2 },
+            resolution: 2,
+          },
+        )
+        .setOrigin(0.5, 0)
+        .setDepth(1500);
+      if (r.isPrivate) {
+        this.privateLabels.set(r.areaId, sign);
+      }
+      this.slotLabels.set(`added-${r.areaId}`, sign);
     }
 
     // De-overlap pass: guarantee no two area labels ever intersect each other.

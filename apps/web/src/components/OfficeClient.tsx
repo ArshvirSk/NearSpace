@@ -48,7 +48,7 @@ import {
 } from "@nearspace/shared";
 import { AccountMenu } from "@/components/AccountMenu";
 import { DeviceCheck } from "@/components/DeviceCheck";
-import { FloorEditorPanel } from "@/components/FloorEditorPanel";
+import { FloorEditorPanel, type FloorEditorTool } from "@/components/FloorEditorPanel";
 import { ManageOfficeModal } from "@/components/ManageOfficeModal";
 import { Minimap } from "@/components/Minimap";
 import { OfficeBottomBar } from "@/components/OfficeBottomBar";
@@ -937,10 +937,13 @@ function Office({
   const [editorHistory, setEditorHistory] = useState<FloorData[]>([]);
   const [editorHistoryIdx, setEditorHistoryIdx] = useState(-1);
   const [editorDirty, setEditorDirty] = useState(false);
-  const [editorTool, setEditorTool] = useState<"select" | "place">("select");
+  const [editorTool, setEditorTool] = useState<FloorEditorTool>("select");
   const [editorCatalogId, setEditorCatalogId] = useState<string | null>(null);
   const [editorRotation, setEditorRotation] = useState<Direction>("down");
   const [editorColor, setEditorColor] = useState<string>("rust");
+  const [editorFloorBrushKey, setEditorFloorBrushKey] = useState<string>("FLOOR_WARM_A");
+  const [editorWallBrushKind, setEditorWallBrushKind] = useState<"glass" | "solid">("glass");
+  const [editorPrefabId, setEditorPrefabId] = useState<string | null>(null);
   const [editorSelectedIds, setEditorSelectedIds] = useState<string[]>([]);
   const [editorClipboard, setEditorClipboard] = useState<PlacedObject[]>([]);
   const [editorLock, setEditorLock] = useState<EditorLockPayload | null>(null);
@@ -1305,6 +1308,9 @@ function Office({
       catalogId: editorCatalogId,
       rotation: editorRotation,
       color: editorColor,
+      floorBrushKey: editorFloorBrushKey,
+      wallBrushKind: editorWallBrushKind,
+      prefabId: editorPrefabId,
       selectedIds: editorSelectedIds,
     });
   }, [
@@ -1315,6 +1321,9 @@ function Office({
     editorCatalogId,
     editorRotation,
     editorColor,
+    editorFloorBrushKey,
+    editorWallBrushKind,
+    editorPrefabId,
     editorSelectedIds,
   ]);
 
@@ -1769,9 +1778,10 @@ function Office({
       } else if (e.key === "?") {
         setShortcutsOpen((o) => !o);
       } else if (e.key === "Escape") {
-        if (floorEditorOpen && editorTool === "place") {
+        if (floorEditorOpen && editorTool !== "select") {
           setEditorTool("select");
           setEditorCatalogId(null);
+          setEditorPrefabId(null);
           return;
         }
         setSettingsOpen(false);
@@ -2798,6 +2808,9 @@ function Office({
           catalogId={editorCatalogId}
           rotation={editorRotation}
           color={editorColor}
+          floorBrushKey={editorFloorBrushKey}
+          wallBrushKind={editorWallBrushKind}
+          prefabId={editorPrefabId}
           selectedIds={editorSelectedIds}
           canUndo={editorHistoryIdx > 0}
           canRedo={editorHistoryIdx >= 0 && editorHistoryIdx < editorHistory.length - 1}
@@ -2807,11 +2820,14 @@ function Office({
             closeFloorEditor();
             setManageOpen(true);
           }}
-          onSelectTool={(nextTool, nextCatId, nextColor, nextRot) => {
+          onSelectTool={(nextTool, nextCatId, nextColor, nextRot, opts) => {
             setEditorTool(nextTool);
             if (nextCatId !== undefined) setEditorCatalogId(nextCatId);
             if (nextColor !== undefined) setEditorColor(nextColor);
             if (nextRot !== undefined) setEditorRotation(nextRot);
+            if (opts?.floorBrushKey !== undefined) setEditorFloorBrushKey(opts.floorBrushKey);
+            if (opts?.wallBrushKind !== undefined) setEditorWallBrushKind(opts.wallBrushKind);
+            if (opts?.prefabId !== undefined) setEditorPrefabId(opts.prefabId);
           }}
           onUndo={undoEditor}
           onRedo={redoEditor}

@@ -4,7 +4,9 @@ import { useMemo, useState } from "react";
 import {
   ASSETS,
   CATALOG_ITEMS,
+  FLOOR_BRUSH_OPTIONS,
   PROP_ROW,
+  ROOM_PREFABS,
   getCatalogItem,
   tilesV2,
   type CatalogCategory,
@@ -14,11 +16,16 @@ import {
   type FloorVersion,
 } from "@nearspace/shared";
 import {
+  BrickWall,
   Clipboard,
   Copy,
+  DoorClosed,
+  Eraser,
   History,
+  LayoutGrid,
   Lock,
   MousePointer2,
+  PaintBucket,
   Redo2,
   RotateCcw,
   RotateCw,
@@ -117,6 +124,9 @@ function CatalogThumbnail({
   );
 }
 
+export type FloorEditorTool =
+  "select" | "place" | "paint_floor" | "draw_wall" | "erase_wall" | "place_prefab";
+
 interface FloorEditorPanelProps {
   open: boolean;
   draft: FloorData | null;
@@ -126,10 +136,13 @@ interface FloorEditorPanelProps {
   editorLock: EditorLockPayload | null;
   selfSessionId: string;
   versions: FloorVersion[];
-  tool: "select" | "place";
+  tool: FloorEditorTool;
   catalogId: string | null;
   rotation: Direction;
   color: string;
+  floorBrushKey: string;
+  wallBrushKind: "glass" | "solid";
+  prefabId: string | null;
   selectedIds: string[];
   canUndo: boolean;
   canRedo: boolean;
@@ -137,10 +150,15 @@ interface FloorEditorPanelProps {
   onClose: () => void;
   onOpenAreasAndTeams: () => void;
   onSelectTool: (
-    tool: "select" | "place",
+    tool: FloorEditorTool,
     catalogId?: string | null,
     color?: string,
     rotation?: Direction,
+    opts?: {
+      floorBrushKey?: string;
+      wallBrushKind?: "glass" | "solid";
+      prefabId?: string | null;
+    },
   ) => void;
   onUndo: () => void;
   onRedo: () => void;
@@ -169,6 +187,9 @@ export function FloorEditorPanel({
   catalogId,
   rotation,
   color,
+  floorBrushKey,
+  wallBrushKind,
+  prefabId,
   selectedIds,
   canUndo,
   canRedo,
@@ -189,7 +210,7 @@ export function FloorEditorPanel({
   onDiscard,
   onPublish,
 }: FloorEditorPanelProps) {
-  const [panelTab, setPanelTab] = useState<"catalog" | "history">("catalog");
+  const [panelTab, setPanelTab] = useState<"catalog" | "rooms" | "history">("catalog");
   const [category, setCategory] = useState<"all" | CatalogCategory>("all");
   const [query, setQuery] = useState("");
 
@@ -264,7 +285,7 @@ export function FloorEditorPanel({
             type="button"
             data-testid="editor-tab-catalog"
             onClick={() => setPanelTab("catalog")}
-            className={`rounded-[var(--radius-sm)] px-2.5 py-1 text-xs font-medium transition ${
+            className={`rounded-[var(--radius-sm)] px-2 py-1 text-xs font-medium transition ${
               panelTab === "catalog"
                 ? "bg-accent-soft text-accent"
                 : "text-fg-subtle hover:bg-surface-2 hover:text-fg"
@@ -274,9 +295,22 @@ export function FloorEditorPanel({
           </button>
           <button
             type="button"
+            data-testid="editor-tab-rooms"
+            onClick={() => setPanelTab("rooms")}
+            className={`flex items-center gap-1 rounded-[var(--radius-sm)] px-2 py-1 text-xs font-medium transition ${
+              panelTab === "rooms"
+                ? "bg-accent-soft text-accent"
+                : "text-fg-subtle hover:bg-surface-2 hover:text-fg"
+            }`}
+          >
+            <LayoutGrid className="h-3.5 w-3.5" />
+            Rooms
+          </button>
+          <button
+            type="button"
             data-testid="editor-tab-history"
             onClick={() => setPanelTab("history")}
-            className={`flex items-center gap-1 rounded-[var(--radius-sm)] px-2.5 py-1 text-xs font-medium transition ${
+            className={`flex items-center gap-1 rounded-[var(--radius-sm)] px-2 py-1 text-xs font-medium transition ${
               panelTab === "history"
                 ? "bg-accent-soft text-accent"
                 : "text-fg-subtle hover:bg-surface-2 hover:text-fg"
@@ -289,10 +323,10 @@ export function FloorEditorPanel({
             type="button"
             data-testid="editor-open-areas"
             onClick={onOpenAreasAndTeams}
-            className="flex items-center gap-1 rounded-[var(--radius-sm)] px-2 py-1 text-xs font-medium text-fg-subtle transition hover:bg-surface-2 hover:text-fg"
+            className="flex items-center gap-1 rounded-[var(--radius-sm)] px-1.5 py-1 text-xs font-medium text-fg-subtle transition hover:bg-surface-2 hover:text-fg"
+            title="Manage areas and teams"
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
-            Areas
           </button>
         </div>
 
@@ -338,7 +372,149 @@ export function FloorEditorPanel({
 
       {/* Body */}
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3.5 text-xs">
-        {panelTab === "history" ? (
+        {panelTab === "rooms" ? (
+          <div className="flex flex-col gap-4" data-testid="editor-rooms-panel">
+            {/* Floor Paint Brushes */}
+            <section className="flex flex-col gap-2">
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted">
+                  <PaintBucket className="h-3.5 w-3.5" />
+                  Paint floor
+                </span>
+                {tool === "paint_floor" && <Badge tone="accent">Active</Badge>}
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {FLOOR_BRUSH_OPTIONS.map((b) => {
+                  const active = tool === "paint_floor" && floorBrushKey === b.tileKey;
+                  return (
+                    <button
+                      key={b.id}
+                      type="button"
+                      data-testid={`floor-brush-${b.id}`}
+                      onClick={() =>
+                        onSelectTool("paint_floor", null, undefined, undefined, {
+                          floorBrushKey: b.tileKey,
+                        })
+                      }
+                      className={`flex items-center gap-2 rounded-[var(--radius-sm)] border px-2.5 py-2 text-left text-[11px] font-medium transition ${
+                        active
+                          ? "border-accent bg-accent-soft/50 text-accent ring-1 ring-accent"
+                          : "border-border bg-surface-subtle/40 text-fg hover:border-border-strong"
+                      }`}
+                    >
+                      <span
+                        className="h-4 w-4 shrink-0 rounded border border-border-strong"
+                        style={{ backgroundColor: b.hex }}
+                      />
+                      <span className="truncate">{b.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* Wall Draw & Erase */}
+            <section className="flex flex-col gap-2">
+              <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted">
+                <BrickWall className="h-3.5 w-3.5" />
+                Walls
+              </span>
+              <div className="grid grid-cols-3 gap-1.5">
+                <button
+                  type="button"
+                  data-testid="wall-brush-glass"
+                  onClick={() =>
+                    onSelectTool("draw_wall", null, undefined, undefined, {
+                      wallBrushKind: "glass",
+                    })
+                  }
+                  className={`flex flex-col items-center gap-1 rounded-[var(--radius-sm)] border px-2 py-2 text-[11px] font-medium transition ${
+                    tool === "draw_wall" && wallBrushKind === "glass"
+                      ? "border-accent bg-accent-soft/50 text-accent ring-1 ring-accent"
+                      : "border-border bg-surface-subtle/40 text-fg hover:border-border-strong"
+                  }`}
+                >
+                  <BrickWall className="h-3.5 w-3.5" />
+                  Glass
+                </button>
+                <button
+                  type="button"
+                  data-testid="wall-brush-solid"
+                  onClick={() =>
+                    onSelectTool("draw_wall", null, undefined, undefined, {
+                      wallBrushKind: "solid",
+                    })
+                  }
+                  className={`flex flex-col items-center gap-1 rounded-[var(--radius-sm)] border px-2 py-2 text-[11px] font-medium transition ${
+                    tool === "draw_wall" && wallBrushKind === "solid"
+                      ? "border-accent bg-accent-soft/50 text-accent ring-1 ring-accent"
+                      : "border-border bg-surface-subtle/40 text-fg hover:border-border-strong"
+                  }`}
+                >
+                  <BrickWall className="h-3.5 w-3.5" />
+                  Solid
+                </button>
+                <button
+                  type="button"
+                  data-testid="wall-brush-erase"
+                  onClick={() => onSelectTool("erase_wall", null)}
+                  className={`flex flex-col items-center gap-1 rounded-[var(--radius-sm)] border px-2 py-2 text-[11px] font-medium transition ${
+                    tool === "erase_wall"
+                      ? "border-warning bg-warning-soft text-fg ring-1 ring-warning"
+                      : "border-border bg-surface-subtle/40 text-fg hover:border-border-strong"
+                  }`}
+                >
+                  <Eraser className="h-3.5 w-3.5" />
+                  Erase
+                </button>
+              </div>
+              <p className="text-[10px] text-muted">
+                Click and drag on the grid to paint floors, draw walls, or erase walls.
+              </p>
+            </section>
+
+            {/* Room Prefabs */}
+            <section className="flex flex-col gap-2">
+              <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted">
+                <DoorClosed className="h-3.5 w-3.5" />
+                Room prefabs
+              </span>
+              <div className="flex flex-col gap-1.5" data-testid="editor-prefab-list">
+                {ROOM_PREFABS.map((p) => {
+                  const active = tool === "place_prefab" && prefabId === p.id;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      data-testid={`prefab-item-${p.id}`}
+                      onClick={() =>
+                        onSelectTool("place_prefab", null, undefined, undefined, {
+                          prefabId: p.id,
+                        })
+                      }
+                      className={`flex flex-col gap-1 rounded-[var(--radius-md)] border p-2.5 text-left transition ${
+                        active
+                          ? "border-accent bg-accent-soft/45 ring-1 ring-accent"
+                          : "border-border bg-surface-subtle/40 hover:border-border-strong"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-fg">{p.name}</span>
+                        <div className="flex items-center gap-1">
+                          {p.isPrivate && <Badge tone="accent">Private</Badge>}
+                          <span className="font-mono text-[10px] text-muted">
+                            {p.widthTiles}×{p.heightTiles}
+                          </span>
+                        </div>
+                      </div>
+                      <span className="text-[10.5px] text-muted">{p.description}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          </div>
+        ) : panelTab === "history" ? (
           <div className="flex flex-col gap-3" data-testid="editor-history-list">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-semibold uppercase tracking-wide text-muted">

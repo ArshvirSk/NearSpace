@@ -2,7 +2,12 @@ import { Client, type Room } from "@colyseus/sdk";
 import {
   MSG,
   TILE_SIZE,
+  compileFloorData,
   floorDataFromTemplate,
+  stampRoomPrefab,
+  tilesV2,
+  upsertTilePatch,
+  validateFloorDraft,
   type EditorLockPayload,
   type FloorPublishedPayload,
   type MoveCorrection,
@@ -240,5 +245,93 @@ describe("Floor Editor Step 1 vertical slice", () => {
     expect(versions[0]?.savedBy).toBe("Admin");
 
     await Promise.all([owner.leave(), admin.leave()]);
+  });
+
+  it("stamps & publishes an 8-person meeting room prefab with walls, door, 8 seats and private audio, plus floor paint & wall draw/erase", async () => {
+    // Use company template (larger map) so there's plenty of room to stamp an 8x7 meeting room
+    store.offices.set(OFFICE_ID, {
+      id: OFFICE_ID,
+      ownerId: "owner-1",
+      name: "Company Step 3 Test",
+      inviteCode: INVITE,
+      isDemo: false,
+      templateId: "company",
+      floorTheme: "warm",
+      maxPeople: 30,
+    });
+
+    // 1. Validation blocks a private room with no door
+    const noDoorDraft = stampRoomPrefab(floorDataFromTemplate("company"), "meeting_8", 12, 10);
+    const brokenDraft = { ...noDoorDraft, addedDoors: [] };
+    const brokenValidation = validateFloorDraft(brokenDraft);
+    expect(brokenValidation.ok).toBe(false);
+    if (!brokenValidation.ok) {
+      expect(brokenValidation.error).toMatch(/no door/i);
+    }
+
+    // 2. Valid 8-person meeting room prefab compiles with 8 seats, walls, door, and private area
+    const tileIndex = tilesV2.index as Record<string, number>;
+    const floorGid = (tileIndex.FLOOR_SLATE_A ?? 0) + 1;
+    const wallGid = (tileIndex.GLASS_H ?? 0) + 1;
+    let draft = stampRoomPrefab(floorDataFromTemplate("company"), "meeting_8", 14, 12);
+    // Paint a floor tile and draw a standalone wall tile
+    draft = {
+      ...draft,
+      tilePatches: upsertTilePatch(
+        upsertTilePatch(draft.tilePatches, { layer: "floor", tx: 10, ty: 15, gid: floorGid }),
+        { layer: "walls", tx: 11, ty: 15, gid: wallGid },
+      ),
+    };
+    const compiled = compileFloorData(draft);
+    const addedRoom = draft.addedRooms[0]!;
+    expect(addedRoom.isPrivate).toBe(true);
+    expect(draft.addedDoors.length).toBe(1);
+    // All 8 meeting room chairs compiled into seats
+    const roomSeats = compiled.map.seats.filter(
+      (s) =>
+        s.x >= addedRoom.x &&
+        s.x <= addedRoom.x + addedRoom.width &&
+        s.y >= addedRoom.y &&
+        s.y <= addedRoom.y + addedRoom.height,
+    );
+    expect(roomSeats.length).toBe(8);
+    // Drawn wall blocks movement; doorway of the prefab is walkable
+    expect(compiled.map.blocked[15 * compiled.map.tilesWide + 11]).toBe(1);
+    const door = draft.addedDoors[0]!;
+    const doorTx = Math.floor(door.x / TILE_SIZE);
+    const doorTy = Math.floor(door.y / TILE_SIZE);
+    expect(compiled.map.blocked[doorTy * compiled.map.tilesWide + doorTx]).toBe(0);
+    // North glass wall of prefab blocks movement
+    expect(compiled.map.blocked[12 * compiled.map.tilesWide + 15]).toBe(1);
+
+    // 3. Publish live to server and verify client receives prefab + private room area isolation
+    const owner = await joinAs("Owner", "tok-owner");
+    const member = await joinAs("Member", "tok-member");
+    const ownerPubs: FloorPublishedPayload[] = [];
+    const memberConfigs: OfficeConfigPayload[] = [];
+    owner.onMessage(MSG.floorPublished, (r: FloorPublishedPayload) => ownerPubs.push(r));
+    member.onMessage(MSG.officeConfig, (c: OfficeConfigPayload) => memberConfigs.push(c));
+
+    owner.send(MSG.floorPublish, { floorData: draft });
+    await waitFor(() => ownerPubs.some((r) => r.ok === true));
+    await waitFor(() =>
+      memberConfigs.some((c) =>
+        c.layoutConfig.floorData?.addedRooms.some((r) => r.areaId === addedRoom.areaId),
+      ),
+    );
+
+    // 4. Erase the standalone drawn wall and republish -> tile becomes walkable again!
+    const erasedDraft = {
+      ...draft,
+      tilePatches: upsertTilePatch(draft.tilePatches, { layer: "walls", tx: 11, ty: 15, gid: 0 }),
+    };
+    const recompiled = compileFloorData(erasedDraft);
+    expect(recompiled.map.blocked[15 * recompiled.map.tilesWide + 11]).toBe(0);
+
+    ownerPubs.length = 0;
+    owner.send(MSG.floorPublish, { floorData: erasedDraft });
+    await waitFor(() => ownerPubs.some((r) => r.ok === true));
+
+    await Promise.all([owner.leave(), member.leave()]);
   });
 });

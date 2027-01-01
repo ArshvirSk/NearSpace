@@ -168,11 +168,14 @@ export interface GameEvents {
   setFloorEditor: {
     active: boolean;
     draft: FloorData | null;
-    tool: "select" | "place";
+    tool: "select" | "place" | "paint_floor" | "draw_wall" | "erase_wall" | "place_prefab";
     catalogId: string | null;
     rotation: Direction;
     color: string;
     selectedIds: string[];
+    floorBrushKey?: string;
+    wallBrushKind?: "glass" | "solid";
+    prefabId?: string | null;
   };
   /** Emitted by Phaser when the user places, moves, or selects objects in the draft. */
   floorEditorDraftChange: {

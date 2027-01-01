@@ -283,8 +283,20 @@ export function compileFloorData(data: FloorData): CompiledFloor {
 
   const removedSeats = new Set(data.removedSeatIds);
   const removedObjects = new Set(data.removedObjectIds);
+  const clearedChairTiles = new Set(
+    data.tilePatches
+      .filter((p) => p.layer === "chairs" && p.gid === 0)
+      .map((p) => `${p.tx},${p.ty}`),
+  );
 
-  const seats: SeatDef[] = [...parsed.seats.filter((s) => !removedSeats.has(s.id)), ...placedSeats];
+  const seats: SeatDef[] = [
+    ...parsed.seats.filter(
+      (s) =>
+        !removedSeats.has(s.id) &&
+        !clearedChairTiles.has(`${Math.floor(s.x / TILE_SIZE)},${Math.floor(s.y / TILE_SIZE)}`),
+    ),
+    ...placedSeats,
+  ];
   const objects: MapObjectDef[] = [
     ...parsed.objects.filter((o) => !removedObjects.has(o.id)),
     ...placedObjects,
@@ -350,6 +362,13 @@ export function validateFloorDraft(
   }
   if (map.blocked[ty * map.tilesWide + tx] === 1) {
     return { ok: false, error: "Can't publish: something is blocking the office entry point." };
+  }
+  for (const room of data.addedRooms) {
+    if (!room.isPrivate) continue;
+    const hasDoor = data.addedDoors.some((d) => d.areaId === room.areaId);
+    if (!hasDoor) {
+      return { ok: false, error: `Can't publish: "${room.name}" has no door.` };
+    }
   }
   return { ok: true, compiled };
 }
